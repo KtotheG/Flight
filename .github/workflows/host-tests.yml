@@ -1,0 +1,20 @@
+name: Portable core tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: baseline/v0.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run core and location tests
+        run: |
+          set -eu
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all airspace_core.c test_core.c -lm -o /tmp/test_core
+          /tmp/test_core
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all location.c test_location.c -lm -o /tmp/test_location
+          /tmp/test_location
+          python3 thermal.py
