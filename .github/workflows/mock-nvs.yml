@@ -1,0 +1,13 @@
+name: Mock NVS adapter
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  mock:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd baseline/v0.3
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -Imock location.c location_store.c location_nvs.c test_nvs.c -lm -o /tmp/test_nvs
+          /tmp/test_nvs
