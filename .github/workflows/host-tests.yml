@@ -18,3 +18,8 @@ jobs:
           gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all location.c test_location.c -lm -o /tmp/test_location
           /tmp/test_location
           python3 thermal.py
+
+      - name: Session policy regression
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all location.c test_session_policy.c -lm -o /tmp/test_session
+          /tmp/test_session
