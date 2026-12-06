@@ -266,7 +266,13 @@ core_fix_result_t core_loc_relocate_explicit(core_loc_t *loc, core_fix_t fix)
     if (!core_geo_quantize(fix.pos, &la, &lo)) return CORE_FIX_IGNORED_INVALID;
     if (!ensure_fresh(loc)) return CORE_FIX_STORE_ERROR;
     if (!loc->have_home) return CORE_FIX_NOT_ALLOWED;
-    if (la == loc->home.lat_e6 && lo == loc->home.lon_e6) return CORE_FIX_UNCHANGED;
+    if (la == loc->home.lat_e6 && lo == loc->home.lon_e6) {
+        /* Same stored point: the user reaffirmed home. A 1 µ° explicit move
+         * clears the streak via commit_home; this path must too, or the next
+         * single far fix can finish a passive relocation the user just declined. */
+        loc->streak = 0;
+        return CORE_FIX_UNCHANGED;
+    }
     return commit_home(loc, la, lo);
 }
 

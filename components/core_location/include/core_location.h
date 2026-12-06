@@ -152,7 +152,9 @@ core_fix_result_t core_loc_setup(core_loc_t *loc, core_fix_t fix);
 /* Explicit user-requested relocation (requires a home and fix.confirmed).
  * Writes iff the micro-degree position differs from the saved one. The 0.5 mi
  * threshold intentionally does NOT apply (integration lead clarification in
- * reviews/chatgpt/coordination-2026-12-05.md). */
+ * reviews/chatgpt/coordination-2026-12-05.md). A same-position call still
+ * reaffirms the saved home: it clears any pending passive-relocation streak
+ * so the next far fix cannot finish a move the user just declined. */
 core_fix_result_t core_loc_relocate_explicit(core_loc_t *loc, core_fix_t fix);
 
 /* Passive observation of a position report (optional auto-relocation).

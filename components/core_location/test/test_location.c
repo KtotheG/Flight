@@ -243,6 +243,115 @@ static void test_drift_below_threshold_never_writes(void)
     CHECK(core_loc_get_home(&l, NULL, &gen) && gen == 1);
 }
 
+/* GPS noise across the antimeridian is a short hop, not a trip around the world.
+ * A longitude subtraction that ignores the wrap would treat these as ~40,000 km
+ * and relocate a stationary receiver. */
+static void test_dateline_jitter_does_not_relocate(void)
+{
+    mem_store_t m = MEM_STORE_INIT;
+    core_loc_t l = setup_home(&m);
+    /* replace the Phoenix home with a point just west of 180 */
+    CHECK(core_loc_relocate_explicit(&l, fx(0.0, 179.999, 0, true)) == CORE_FIX_RELOCATED);
+    unsigned w = m.writes;
+    core_geo_t home = { 0.0, 179.999 }, other = { 0.0, -179.999 };
+    double d = core_geo_distance_m(home, other);
+    CHECK(d > 100.0 && d < CORE_LOC_RELOCATE_THRESHOLD_M);
+    for (int i = 0; i < 50; i++) {
+        CHECK(core_loc_observe(&l, fx(other.lat, other.lon, 5, true)) == CORE_FIX_WITHIN_THRESHOLD);
+    }
+    CHECK(m.writes == w);
+    /* the two encodings of the antimeridian itself are the same place */
+    CHECK(core_loc_relocate_explicit(&l, fx(0.0, 180.0, 0, true)) == CORE_FIX_RELOCATED);
+    w = m.writes;
+    /* ±180° is one meridian. Haversine residual is ~1e-9 m, not a mathematical 0. */
+    CHECK(core_geo_distance_m((core_geo_t){ 0.0, 180.0 }, (core_geo_t){ 0.0, -180.0 }) < 1e-6);
+    for (int i = 0; i < 20; i++) {
+        CHECK(core_loc_observe(&l, fx(0.0, -180.0, 5, true)) == CORE_FIX_WITHIN_THRESHOLD);
+    }
+    CHECK(m.writes == w);
+    core_geo_t g;
+    CHECK(core_loc_get_home(&l, &g, NULL) && g.lon == 180.0);
+}
+
+/* A real move that crosses 180° must still be able to complete, including when
+ * successive fixes sit on opposite sides of the antimeridian but within 200 m. */
+static void test_dateline_crossing_relocation(void)
+{
+    mem_store_t m = MEM_STORE_INIT;
+    core_loc_t l = setup_home(&m);
+    CHECK(core_loc_relocate_explicit(&l, fx(0.0, 179.0, 0, true)) == CORE_FIX_RELOCATED);
+    unsigned w = m.writes;
+    double d = core_geo_distance_m((core_geo_t){ 0.0, 179.0 }, (core_geo_t){ 0.0, -179.0 });
+    CHECK(d > CORE_LOC_RELOCATE_THRESHOLD_M);
+    CHECK(core_loc_observe(&l, fx(0.0, -179.0, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l, fx(0.0, -179.0, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l, fx(0.0, -179.0, 8, true)) == CORE_FIX_RELOCATED);
+    CHECK(m.writes == w + 1);
+    core_geo_t g;
+    CHECK(core_loc_get_home(&l, &g, NULL) && g.lat == 0.0 && g.lon == -179.0);
+
+    /* home on the prime meridian; the new place straddles ±180 and the two
+     * samples are ~67 m apart, so they are one cluster, not two. */
+    mem_store_t m2 = MEM_STORE_INIT;
+    core_loc_t l2 = setup_home(&m2);
+    double pair = core_geo_distance_m((core_geo_t){ 0.0, 179.9997 }, (core_geo_t){ 0.0, -179.9997 });
+    CHECK(pair > 0.0 && pair <= CORE_LOC_STREAK_CLUSTER_M);
+    CHECK(core_geo_distance_m((core_geo_t){ 0.0, 0.0 }, (core_geo_t){ 0.0, 179.9997 }) > CORE_LOC_RELOCATE_THRESHOLD_M);
+    CHECK(core_loc_observe(&l2, fx(0.0, 179.9997, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l2, fx(0.0, -179.9997, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l2, fx(0.0, 179.9997, 8, true)) == CORE_FIX_RELOCATED);
+    CHECK(m2.writes == 2);
+}
+
+/* Near the pole, a large longitude delta is a short walk. Treating longitude
+ * as if meridians stayed 111 km/° apart would relocate a stationary fix. */
+static void test_polar_longitude_is_not_a_move(void)
+{
+    mem_store_t m = MEM_STORE_INIT;
+    core_loc_t l = setup_home(&m);
+    CHECK(core_loc_relocate_explicit(&l, fx(90.0, 0.0, 0, true)) == CORE_FIX_RELOCATED);
+    unsigned w = m.writes;
+    /* Every longitude at lat ±90 is the same point. Residual is ~1e-9 m. */
+    CHECK(core_geo_distance_m((core_geo_t){ 90.0, 0.0 }, (core_geo_t){ 90.0, 90.0 }) < 1e-6);
+    for (int i = 0; i < 20; i++) {
+        CHECK(core_loc_observe(&l, fx(90.0, 90.0, 5, true)) == CORE_FIX_WITHIN_THRESHOLD);
+    }
+    CHECK(m.writes == w);
+
+    CHECK(core_loc_relocate_explicit(&l, fx(89.999, 0.0, 0, true)) == CORE_FIX_RELOCATED);
+    w = m.writes;
+    double opp = core_geo_distance_m((core_geo_t){ 89.999, 0.0 }, (core_geo_t){ 89.999, 180.0 });
+    CHECK(opp > 100.0 && opp < CORE_LOC_RELOCATE_THRESHOLD_M); /* ~222 m, not half a world */
+    for (int i = 0; i < 20; i++) {
+        CHECK(core_loc_observe(&l, fx(89.999, 180.0, 5, true)) == CORE_FIX_WITHIN_THRESHOLD);
+    }
+    CHECK(m.writes == w);
+
+    CHECK(core_loc_relocate_explicit(&l, fx(89.99, 0.0, 0, true)) == CORE_FIX_RELOCATED);
+    w = m.writes;
+    double mild = core_geo_distance_m((core_geo_t){ 89.99, 0.0 }, (core_geo_t){ 89.99, 30.0 });
+    CHECK(mild < CORE_LOC_RELOCATE_THRESHOLD_M);
+    for (int i = 0; i < 10; i++) {
+        CHECK(core_loc_observe(&l, fx(89.99, 30.0, 5, true)) == CORE_FIX_WITHIN_THRESHOLD);
+    }
+    CHECK(m.writes == w);
+    double far_lon = core_geo_distance_m((core_geo_t){ 89.99, 0.0 }, (core_geo_t){ 89.99, 50.0 });
+    CHECK(far_lon > CORE_LOC_RELOCATE_THRESHOLD_M);
+    CHECK(core_loc_observe(&l, fx(89.99, 50.0, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l, fx(89.99, 50.0, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l, fx(89.99, 50.0, 8, true)) == CORE_FIX_RELOCATED);
+    CHECK(m.writes == w + 1);
+
+    /* a real northward shift still relocates; the pole cases above are not a blanket freeze */
+    mem_store_t m2 = MEM_STORE_INIT;
+    core_loc_t l2 = setup_home(&m2);
+    CHECK(core_loc_relocate_explicit(&l2, fx(89.98, 0.0, 0, true)) == CORE_FIX_RELOCATED);
+    CHECK(core_geo_distance_m((core_geo_t){ 89.98, 0.0 }, (core_geo_t){ 89.99, 0.0 }) > CORE_LOC_RELOCATE_THRESHOLD_M);
+    CHECK(core_loc_observe(&l2, fx(89.99, 0.0, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l2, fx(89.99, 0.0, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l2, fx(89.99, 0.0, 8, true)) == CORE_FIX_RELOCATED);
+}
+
 static void test_drift_wandering_to_just_below_boundary(void)
 {
     mem_store_t m = MEM_STORE_INIT;
@@ -425,6 +534,26 @@ static void test_explicit_relocation(void)
     CHECK(core_loc_observe(NULL, fx(1, 1, 5, true)) == CORE_FIX_NOT_ALLOWED);
 }
 
+/* Reaffirming the saved point must cancel a passive streak. A 1 µ° explicit
+ * move already does (commit_home clears it); UNCHANGED used to leave it, so
+ * one more far fix could relocate after the user kept the current home. */
+static void test_explicit_reaffirm_cancels_pending_streak(void)
+{
+    mem_store_t m = MEM_STORE_INIT;
+    core_loc_t l = setup_home(&m);
+    core_geo_t far = { HOME_LAT + 0.02, HOME_LON };
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_PENDING);
+    unsigned w = m.writes;
+    CHECK(core_loc_relocate_explicit(&l, fx(HOME_LAT, HOME_LON, 0, true)) == CORE_FIX_UNCHANGED);
+    CHECK(m.writes == w);
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_PENDING);
+    CHECK(m.writes == w); /* still two short of a new streak; the old one is gone */
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_RELOCATED);
+    CHECK(m.writes == w + 1);
+}
+
 /* ------------------------------------------------------- boot / bad media */
 
 static void test_boot_classification_and_refusal_to_reset(void)
@@ -578,6 +707,34 @@ static void test_readback_mismatch_detected(void)
     CHECK(core_loc_init(&r, mem_ops(&m)) == CORE_BOOT_READY && core_loc_get_home(&r, &g, &gen) && gen == 1);
 }
 
+/* A failed passive commit clears the streak. Otherwise every following far
+ * sample would call write() again and wear the inactive slot. */
+static void test_failed_passive_relocation_does_not_retry_every_fix(void)
+{
+    mem_store_t m = MEM_STORE_INIT;
+    core_loc_t l = setup_home(&m);
+    m.fail_write = 1;
+    core_geo_t far = { HOME_LAT + 0.05, HOME_LON };
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_PENDING);
+    CHECK(m.writes == 1);
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_STORE_ERROR);
+    CHECK(m.writes == 2);
+    core_geo_t g; uint32_t gen;
+    CHECK(core_loc_get_home(&l, &g, &gen) && gen == 1 && g.lat == HOME_LAT);
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_PENDING);
+    CHECK(m.writes == 2);
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_STORE_ERROR);
+    CHECK(m.writes == 3);
+    m.fail_write = 0;
+    CHECK(core_loc_reload(&l) == CORE_BOOT_READY); /* drop needs_reload from the failed commits */
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_PENDING);
+    CHECK(core_loc_observe(&l, fx(far.lat, far.lon, 8, true)) == CORE_FIX_RELOCATED);
+    CHECK(core_loc_get_home(&l, &g, &gen) && gen == 2);
+}
+
 static void test_read_error_during_write_preflight_blocks_write(void)
 {
     mem_store_t m = MEM_STORE_INIT;
@@ -646,10 +803,15 @@ int main(void)
     RUN(test_restart_reload_and_drift_after_restart);
     RUN(test_restart_discards_pending_streak);
     RUN(test_explicit_relocation);
+    RUN(test_explicit_reaffirm_cancels_pending_streak);
+    RUN(test_dateline_jitter_does_not_relocate);
+    RUN(test_dateline_crossing_relocation);
+    RUN(test_polar_longitude_is_not_a_move);
     RUN(test_boot_classification_and_refusal_to_reset);
     RUN(test_torn_writes_leave_previous_home_intact);
     RUN(test_uncertain_commit_is_reloaded_before_next_decision);
     RUN(test_readback_mismatch_detected);
+    RUN(test_failed_passive_relocation_does_not_retry_every_fix);
     RUN(test_read_error_during_write_preflight_blocks_write);
     RUN(test_stale_writer_rejected);
     RUN(test_policy_constants);

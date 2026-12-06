@@ -273,6 +273,37 @@ static void test_polar_day_and_night(void)
     CHECK(core_solar_position(-90, 0, 1782070200LL, &p) && p.elevation_deg < -20 && p.elevation_deg > -25);
 }
 
+/* ±180° is one meridian. Deep-night apparent elevation must stay finite:
+ * the NOAA low-elevation term divides by tan(elevation), which is singular at -90°. */
+static void test_antimeridian_symmetry_and_finite_apparent(void)
+{
+    core_solar_pos_t east, west;
+    long long t0 = 1773964800LL; /* 2026-03-20 00:00:00Z, equator near equinox */
+    CHECK(core_solar_position(0.0, 180.0, t0, &east));
+    CHECK(core_solar_position(0.0, -180.0, t0, &west));
+    CHECK_NEAR(east.elevation_deg, west.elevation_deg, 1e-9);
+    CHECK_NEAR(east.apparent_elevation_deg, west.apparent_elevation_deg, 1e-9);
+    CHECK_NEAR(east.declination_deg, west.declination_deg, 1e-9);
+    CHECK(isfinite(east.apparent_elevation_deg) && isfinite(east.equation_of_time_min));
+
+    double min_e = 99.0;
+    int samples = 0;
+    for (long long t = t0; t < t0 + 86400; t += 60) {
+        core_solar_pos_t p;
+        CHECK(core_solar_position(0.0, 0.0, t, &p));
+        CHECK(isfinite(p.elevation_deg) && isfinite(p.apparent_elevation_deg));
+        CHECK(isfinite(p.declination_deg) && isfinite(p.equation_of_time_min));
+        double refr = p.apparent_elevation_deg - p.elevation_deg;
+        CHECK(refr > -0.1 && refr < 1.5);
+        if (p.elevation_deg < min_e) min_e = p.elevation_deg;
+        samples++;
+    }
+    printf("  equator equinox-day min geometric elevation = %.4f deg (%d samples)\n", min_e, samples);
+    CHECK(min_e < -85.0); /* midnight at the equator is deep night, not a horizon case */
+    CHECK(core_solar_position(90.0, 180.0, t0, &east) && isfinite(east.apparent_elevation_deg));
+    CHECK(core_solar_position(-90.0, -180.0, t0, &west) && isfinite(west.apparent_elevation_deg));
+}
+
 static void test_continuity_and_negative_times(void)
 {
     /* No jumps: elevation changes by at most ~0.26 deg per minute anywhere on Earth. */
@@ -310,6 +341,7 @@ int main(void)
     RUN(test_lighting_curves);
     RUN(test_invalid_inputs);
     RUN(test_polar_day_and_night);
+    RUN(test_antimeridian_symmetry_and_finite_apparent);
     RUN(test_continuity_and_negative_times);
     TEST_SUMMARY("core_solar");
 }
