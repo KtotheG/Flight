@@ -114,6 +114,16 @@ static void wifi_clicked(lv_event_t *event)
     emit(lv_event_get_user_data(event), FLIGHT_UI_WIFI, 0, NULL);
 }
 
+static void favorite_clicked(lv_event_t *event)
+{
+    emit(lv_event_get_user_data(event), FLIGHT_UI_FAVORITE, 0, NULL);
+}
+
+static void phone_clicked(lv_event_t *event)
+{
+    emit(lv_event_get_user_data(event), FLIGHT_UI_PHONE, 0, NULL);
+}
+
 static void theme_clicked(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
@@ -230,7 +240,9 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
 
     lv_obj_t *sidebar = panel(ui->root, 620, 52, 388, 540);
     ui->traffic = label(sidebar, 12, 14, 364, "Traffic unavailable");
-    label(sidebar, 12, 82, 364, "Airport weather");
+    label(sidebar, 12, 82, 220, "Airport weather");
+    button(sidebar, 278, 15, 98, "Phone", phone_clicked, ui);
+    button(sidebar, 248, 61, 128, "Saved airports", favorite_clicked, ui);
     ui->station = at(lv_textarea_create(sidebar), 12, 108, 218, 42);
     lv_textarea_set_one_line(ui->station, true);
     lv_textarea_set_max_length(ui->station, 4);
@@ -265,17 +277,29 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     return ui;
 }
 
+static void update_source(lv_obj_t *image, const void *next)
+{
+    const void *current = lv_image_get_src(image);
+    if (current == next) return;
+    if (lv_image_src_get_type(current) == LV_IMAGE_SRC_FILE &&
+        lv_image_src_get_type(next) == LV_IMAGE_SRC_FILE && strcmp(current, next) == 0)
+        return;
+    lv_image_set_src(image, NULL);
+    if (next) lv_image_set_src(image, next);
+    lv_obj_align(image, LV_ALIGN_CENTER, 0, 0);
+}
+
 void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
 {
     lv_label_set_text(ui->status, view->status ? view->status : "Offline");
     lv_label_set_text(ui->location, view->location ? view->location : "Home location required");
     lv_label_set_text(ui->traffic, view->traffic ? view->traffic : "Traffic unavailable");
-    lv_label_set_text(ui->weather, view->weather ? view->weather : "Weather unavailable");
+    const char *report = view->weather ? view->weather : "Weather unavailable";
+    if (strcmp(lv_label_get_text(ui->weather), report) != 0)
+        lv_label_set_text(ui->weather, report);
     lv_label_set_text(ui->map_status, view->map_status ? view->map_status : "Photo unavailable");
-    lv_image_set_src(ui->photo, view->photo);
-    lv_image_set_src(ui->lights, view->lights);
-    lv_obj_align(ui->photo, LV_ALIGN_CENTER, 0, 0);
-    lv_obj_align(ui->lights, LV_ALIGN_CENTER, 0, 0);
+    update_source(ui->photo, view->photo);
+    update_source(ui->lights, view->lights);
     lv_obj_set_style_bg_opa(ui->darkness, view->darkness, 0);
     lv_obj_set_style_opa(ui->lights, view->lights_opacity, 0);
     apply_mode(ui);
