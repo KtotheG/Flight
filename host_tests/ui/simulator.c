@@ -80,6 +80,36 @@ static void click(int x, int y)
     pump();
 }
 
+static void scroll_report(void)
+{
+    SDL_Event event = {0};
+    event.button.windowID = SDL_GetWindowID(sim_window());
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.x = 810;
+    event.button.y = 515;
+    event.type = SDL_MOUSEBUTTONDOWN;
+    SDL_PushEvent(&event);
+    pump();
+    for (int y = 490; y >= 365; y -= 25) {
+        event = (SDL_Event){0};
+        event.type = SDL_MOUSEMOTION;
+        event.motion.windowID = SDL_GetWindowID(sim_window());
+        event.motion.state = SDL_BUTTON_LMASK;
+        event.motion.x = 810;
+        event.motion.y = y;
+        SDL_PushEvent(&event);
+        pump();
+    }
+    event = (SDL_Event){0};
+    event.type = SDL_MOUSEBUTTONUP;
+    event.button.windowID = SDL_GetWindowID(sim_window());
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.x = 810;
+    event.button.y = 365;
+    SDL_PushEvent(&event);
+    pump();
+}
+
 static void expect(simulation *sim, flight_ui_action action, unsigned value,
                    const char *text, unsigned count)
 {
@@ -105,6 +135,21 @@ static void test(simulation *sim)
         click(670 + 72 * i, 236);
         expect(sim, FLIGHT_UI_WEATHER, i, "", 5 + i);
     }
+    char long_report[1024] = {0};
+    for (unsigned i = 0; i < 30; ++i)
+        strcat(long_report, "Test weather report line\n");
+    sim->view.weather = long_report;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    scroll_report();
+    lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
+    lv_obj_t *sidebar = lv_obj_get_child(root, 5);
+    lv_obj_t *report = lv_obj_get_child(sidebar, -1);
+    if (lv_obj_get_scroll_y(report) < 50) {
+        fputs("Weather report did not scroll\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    sim->view.weather = "AWOS unavailable";
     click(667, 178);
     /* Touch the LVGL keyboard itself to enter QWER. */
     for (unsigned i = 0; i < 4; ++i) click(487 + 46 * i, 377);
@@ -147,7 +192,7 @@ static void test(simulation *sim)
         capture(capture_path);
     }
     puts("SDL pointer workflow passed: range, mode, theme, track, five weather tabs, "
-         "ICAO keyboard, relocation confirmation/cancel, and offline view");
+         "report scrolling, ICAO keyboard, relocation confirmation/cancel, and offline view");
 }
 
 int main(int argc, char **argv)
