@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-set(PROJECT_VER "0.4.3-candidate")
+set(PROJECT_VER "0.4.4-candidate")
 project(airspace_personal)
 
 # Waveshare BSP 2.0.0 calls memcpy without including its declaration.

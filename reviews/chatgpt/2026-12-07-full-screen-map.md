@@ -45,3 +45,17 @@ wide coverage. This was a simulator and host verification.
 modified Copernicus Sentinel data 2024. The imagery and screenshots that
 include it are shared under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 [NASA VIIRS source](https://gibs.earthdata.nasa.gov/).
+
+## Resolution baseline v0.4.4
+
+The photo layer requires a decodable 1024×600 image at every range and in
+both lighting modes. An invalid or undersized image leaves the radar
+visible and reports the photo unavailable. Only the separate night-light
+layer is resampled. Zooming out covers more ground with the same pixel
+count, so features occupy fewer pixels.
+
+Sentinel-2 JPEGs fetched around New York at 10, 25, 50 and 100 NM all
+matched the earlier daylight preview's dimensions and JPEG quantization
+tables. The SDL tests exercise those four ranges in daylight and twilight,
+using live-source imagery fixtures and capturing each frame at native
+size. The SDL regression also tests rejecting an undersized image.

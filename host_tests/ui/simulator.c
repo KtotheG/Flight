@@ -200,6 +200,21 @@ static void test(simulation *sim)
     expect_controls(root, true);
     click(950, 570);
     expect_controls(root, false);
+    static const uint8_t tiny_pixel[] = {0, 0, 0};
+    static const lv_image_dsc_t tiny_photo = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB888,
+                   .w = 1, .h = 1, .stride = 3},
+        .data = tiny_pixel, .data_size = sizeof tiny_pixel
+    };
+    sim->view.photo = &tiny_photo;
+    flight_ui_render(sim->ui, &sim->view);
+    lv_obj_t *photo = lv_obj_get_child(map, 0);
+    lv_obj_t *status = lv_obj_get_child(root, 2);
+    if (lv_image_get_src(photo) || strcmp(lv_label_get_text(status), "Full-resolution photo unavailable")) {
+        fputs("Undersized imagery did not fall back to radar\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+
     const char *capture_path = getenv("FLIGHT_SIM_SCREENSHOT");
     const char *aerial = getenv("FLIGHT_SIM_AERIAL");
     const char *lights = getenv("FLIGHT_SIM_LIGHTS");
@@ -211,7 +226,9 @@ static void test(simulation *sim)
         sim->view.track_count = sizeof photo_tracks / sizeof *photo_tracks;
         sim->view.traffic = "2 simulated aircraft";
         sim->view.weather = "AWOS unavailable\nSimulator fixture";
-        flight_ui_restore(sim->ui, 25, true, 1);
+        const char *range_env = getenv("FLIGHT_SIM_RANGE");
+        unsigned radius = range_env ? (unsigned)atoi(range_env) : 25;
+        flight_ui_restore(sim->ui, radius, true, 1);
         sim->view.status = "Photo fixture from public imagery";
         sim->view.location = "New York area";
         sim->view.map_status = FLIGHT_PHOTO_CREDIT " | NASA VIIRS";
@@ -227,11 +244,17 @@ static void test(simulation *sim)
         }
         if (lights) {
             lv_image_header_t header;
+            unsigned scale = radius == 10 ? 8 : radius == 25 ? 4 : radius == 50 ? 2 : 1;
             if (lv_image_decoder_get_info(lights, &header) != LV_RESULT_OK ||
-                header.w != FLIGHT_UI_WIDTH / 4 || header.h != FLIGHT_UI_HEIGHT / 4) exit(EXIT_FAILURE);
+                header.w != FLIGHT_UI_WIDTH / scale ||
+                header.h != FLIGHT_UI_HEIGHT / scale) exit(EXIT_FAILURE);
         }
         flight_ui_render(sim->ui, &sim->view);
         pump();
+        if (aerial && (!lv_image_get_src(photo) || lv_obj_has_flag(photo, LV_OBJ_FLAG_HIDDEN))) {
+            fputs("Native-resolution photo is not visible\n", stderr);
+            exit(EXIT_FAILURE);
+        }
         expect_controls(root, false);
         capture(capture_path);
         click(512, 300);

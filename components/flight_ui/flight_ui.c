@@ -88,12 +88,13 @@ static void visible(lv_obj_t *obj, bool show)
 
 static void apply_mode(flight_ui *ui)
 {
-    visible(ui->photo, ui->photo_mode && lv_image_get_src(ui->photo));
-    visible(ui->lights, ui->photo_mode && lv_image_get_src(ui->lights));
-    visible(ui->darkness, ui->photo_mode && lv_image_get_src(ui->photo));
+    bool showing_photo = ui->photo_mode && lv_image_get_src(ui->photo);
+    visible(ui->photo, showing_photo);
+    visible(ui->lights, showing_photo && lv_image_get_src(ui->lights));
+    visible(ui->darkness, showing_photo);
     visible(ui->map_status, ui->photo_mode);
     for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i)
-        visible(ui->rings[i], !ui->photo_mode);
+        visible(ui->rings[i], !showing_photo);
 }
 
 static void range_clicked(lv_event_t *event)
@@ -331,18 +332,24 @@ static void update_source(lv_obj_t *image, const void *next, bool scale_to_map)
         lv_image_src_get_type(next) == LV_IMAGE_SRC_FILE && strcmp(current, next) == 0)
         return;
     lv_image_set_src(image, NULL);
-    if (next && scale_to_map) {
-        lv_image_header_t header;
-        if (lv_image_decoder_get_info(next, &header) != LV_RESULT_OK || !header.w || !header.h ||
-            FLIGHT_UI_WIDTH % header.w || FLIGHT_UI_HEIGHT % header.h ||
+    if (!next) return;
+
+    lv_image_header_t header;
+    if (lv_image_decoder_get_info(next, &header) != LV_RESULT_OK || !header.w || !header.h)
+        return;
+    if (scale_to_map) {
+        if (FLIGHT_UI_WIDTH % header.w || FLIGHT_UI_HEIGHT % header.h ||
             FLIGHT_UI_WIDTH / header.w != FLIGHT_UI_HEIGHT / header.h)
             return;
-        lv_image_set_src(image, next);
+    } else if (header.w != FLIGHT_UI_WIDTH || header.h != FLIGHT_UI_HEIGHT) {
+        return;
+    }
+
+    lv_image_set_src(image, next);
+    if (scale_to_map) {
         lv_image_set_pivot(image, header.w / 2, header.h / 2);
         lv_image_set_antialias(image, true);
         lv_image_set_scale(image, LV_SCALE_NONE * FLIGHT_UI_WIDTH / header.w);
-    } else if (next) {
-        lv_image_set_src(image, next);
     }
     lv_obj_align(image, LV_ALIGN_CENTER, 0, 0);
 }
@@ -358,8 +365,10 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         lv_obj_update_layout(ui->weather);
         lv_obj_readjust_scroll(lv_obj_get_parent(ui->weather), LV_ANIM_OFF);
     }
-    lv_label_set_text(ui->map_status, view->map_status ? view->map_status : "Photo unavailable");
     update_source(ui->photo, view->photo, false);
+    const char *map_status = view->map_status ? view->map_status : "Photo unavailable";
+    if (view->photo && !lv_image_get_src(ui->photo)) map_status = "Full-resolution photo unavailable";
+    lv_label_set_text(ui->map_status, map_status);
     update_source(ui->lights, view->lights, true);
     lv_obj_set_style_bg_opa(ui->darkness, view->darkness, 0);
     lv_obj_set_style_image_opa(ui->lights, view->lights_opacity, 0);
