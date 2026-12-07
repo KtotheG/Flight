@@ -24,3 +24,18 @@ supplies an idle controller ID. It does not model real touch timing or gestures.
 No SD card is attached for this test. The ESP-Hosted companion is absent
 unless running a separate bridge test. Real pointer events are covered by the
 SDL runner. UART output is saved via `FLIGHT_EMU_LOG`.
+
+## Repeated virtual boots
+
+Pass a boot count as the third argument to rerun the same generated flash
+image. If using `FLIGHT_EMU_SD`, use a disposable copy of the FAT32 fixture.
+Each boot must independently initialize the display, recognize the GT911
+fixture and report the expected home and SD states.
+
+```sh
+FLIGHT_EMU_LOG=flight-rev3-restarts.log bash host_tests/emulator/boot.sh build/rev3 saved 3
+```
+
+This checks that the candidate can repeatedly start with the same saved
+record. The runner seeds a fixture before the first boot. It does not drive
+the settings UI to write that record or interrupt a flash write in progress.

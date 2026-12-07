@@ -1,0 +1,18 @@
+# Simulation-first acceptance for Waveshare 7B
+
+Use virtual results for candidate acceptance when the physical board is unavailable. Keep each result tied to the layer exercised.
+
+| Bench scenario | Virtual evidence and remaining coverage |
+| --- | --- |
+| USB installer and first boot | Verify both package manifests, segment hashes and offsets, and boot the merged images in ESP-EMU. USB/UART wiring and flashing through a physical connector are outside emulator coverage. |
+| Power cycles and settings | Replay repeated boots against the same seeded image, plus blank/corrupt fixtures. The mock NVS suite covers home write faults. UI color restoration is tested in SDL. A write through the actual settings UI followed by restart is a separate integration case. |
+| Touch and sweep | Exercise production LVGL callbacks in SDL and verify sweep motion and fading with captured frames. ESP-EMU verifies DSI initialization and GT911 identification. Neither measures physical touch latency or backlight behavior. |
+| Wi-Fi and phone | Exercise the ESP-Hosted C6 bridge and missing-C6 fault. Association, reconnect, and phone HTTP remain separate tests until there is end-to-end evidence. Host provider and parser checks cover source and freshness independently. |
+| SD and caching | Boot with virtual FAT32 and with SD absent. Live card removal and cache-write interruption are separate fault cases. |
+| Thermal and fit | Run all 16 ambient/load cases and compare open, half-open and blocked vents. Use the dimensioned mechanical drawing for nominal fit. The model predicts steady-state bulk air temperature. It does not measure board draw, junction temperatures, connector tolerances, or a 24-hour physical soak. |
+
+## Candidate results
+
+- Early and rev3 each reached the production UI on three consecutive runs with the same saved-home fixture. Early reported SD unavailable on each boot. Rev3 mounted the writable FAT32 fixture on each boot. The prior empty and corrupt home runs remain separate passing cases.
+- The current rev3 P4 reached the app and received the C6 transport initialization. The C6 received repeated Wi-Fi connect RPCs against a synthetic open AP fixture. No station IP event was observed, so connected phone and provider workflows remain open. Reproduction used the stock ESP-Hosted C6 image and ESP-EMU v1.4.0's paired host/slave Unix socket and user-mode network.
+- The 16-case thermal model and nominal drawing inspection passed their consistency checks. At 40 °C ambient and 4 W, predicted bulk air is 52.53 °C with open vents and 62.22 °C with blocked vents. At 8 W those predictions are 62.02 °C and 84.44 °C. The nominal PCB projection leaves 13 mm per side and 18.5 mm above and below relative to the outer panel, before wall and connector allowances.

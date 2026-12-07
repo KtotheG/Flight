@@ -5,6 +5,11 @@ set -euo pipefail
 : "${ESP_EMU:?Set ESP_EMU to the ESP-EMU v1.4.0 executable}"
 build="$(realpath "${1:?Specify the ESP-IDF build directory}")"
 state="${2:-empty}"
+boots="${3:-1}"
+if [[ ! "$boots" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Boot count must be a positive integer" >&2
+    exit 2
+fi
 logs="$(realpath -m "${FLIGHT_EMU_LOG:-flight-emu-${state}.log}")"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
@@ -51,13 +56,18 @@ if [[ -n "${FLIGHT_EMU_SD:-}" ]]; then
     sd=(--sd "$FLIGHT_EMU_SD")
     sd_state=mounted
 fi
-timeout 25s "$ESP_EMU" --chip esp32p4 --firmware "$flash" --elf airspace_personal.elf \
-    "${rom[@]}" "${sd[@]}" --timeout 8s \
-    --i2c-dev 1:0x5d,width=2,fill=0,reg=0x8140=0x39,reg=0x8141=0x31,reg=0x8142=0x31 \
-    >"$logs" 2>&1
-rg -F 'Display initialized' "$logs"
-rg -F 'TouchPad_ID:0x39,0x31,0x31' "$logs"
-rg -F "UI ready, home=$expected, SD=$sd_state" "$logs"
-if rg -e 'Firmware abort|Guru Meditation|ESP_ERROR_CHECK failed' "$logs"; then
-    exit 1
-fi
+: >"$logs"
+for ((boot = 1; boot <= boots; boot++)); do
+    printf 'Boot %s/%s, fixture %s\n' "$boot" "$boots" "$state" | tee -a "$logs"
+    timeout 25s "$ESP_EMU" --chip esp32p4 --firmware "$flash" --elf airspace_personal.elf \
+        "${rom[@]}" "${sd[@]}" --timeout 8s \
+        --i2c-dev 1:0x5d,width=2,fill=0,reg=0x8140=0x39,reg=0x8141=0x31,reg=0x8142=0x31 \
+        >"$scratch/boot.log" 2>&1 || { cat "$scratch/boot.log" >>"$logs"; exit 1; }
+    cat "$scratch/boot.log" >>"$logs"
+    rg -F 'Display initialized' "$scratch/boot.log"
+    rg -F 'TouchPad_ID:0x39,0x31,0x31' "$scratch/boot.log"
+    rg -F "UI ready, home=$expected, SD=$sd_state" "$scratch/boot.log"
+    if rg -e 'Firmware abort|Guru Meditation|ESP_ERROR_CHECK failed' "$scratch/boot.log"; then
+        exit 1
+    fi
+done
