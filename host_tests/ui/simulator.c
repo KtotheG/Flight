@@ -214,11 +214,12 @@ static void test(simulation *sim)
         flight_ui_restore(sim->ui, 25, true, 1);
         sim->view.status = "Photo fixture from public imagery";
         sim->view.location = "New York area";
-        sim->view.map_status = "USGS NAIP / NASA VIIRS City Lights (2012)";
+        sim->view.map_status = FLIGHT_PHOTO_CREDIT " | NASA VIIRS";
         sim->view.photo = aerial;
         sim->view.lights = lights;
-        sim->view.darkness = 70;
-        sim->view.lights_opacity = 58;
+        bool twilight = getenv("FLIGHT_SIM_TWILIGHT") != NULL;
+        sim->view.darkness = twilight ? 100 : 0;
+        sim->view.lights_opacity = twilight ? 88 : 0;
         if (aerial) {
             lv_image_header_t header;
             if (lv_image_decoder_get_info(aerial, &header) != LV_RESULT_OK ||
@@ -227,7 +228,7 @@ static void test(simulation *sim)
         if (lights) {
             lv_image_header_t header;
             if (lv_image_decoder_get_info(lights, &header) != LV_RESULT_OK ||
-                header.w != FLIGHT_UI_WIDTH || header.h != FLIGHT_UI_HEIGHT) exit(EXIT_FAILURE);
+                header.w != FLIGHT_UI_WIDTH / 4 || header.h != FLIGHT_UI_HEIGHT / 4) exit(EXIT_FAILURE);
         }
         flight_ui_render(sim->ui, &sim->view);
         pump();

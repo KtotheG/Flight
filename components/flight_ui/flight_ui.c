@@ -119,7 +119,8 @@ static void show_controls(flight_ui *ui, bool show)
     visible(ui->toolbar, show);
     visible(ui->weather_panel, show);
     if (!show) visible(ui->keyboard, false);
-    lv_obj_set_y(ui->map_status, show ? 54 : FLIGHT_UI_HEIGHT - 44);
+    lv_obj_align(ui->map_status, show ? LV_ALIGN_TOP_LEFT : LV_ALIGN_BOTTOM_LEFT,
+                 16, show ? 54 : -14);
     lv_label_set_text(lv_obj_get_child(ui->controls, 0), show ? "Done" : "Controls");
 }
 
@@ -232,6 +233,8 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_set_style_bg_color(ui->map, lv_color_hex(0x0b1e24), 0);
     ui->photo = lv_image_create(ui->map);
     ui->lights = lv_image_create(ui->map);
+    /* The VIIRS mosaic is opaque. Add its light without replacing the base photo. */
+    lv_image_set_blend_mode(ui->lights, LV_BLEND_MODE_ADDITIVE);
     ui->darkness = panel(ui->map, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
     lv_obj_set_style_radius(ui->darkness, 0, 0);
     lv_obj_set_style_bg_color(ui->darkness, lv_color_black(), 0);
@@ -320,7 +323,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     return ui;
 }
 
-static void update_source(lv_obj_t *image, const void *next)
+static void update_source(lv_obj_t *image, const void *next, bool scale_to_map)
 {
     const void *current = lv_image_get_src(image);
     if (current == next) return;
@@ -328,7 +331,19 @@ static void update_source(lv_obj_t *image, const void *next)
         lv_image_src_get_type(next) == LV_IMAGE_SRC_FILE && strcmp(current, next) == 0)
         return;
     lv_image_set_src(image, NULL);
-    if (next) lv_image_set_src(image, next);
+    if (next && scale_to_map) {
+        lv_image_header_t header;
+        if (lv_image_decoder_get_info(next, &header) != LV_RESULT_OK || !header.w || !header.h ||
+            FLIGHT_UI_WIDTH % header.w || FLIGHT_UI_HEIGHT % header.h ||
+            FLIGHT_UI_WIDTH / header.w != FLIGHT_UI_HEIGHT / header.h)
+            return;
+        lv_image_set_src(image, next);
+        lv_image_set_pivot(image, header.w / 2, header.h / 2);
+        lv_image_set_antialias(image, true);
+        lv_image_set_scale(image, LV_SCALE_NONE * FLIGHT_UI_WIDTH / header.w);
+    } else if (next) {
+        lv_image_set_src(image, next);
+    }
     lv_obj_align(image, LV_ALIGN_CENTER, 0, 0);
 }
 
@@ -344,10 +359,10 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         lv_obj_readjust_scroll(lv_obj_get_parent(ui->weather), LV_ANIM_OFF);
     }
     lv_label_set_text(ui->map_status, view->map_status ? view->map_status : "Photo unavailable");
-    update_source(ui->photo, view->photo);
-    update_source(ui->lights, view->lights);
+    update_source(ui->photo, view->photo, false);
+    update_source(ui->lights, view->lights, true);
     lv_obj_set_style_bg_opa(ui->darkness, view->darkness, 0);
-    lv_obj_set_style_opa(ui->lights, view->lights_opacity, 0);
+    lv_obj_set_style_image_opa(ui->lights, view->lights_opacity, 0);
     apply_mode(ui);
     for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
         track_marker *marker = &ui->track[i];

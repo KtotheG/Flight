@@ -517,8 +517,8 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
         .tracks = tracks, .track_count = count, .photo = photo_source, .lights = lights,
         .darkness = timed ? (lv_opa_t)((1.0 - solar.lighting.day) * 255.0) : 0,
         .lights_opacity = lights ? (lv_opa_t)(solar.lighting.lights * 255.0) : 0,
-        .map_status = photo_source ? (lights ? "USGS NAIP | NASA VIIRS City Lights (2012)"
-                                            : "USGS NAIP | Night layer unavailable")
+        .map_status = photo_source ? (lights ? FLIGHT_PHOTO_CREDIT " | NASA VIIRS"
+                                            : FLIGHT_PHOTO_CREDIT " | Night layer unavailable")
                                    : sd_ready ? "Aerial imagery unavailable" : "SD unavailable"
     };
     if (bsp_display_lock(100)) {

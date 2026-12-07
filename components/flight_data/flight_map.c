@@ -53,17 +53,20 @@ bool flight_map_url(const flight_map *map, flight_map_layer layer, char *out, si
     int n;
     if (layer == FLIGHT_AERIAL) {
         n = snprintf(out, size,
-            "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/"
-            "exportImage?bbox=%.3f,%.3f,%.3f,%.3f&bboxSR=3857&imageSR=3857"
-            "&size=%d,%d&format=jpg&f=image", west, south, east, north,
-            FLIGHT_MAP_WIDTH, FLIGHT_MAP_HEIGHT);
+            "https://tiles.maps.eox.at/wms?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap"
+            "&LAYERS=s2cloudless-2024_3857&STYLES=&SRS=EPSG:3857"
+            "&WIDTH=%d&HEIGHT=%d&FORMAT=image/jpeg&BBOX=%.3f,%.3f,%.3f,%.3f",
+            FLIGHT_MAP_WIDTH, FLIGHT_MAP_HEIGHT, west, south, east, north);
     } else if (layer == FLIGHT_NIGHT_LIGHTS) {
+        /* Sample the coarse lights nearer their native resolution at close ranges. */
+        unsigned divisor = map->radius_nm <= 10 ? 8 : map->radius_nm <= 25 ? 4 :
+                           map->radius_nm <= 50 ? 2 : 1;
         n = snprintf(out, size,
             "https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi?"
             "SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=VIIRS_CityLights_2012"
             "&STYLES=&SRS=EPSG:3857&BBOX=%.3f,%.3f,%.3f,%.3f"
-            "&WIDTH=%d&HEIGHT=%d&FORMAT=image/png",
-            west, south, east, north, FLIGHT_MAP_WIDTH, FLIGHT_MAP_HEIGHT);
+            "&WIDTH=%u&HEIGHT=%u&FORMAT=image/png",
+            west, south, east, north, FLIGHT_MAP_WIDTH / divisor, FLIGHT_MAP_HEIGHT / divisor);
     } else return false;
     return n >= 0 && (size_t)n < size;
 }
@@ -72,7 +75,7 @@ bool flight_map_key(const flight_map *map, flight_map_layer layer, char *out, si
 {
     if (!map || !out || !size || (layer != FLIGHT_AERIAL && layer != FLIGHT_NIGHT_LIGHTS))
         return false;
-    int n = snprintf(out, size, "v2_%ld_%ld_%u.%s", (long)map->latitude_e6,
+    int n = snprintf(out, size, "v3_%ld_%ld_%u.%s", (long)map->latitude_e6,
                      (long)map->longitude_e6, map->radius_nm,
                      layer == FLIGHT_AERIAL ? "jpg" : "png");
     return n >= 0 && (size_t)n < size;

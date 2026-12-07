@@ -8,6 +8,8 @@
 #define FLIGHT_UI_WIDTH 1024
 #define FLIGHT_UI_HEIGHT 600
 #define FLIGHT_UI_TRACKS 64
+#define FLIGHT_PHOTO_CREDIT "Sentinel-2 cloudless (s2maps.eu) by EOX IT Services GmbH\n" \
+                            "Contains modified Copernicus Sentinel data 2024"
 
 typedef enum {
     FLIGHT_UI_RANGE, FLIGHT_UI_MODE, FLIGHT_UI_THEME, FLIGHT_UI_TRACK,

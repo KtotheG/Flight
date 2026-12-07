@@ -43,8 +43,11 @@ ASOS and AWOS use IEM's NOAA MADIS high-frequency feed only after a station
 type match from the ATIS Relay catalog. These observations retain their
 METAR encoding and source label. If the source or exact station type cannot
 be verified, that report is unavailable. The nearest result searches fresh METAR stations in a bounded area
-around the saved home. Photo mode uses USGS NAIP where available and NASA
-VIIRS City Lights 2012. The map cache is keyed by confirmed coordinates and
+around the saved home. Photo mode uses [Sentinel-2 cloudless](https://s2maps.eu) by EOX IT Services
+GmbH (contains modified Copernicus Sentinel data 2024,
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)) and
+NASA VIIRS City Lights 2012. The firmware requests only the current map extent
+and caches the response on-device for personal, noncommercial use. The map cache is keyed by confirmed coordinates and
 view range. Current implementations omit wrapped imagery at the antimeridian.
 
 The user enters and confirms a home on the touchscreen. There is no location

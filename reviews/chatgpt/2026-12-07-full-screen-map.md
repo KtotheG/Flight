@@ -24,3 +24,24 @@ aircraft to open the overlays. Tap **Done** to return to the map.
 Aircraft markers and photo attribution remain over the map. The SDL
 test verifies the default and restored overlay states and can capture
 the full-screen view with live-source imagery fixtures.
+
+## Imagery follow-up v0.4.3
+
+The earlier NAIP JPEG itself contained square coverage gaps and flight-line
+seams along the coast. The revised default requests a 1024×600 cloudless
+Sentinel-2 mosaic over the same geographic bounds. The separate NASA night
+layer uses a smaller source image at close ranges and interpolates it to the
+map extent. Additive compositing keeps the night layer's dark background
+from replacing the daytime photo. The image cache revision forces one
+refresh for the current range.
+
+The New York-area test used a live 1024×600 Sentinel-2 WMS JPEG and a
+matching 256×150 NASA VIIRS PNG at 25 NM. The SDL pointer tests and capture
+passed in daylight and twilight. Weather and map data regressions passed.
+The display size and camera imagery source resolution limit detail at
+wide coverage. This was a simulator and host verification.
+
+[Sentinel-2 cloudless](https://s2maps.eu) by EOX IT Services GmbH contains
+modified Copernicus Sentinel data 2024. The imagery and screenshots that
+include it are shared under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+[NASA VIIRS source](https://gibs.earthdata.nasa.gov/).
