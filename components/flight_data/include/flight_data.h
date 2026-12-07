@@ -52,6 +52,8 @@ typedef enum {
 
 /* Each cache is owned by one worker. Publish copies to the UI thread. */
 bool flight_icao_parse(const char *input, char output[5]);
+bool flight_weather_nearest(const char *json, size_t length, double latitude, double longitude,
+                            int64_t now, char icao[5]);
 flight_parse_result flight_weather_parse(flight_weather *out, flight_report_type type,
                                         const char *icao, const char *json, size_t length,
                                         int64_t fetched_at);
