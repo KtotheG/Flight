@@ -1,0 +1,21 @@
+name: Target network build
+on: [push, pull_request]
+jobs:
+  target:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.4.5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production P4 firmware
+        shell: bash
+        run: |
+          . /opt/esp/idf/export.sh
+          idf.py set-target esp32p4
+          idf.py build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: network-diagnostic-build
+          path: |
+            build/*.bin
+            build/*.elf
+            build/flasher_args.json
