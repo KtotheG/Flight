@@ -9,6 +9,7 @@ on:
       - 'dependencies.lock'
       - 'partitions.csv'
       - 'sdkconfig.defaults'
+      - 'sdkconfig.rev3'
       - 'CMakeLists.txt'
       - '.github/workflows/flight-integration.yml'
   workflow_dispatch:
@@ -35,10 +36,15 @@ jobs:
         with:
           esp_idf_version: v5.4.5
           target: esp32p4
-          command: idf.py build
-      - run: python3 installer/package.py build airspace-personal-7b.zip
+          command: >-
+            idf.py -B build/early build &&
+            idf.py -B build/rev3 -D SDKCONFIG=build/rev3/sdkconfig
+            -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.rev3' build
+      - run: |
+          python3 installer/package.py build/early airspace-personal-7b-early.zip
+          python3 installer/package.py build/rev3 airspace-personal-7b-rev3.zip
       - uses: actions/upload-artifact@v4
         with:
           name: airspace-personal-7b
-          path: airspace-personal-7b.zip
+          path: airspace-personal-7b-*.zip
           if-no-files-found: error

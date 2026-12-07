@@ -1,6 +1,9 @@
 # Airspace Personal firmware for Waveshare 7B
 
 This candidate is for Waveshare ESP32-P4-WIFI6-Touch-LCD-7B, SKU 32510.
+Choose the ZIP for your P4 chip revision. The `early` ZIP supports chip
+revisions v0.1 through v1.99. The `rev3` ZIP supports v3.0 through v3.99.
+Use the flash tool's detected chip revision or board purchase documentation.
 It uses the board's existing ESP32-C6 companion firmware. Keep the factory
 recovery image handy if the board currently has factory software you need.
 A new partition layout can make existing applications inaccessible.

@@ -182,6 +182,6 @@ direct_dependencies:
 - idf
 - lvgl/lvgl
 - waveshare/esp32_p4_wifi6_touch_lcd_7b
-manifest_hash: bc501de4241d36bc2eb5bc3d3742d16178c218c4a69eb7a76973594628bff64f
+manifest_hash: bf85c577122a0db227b22626f0032fff4a1bb5b7fd6a15b1870f7318607c5b1a
 target: esp32p4
 version: 2.0.0

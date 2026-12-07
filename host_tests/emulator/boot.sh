@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Run the exact target binaries with an idle GT911 I2C register-file fixture.
+set -euo pipefail
+: "${IDF_PATH:?Source the ESP-IDF environment first}"
+: "${ESP_EMU:?Set ESP_EMU to the ESP-EMU v1.4.0 executable}"
+build="$(realpath "${1:?Specify the ESP-IDF build directory}")"
+state="${2:-empty}"
+logs="$(realpath -m "${FLIGHT_EMU_LOG:-flight-emu-${state}.log}")"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+cd "$build"
+flash="$scratch/flash.bin"
+extra=()
+case "$state" in
+    empty) expected=EMPTY ;;
+    saved|corrupt)
+        expected=READY
+        if [[ "$state" == corrupt ]]; then expected=CORRUPT; fi
+        python - "$scratch" "$state" <<'PY'
+from pathlib import Path
+import struct
+import sys
+import zlib
+
+base = Path(sys.argv[1])
+# Public JFK coordinates as a synthetic saved-home fixture.
+record = struct.pack("<4siiII", b"AIR1", 40639160, -73763940, 5, 0)
+crc = zlib.crc32(record)
+if sys.argv[2] == "corrupt":
+    crc ^= 1
+(base / "home.bin").write_bytes(record + struct.pack("<I", crc))
+(base / "nvs.csv").write_text(
+    "key,type,encoding,value\nairspace,namespace,,\nhome0,file,binary," +
+    str(base / "home.bin") + "\n"
+)
+PY
+        python "$IDF_PATH/components/nvs_flash/nvs_partition_generator/nvs_partition_gen.py" \
+            generate "$scratch/nvs.csv" "$scratch/nvs.bin" 0x6000 --version 2
+        extra=(0x9000 "$scratch/nvs.bin") ;;
+    *) echo "Expected empty, saved or corrupt" >&2; exit 2 ;;
+esac
+python -m esptool --chip esp32p4 merge_bin -o "$flash" @flash_args "${extra[@]}"
+rom=()
+if [[ -n "${FLIGHT_EMU_ROM:-}" ]]; then
+    : "${FLIGHT_EMU_EFUSE:?Set the matching eFuse fixture}"
+    rom=(--rom "$FLIGHT_EMU_ROM" --efuse "$FLIGHT_EMU_EFUSE")
+fi
+sd=()
+sd_state=unavailable
+if [[ -n "${FLIGHT_EMU_SD:-}" ]]; then
+    sd=(--sd "$FLIGHT_EMU_SD")
+    sd_state=mounted
+fi
+timeout 25s "$ESP_EMU" --chip esp32p4 --firmware "$flash" --elf airspace_personal.elf \
+    "${rom[@]}" "${sd[@]}" --timeout 8s \
+    --i2c-dev 1:0x5d,width=2,fill=0,reg=0x8140=0x39,reg=0x8141=0x31,reg=0x8142=0x31 \
+    >"$logs" 2>&1
+rg -F 'Display initialized' "$logs"
+rg -F 'TouchPad_ID:0x39,0x31,0x31' "$logs"
+rg -F "UI ready, home=$expected, SD=$sd_state" "$logs"
+if rg -e 'Firmware abort|Guru Meditation|ESP_ERROR_CHECK failed' "$logs"; then
+    exit 1
+fi

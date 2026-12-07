@@ -58,8 +58,11 @@ static char phone_url[64];
 static char selected[7];
 static flight_report_type weather_type;
 static flight_traffic traffic;
-static flight_weather reports[2];
-static int64_t next_aircraft, next_weather[2], next_map;
+static flight_weather reports[FLIGHT_REPORT_TYPES];
+static char catalog_station[5];
+static flight_report_type catalog_type = FLIGHT_REPORT_TYPES;
+static int64_t next_aircraft, next_weather[FLIGHT_REPORT_TYPES], next_map;
+static int64_t next_catalog, catalog_expires, relay_backoff;
 static uint32_t traffic_generation;
 static unsigned traffic_range;
 static char image_sources[2][128];
@@ -284,7 +287,7 @@ static void refresh_traffic(const flight_map *map, uint32_t generation,
              map->latitude_e6 / 1e6, map->longitude_e6 / 1e6, range_nm);
     char *body;
     size_t length;
-    int status = flight_https_text(url, &body, &length);
+    int status = flight_https_text(url, NULL, &body, &length);
     if (status == 429) next_aircraft = monotonic + 900;
     if (status != 200 || flight_traffic_parse(&traffic, body, length, now) == FLIGHT_PARSE_INVALID)
         traffic.refresh_failed = true;
@@ -307,27 +310,26 @@ static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
              fmin(90.0, saved.lat + 1.25), fmin(180.0, saved.lon + width));
     char *body;
     size_t length;
-    int status = flight_https_text(url, &body, &length);
+    int status = flight_https_text(url, NULL, &body, &length);
     if (status == 200 && flight_weather_nearest(body, length, saved.lat, saved.lon, now, nearest)) {
-        flight_weather_parse(&reports[0], FLIGHT_METAR, nearest, body, length, now);
+        if (!station[0] || strcmp(station, nearest) == 0)
+            flight_weather_parse(&reports[0], FLIGHT_METAR, nearest, body, length, now);
     } else if (status == 200 || status == 204) {
         nearest[0] = 0;
     }
     free(body);
 }
 
-static void refresh_weather(int64_t monotonic, int64_t now)
+static void refresh_awc(flight_report_type index, const char *active_station,
+                        int64_t monotonic, int64_t now)
 {
-    const char *active_station = station[0] ? station : nearest;
-    unsigned index = weather_type;
-    if (!active_station[0] || index >= 2 || monotonic < next_weather[index]) return;
     next_weather[index] = monotonic + WX_INTERVAL;
     char url[96];
     snprintf(url, sizeof url, "https://aviationweather.gov/api/data/%s?ids=%s&format=json",
              index == 0 ? "metar" : "taf", active_station);
     char *body;
     size_t length;
-    int status = flight_https_text(url, &body, &length);
+    int status = flight_https_text(url, NULL, &body, &length);
     if (status == 429) next_weather[index] = monotonic + 900;
     if (status == 204) {
         flight_weather_parse(&reports[index], index, active_station, "[]", 2, now);
@@ -337,6 +339,77 @@ static void refresh_weather(int64_t monotonic, int64_t now)
         reports[index].refresh_failed = true;
     }
     free(body);
+}
+
+static int relay_request(const char *tool, const char *icao, int64_t monotonic,
+                         char **body, size_t *length)
+{
+    char payload[192];
+    snprintf(payload, sizeof payload,
+             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
+             "\"params\":{\"name\":\"%s\",\"arguments\":{\"icao\":\"%s\"}}}", tool, icao);
+    int status = flight_https_text("https://atisrelay.com/mcp", payload, body, length);
+    if (status == 429) relay_backoff = monotonic + 3600;
+    return status;
+}
+
+static void refresh_atis(const char *icao, int64_t monotonic, int64_t now)
+{
+    if (monotonic < relay_backoff) return;
+    next_weather[FLIGHT_ATIS] = monotonic + 1200;
+    char *body;
+    size_t length;
+    int status = relay_request("get_datis", icao, monotonic, &body, &length);
+    flight_weather *report = &reports[FLIGHT_ATIS];
+    if (status != 200 || flight_atis_parse(report, icao, body, length, now) == FLIGHT_PARSE_INVALID)
+        report->refresh_failed = true;
+    free(body);
+}
+
+static void refresh_surface(flight_report_type type, const char *icao,
+                            int64_t monotonic, int64_t now)
+{
+    if (icao[0] != 'K') return;
+    if ((strcmp(catalog_station, icao) != 0 || monotonic >= catalog_expires) &&
+        monotonic >= next_catalog && monotonic >= relay_backoff) {
+        next_catalog = monotonic + 3600;
+        char *body;
+        size_t length;
+        int status = relay_request("get_awos", icao, monotonic, &body, &length);
+        if (status == 200) {
+            catalog_type = flight_surface_catalog(icao, body, length);
+            memcpy(catalog_station, icao, sizeof catalog_station);
+            catalog_expires = monotonic + 7 * 86400;
+        }
+        free(body);
+    }
+    if (catalog_type != type || strcmp(catalog_station, icao) != 0 ||
+        monotonic >= catalog_expires) return;
+
+    next_weather[type] = monotonic + WX_INTERVAL;
+    char url[240];
+    snprintf(url, sizeof url,
+             "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=%s"
+             "&data=metar&hours=1&tz=Etc%%2FUTC&format=onlycomma&latlon=no&elev=no"
+             "&missing=empty&trace=empty&direct=no&report_type=1", icao + 1);
+    char *body;
+    size_t length;
+    int status = flight_https_text(url, NULL, &body, &length);
+    if (status == 429) next_weather[type] = monotonic + 1800;
+    flight_weather *report = &reports[type];
+    if (status != 200 ||
+        flight_surface_parse(report, type, icao, body, length, now) == FLIGHT_PARSE_INVALID)
+        report->refresh_failed = true;
+    free(body);
+}
+
+static void refresh_weather(int64_t monotonic, int64_t now)
+{
+    const char *icao = station[0] ? station : nearest;
+    if (!icao[0] || monotonic < next_weather[weather_type]) return;
+    if (weather_type <= FLIGHT_TAF) refresh_awc(weather_type, icao, monotonic, now);
+    else if (weather_type == FLIGHT_ATIS) refresh_atis(icao, monotonic, now);
+    else refresh_surface(weather_type, icao, monotonic, now);
 }
 
 static void refresh_map(const flight_map *map, int64_t monotonic, bool can_download)
@@ -364,7 +437,7 @@ static void refresh_map(const flight_map *map, int64_t monotonic, bool can_downl
 static void draw(const flight_map *map, uint32_t generation, int64_t now)
 {
     static flight_ui_track tracks[FLIGHT_UI_TRACKS];
-    static char weather[FLIGHT_REPORT_CAPACITY + 130];
+    static char weather[FLIGHT_REPORT_CAPACITY + 240];
     char location[80], aircraft_status[128];
     char status[100];
     bool online = flight_wifi_online();
@@ -407,21 +480,26 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
     }
 
     const char *active_station = station[0] ? station : nearest;
-    flight_availability weather_state = FLIGHT_UNAVAILABLE;
-    if (weather_type <= FLIGHT_TAF)
-        weather_state = flight_weather_status(&reports[weather_type], active_station, weather_type, now);
+    const flight_weather *r = &reports[weather_type];
+    flight_availability weather_state = flight_weather_status(r, active_station, weather_type, now);
+    const char *source = weather_type <= FLIGHT_TAF ? "AviationWeather.gov" :
+                         weather_type == FLIGHT_ATIS ? "ATIS Relay / FAA SWIM" :
+                         "IEM / NOAA MADIS HF, METAR encoding";
     if (weather_state != FLIGHT_UNAVAILABLE) {
-        const flight_weather *r = &reports[weather_type];
         if (r->reported_at > 0 && now >= r->reported_at)
-            snprintf(weather, sizeof weather, "%s %s | AviationWeather.gov\nIssued %" PRId64
-                     " min ago%s\n\n%s", active_station, report_names[weather_type], (now - r->reported_at) / 60,
-                     weather_state == FLIGHT_STALE || !online ? " | stale" : "", r->text);
+            snprintf(weather, sizeof weather, "%s %s | %s\n%s %" PRId64
+                     " min ago%s%s\n\n%s", active_station, report_names[weather_type], source,
+                     weather_type == FLIGHT_ATIS ? "Provider observed" : "Reported",
+                     (now - r->reported_at) / 60,
+                     weather_state == FLIGHT_STALE || !online ? " | stale" : "",
+                     weather_type == FLIGHT_ATIS ? "\nNOT FOR OPERATIONAL USE" : "", r->text);
         else
-            snprintf(weather, sizeof weather, "%s %s | AviationWeather.gov\nAge unavailable\n\n%s",
-                     active_station, report_names[weather_type], r->text);
+            snprintf(weather, sizeof weather, "%s %s | %s\nAge unavailable%s\n\n%s",
+                     active_station, report_names[weather_type], source,
+                     weather_type == FLIGHT_ATIS ? "\nNOT FOR OPERATIONAL USE" : "", r->text);
     } else {
-        snprintf(weather, sizeof weather, "%s %s unavailable",
-                 active_station[0] ? active_station : "Airport", report_names[weather_type]);
+        snprintf(weather, sizeof weather, "%s %s unavailable\n%s",
+                 active_station[0] ? active_station : "Airport", report_names[weather_type], source);
     }
 
     if (nearest[0]) {

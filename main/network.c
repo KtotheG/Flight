@@ -81,7 +81,7 @@ esp_err_t flight_wifi_connect(const char *ssid, const char *password)
     return esp_wifi_connect();
 }
 
-static esp_http_client_handle_t open_client(const char *url, int *status)
+static esp_http_client_handle_t open_client(const char *url, const char *payload, int *status)
 {
     *status = 0;
     esp_http_client_config_t config = {
@@ -91,7 +91,14 @@ static esp_http_client_handle_t open_client(const char *url, int *status)
     };
     esp_http_client_handle_t client = esp_http_client_init(&config);
     if (!client) return NULL;
-    if (esp_http_client_open(client, 0) != ESP_OK ||
+    size_t size = payload ? strlen(payload) : 0;
+    if (payload) {
+        esp_http_client_set_method(client, HTTP_METHOD_POST);
+        esp_http_client_set_header(client, "Content-Type", "application/json");
+        esp_http_client_set_header(client, "Accept", "application/json, text/event-stream");
+    }
+    if (esp_http_client_open(client, size) != ESP_OK ||
+        (size && esp_http_client_write(client, payload, size) != (int)size) ||
         esp_http_client_fetch_headers(client) < 0) {
         esp_http_client_cleanup(client);
         return NULL;
@@ -100,12 +107,12 @@ static esp_http_client_handle_t open_client(const char *url, int *status)
     return client;
 }
 
-int flight_https_text(const char *url, char **out, size_t *length)
+int flight_https_text(const char *url, const char *payload, char **out, size_t *length)
 {
     *out = NULL;
     *length = 0;
     int status;
-    esp_http_client_handle_t client = open_client(url, &status);
+    esp_http_client_handle_t client = open_client(url, payload, &status);
     if (!client) return 0;
     if (status == 200) {
         char *body = heap_caps_malloc(MAX_TEXT + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -130,7 +137,7 @@ bool flight_https_image(const char *url, const char *path, bool png)
     char temp[160];
     if (snprintf(temp, sizeof temp, "%s.tmp", path) >= sizeof temp) return false;
     int status;
-    esp_http_client_handle_t client = open_client(url, &status);
+    esp_http_client_handle_t client = open_client(url, NULL, &status);
     if (!client) return false;
     bool ok = false;
     FILE *file = status == 200 ? fopen(temp, "wb") : NULL;

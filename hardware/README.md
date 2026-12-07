@@ -40,11 +40,11 @@ No added sensing hardware or fan is in the BOM.
 | Item | Allowance | Source |
 | --- | ---: | --- |
 | Waveshare 7B, SKU 32510 | $48.99 | [Manufacturer](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-7b.htm), [RobotShop](https://www.robotshop.com/products/waveshare-esp32-p4-7-touch-display-development-board-1024600-5-point-touch-wi-fi-6-bluetooth-5-no-camera) |
-| 5 V, 3 A USB-C power supply with cable | $12.00 | [Adafruit 5802](https://www.adafruit.com/product/5802) |
-| 32 GB microSD, FAT32 | $10.00 | Retail allowance |
-| USB data cable for installation | $6.00 | Retail allowance |
+| 5 V, 3 A USB-C power supply with cable | $5.95 | [Adafruit 5802](https://www.adafruit.com/product/5802) |
+| 32 GB microSD, FAT32 | $13.69 | [Adafruit 6010](https://www.adafruit.com/product/6010) |
+| USB data cable for installation | $4.95 | [Adafruit 4474](https://www.adafruit.com/product/4474) |
 | Enclosure stock, feet and isolated mounts | $14.00 | Material allowance, excludes paid machining |
-| Total before tax and shipping | **$90.99** | Estimate |
+| Total before tax and shipping | **$87.58** | Estimate |
 
 The board allowance comes from the existing manufacturer trade study.
 The current manufacturer shop returned HTTP 403 to the build environment.

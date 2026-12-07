@@ -37,9 +37,12 @@ python3 hardware/thermal.py
 The aircraft provider is adsb.lol, at a nominal three-minute polling interval
 to stay within the published 500 requests/day/IP allowance for a single device.
 The device backs off on HTTP 429 and displays age and stale status. Airport
-METAR and TAF come from AviationWeather.gov. ATIS, ASOS and AWOS explicitly
-show unavailable because a reliable report source is still needed for those
-tabs. The nearest result searches fresh METAR stations in a bounded area
+METAR and TAF come from AviationWeather.gov. D-ATIS uses ATIS Relay's public MCP allowance. The app labels its capture
+time as provider-observed and displays FAA SWIM's operational-use notice.
+ASOS and AWOS use IEM's NOAA MADIS high-frequency feed only after a station
+type match from the ATIS Relay catalog. These observations retain their
+METAR encoding and source label. If the source or exact station type cannot
+be verified, that report is unavailable. The nearest result searches fresh METAR stations in a bounded area
 around the saved home. Photo mode uses USGS NAIP where available and NASA
 VIIRS City Lights 2012. The map cache is keyed by confirmed coordinates and
 view range. Current implementations omit wrapped imagery at the antimeridian.
