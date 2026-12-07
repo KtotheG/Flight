@@ -25,12 +25,12 @@ jobs:
           idf.py set-target esp32p4
           idf.py build
           cd build
-          python -m esptool --chip esp32p4 merge-bin -o merged_flash.bin @flash_args
+          python -m esptool --chip esp32p4 merge_bin -o merged_flash.bin @flash_args
           cd "$RUNNER_TEMP/hosted/slave"
           idf.py set-target esp32c6
           idf.py build
           cd build
-          python -m esptool --chip esp32c6 merge-bin -o merged_flash.bin @flash_args
+          python -m esptool --chip esp32c6 merge_bin -o merged_flash.bin @flash_args
       - name: Execute dual MCU experiment
         run: |
           set -eu
@@ -42,7 +42,7 @@ jobs:
           trap 'kill "$slave" 2>/dev/null || true' EXIT
           for i in $(seq 1 30); do test -S "$sock" && break; sleep 1; done
           test -S "$sock"
-          timeout 180 env RUST_LOG=info esp-emu --chip esp32p4 --firmware "$p/merged_flash.bin" --elf "$p/station.elf" --hosted "bridge:host:$sock" > evidence/p4.log 2>&1 || true
+          timeout 180 env RUST_LOG=info esp-emu --chip esp32p4 --firmware "$p/merged_flash.bin" --elf "$p/wifi_station.elf" --hosted "bridge:host:$sock" > evidence/p4.log 2>&1 || true
           cat evidence/p4.log
           grep -Ei 'got ip: *[1-9][0-9]*\.' evidence/p4.log
       - uses: actions/upload-artifact@v4
