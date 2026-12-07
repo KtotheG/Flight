@@ -1,0 +1,322 @@
+#include "flight_ui.h"
+
+#include <math.h>
+#include <string.h>
+
+static const unsigned ranges[] = {10, 25, 50, 100};
+
+typedef struct {
+    lv_obj_t *button;
+    lv_obj_t *label;
+    char id[7];
+} track_marker;
+
+struct flight_ui {
+    flight_ui_dispatch dispatch;
+    void *context;
+    lv_obj_t *root;
+    lv_obj_t *map;
+    lv_obj_t *photo;
+    lv_obj_t *darkness;
+    lv_obj_t *lights;
+    lv_obj_t *rings[3];
+    lv_obj_t *map_status;
+    lv_obj_t *status;
+    lv_obj_t *location;
+    lv_obj_t *traffic;
+    lv_obj_t *weather;
+    lv_obj_t *station;
+    lv_obj_t *keyboard;
+    lv_obj_t *range_label;
+    lv_obj_t *mode_label;
+    lv_obj_t *confirm;
+    track_marker track[FLIGHT_UI_TRACKS];
+    unsigned range_index;
+    unsigned theme;
+    bool photo_mode;
+};
+
+static lv_obj_t *at(lv_obj_t *object, int x, int y, int w, int h)
+{
+    lv_obj_set_align(object, LV_ALIGN_TOP_LEFT);
+    lv_obj_set_pos(object, x, y);
+    lv_obj_set_size(object, w, h);
+    return object;
+}
+
+static lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, const char *text)
+{
+    lv_obj_t *result = lv_label_create(parent);
+    lv_obj_set_pos(result, x, y);
+    lv_obj_set_width(result, w);
+    lv_label_set_text(result, text);
+    return result;
+}
+
+static lv_obj_t *panel(lv_obj_t *parent, int x, int y, int w, int h)
+{
+    lv_obj_t *result = at(lv_obj_create(parent), x, y, w, h);
+    lv_obj_set_style_pad_all(result, 0, 0);
+    lv_obj_set_style_border_width(result, 0, 0);
+    lv_obj_remove_flag(result, LV_OBJ_FLAG_SCROLLABLE);
+    return result;
+}
+
+static lv_obj_t *button(lv_obj_t *parent, int x, int y, int w, const char *text,
+                        lv_event_cb_t callback, flight_ui *ui)
+{
+    lv_obj_t *result = at(lv_button_create(parent), x, y, w, 42);
+    lv_obj_center(label(result, 0, 0, LV_SIZE_CONTENT, text));
+    lv_obj_add_event_cb(result, callback, LV_EVENT_CLICKED, ui);
+    return result;
+}
+
+static void emit(flight_ui *ui, flight_ui_action action, unsigned value, const char *text)
+{
+    if (ui->dispatch) ui->dispatch(action, value, text, ui->context);
+}
+
+static void visible(lv_obj_t *obj, bool show)
+{
+    if (show) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void apply_mode(flight_ui *ui)
+{
+    visible(ui->photo, ui->photo_mode && lv_image_get_src(ui->photo));
+    visible(ui->lights, ui->photo_mode && lv_image_get_src(ui->lights));
+    visible(ui->darkness, ui->photo_mode && lv_image_get_src(ui->photo));
+    visible(ui->map_status, ui->photo_mode);
+    for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i)
+        visible(ui->rings[i], !ui->photo_mode);
+}
+
+static void range_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    ui->range_index = (ui->range_index + 1) % (sizeof ranges / sizeof *ranges);
+    lv_label_set_text_fmt(ui->range_label, "%u NM radius", ranges[ui->range_index]);
+    emit(ui, FLIGHT_UI_RANGE, ranges[ui->range_index], NULL);
+}
+
+static void mode_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    ui->photo_mode = !ui->photo_mode;
+    lv_label_set_text(ui->mode_label, ui->photo_mode ? "Photo" : "Radar");
+    apply_mode(ui);
+    emit(ui, FLIGHT_UI_MODE, ui->photo_mode, NULL);
+}
+
+static void wifi_clicked(lv_event_t *event)
+{
+    emit(lv_event_get_user_data(event), FLIGHT_UI_WIFI, 0, NULL);
+}
+
+static void theme_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    ui->theme ^= 1;
+    lv_obj_set_style_bg_color(ui->map, lv_color_hex(ui->theme ? 0x241b14 : 0x0b1e24), 0);
+    emit(ui, FLIGHT_UI_THEME, ui->theme, NULL);
+}
+
+static void weather_changed(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    unsigned id = lv_buttonmatrix_get_selected_button(lv_event_get_target(event));
+    if (id < 5) emit(ui, FLIGHT_UI_WEATHER, id, NULL);
+}
+
+static void show_keyboard(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    visible(ui->keyboard, true);
+}
+
+static void station_submit(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    const char *text = lv_textarea_get_text(ui->station);
+    char station[5] = {0};
+    if (lv_event_get_code(event) == LV_EVENT_CANCEL) {
+        visible(ui->keyboard, false);
+        return;
+    }
+    if (strlen(text) != 4) {
+        lv_label_set_text(ui->weather, "Enter four ICAO letters");
+        return;
+    }
+    for (size_t i = 0; i < 4; ++i)
+        station[i] = text[i] >= 'a' && text[i] <= 'z' ? text[i] - 'a' + 'A' : text[i];
+    visible(ui->keyboard, false);
+    emit(ui, FLIGHT_UI_STATION, 0, station);
+}
+
+static void relocate_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    visible(ui->confirm, true);
+}
+
+static void cancel_relocate(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    visible(ui->confirm, false);
+}
+
+static void confirm_relocate(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    visible(ui->confirm, false);
+    emit(ui, FLIGHT_UI_RELOCATE, 0, NULL);
+}
+
+static void track_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    lv_obj_t *target = lv_event_get_target(event);
+    for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
+        if (ui->track[i].button == target) {
+            emit(ui, FLIGHT_UI_TRACK, 0, ui->track[i].id);
+            return;
+        }
+    }
+}
+
+flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void *context)
+{
+    static const char *tab_map[] = {"METAR", "TAF", "ATIS", "ASOS", "AWOS", ""};
+    flight_ui *ui = lv_malloc_zeroed(sizeof *ui);
+    if (!ui) return NULL;
+    ui->dispatch = dispatch;
+    ui->context = context;
+    ui->range_index = 1;
+    ui->root = panel(screen, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    lv_obj_set_style_bg_color(ui->root, lv_color_hex(0xe8eef0), 0);
+
+    label(ui->root, 16, 16, 180, "AIRSPACE PERSONAL");
+    ui->location = label(ui->root, 215, 16, 400, "Home location required");
+    ui->status = label(ui->root, 648, 16, 360, "Starting");
+    ui->map = panel(ui->root, 16, 52, 592, 488);
+    lv_obj_set_style_bg_color(ui->map, lv_color_hex(0x0b1e24), 0);
+    ui->photo = lv_image_create(ui->map);
+    ui->lights = lv_image_create(ui->map);
+    ui->darkness = panel(ui->map, 0, 0, 592, 488);
+    lv_obj_set_style_radius(ui->darkness, 0, 0);
+    lv_obj_set_style_bg_color(ui->darkness, lv_color_black(), 0);
+    lv_obj_move_foreground(ui->lights);
+    for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i) {
+        int diameter = 152 * (i + 1);
+        ui->rings[i] = panel(ui->map, (592 - diameter) / 2, (488 - diameter) / 2,
+                             diameter, diameter);
+        lv_obj_set_style_bg_opa(ui->rings[i], LV_OPA_TRANSP, 0);
+        lv_obj_set_style_radius(ui->rings[i], LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_border_width(ui->rings[i], 1, 0);
+        lv_obj_set_style_border_color(ui->rings[i], lv_color_hex(0x437078), 0);
+        lv_obj_remove_flag(ui->rings[i], LV_OBJ_FLAG_CLICKABLE);
+    }
+    ui->map_status = label(ui->map, 12, 12, 568, "Photo unavailable");
+    lv_obj_set_style_text_color(ui->map_status, lv_color_white(), 0);
+    lv_obj_t *toolbar = panel(ui->root, 16, 548, 592, 44);
+    lv_obj_t *range = button(toolbar, 0, 1, 136, "25 NM radius", range_clicked, ui);
+    lv_obj_t *mode = button(toolbar, 146, 1, 96, "Radar", mode_clicked, ui);
+    ui->range_label = lv_obj_get_child(range, 0);
+    ui->mode_label = lv_obj_get_child(mode, 0);
+    button(toolbar, 252, 1, 90, "Theme", theme_clicked, ui);
+    button(toolbar, 352, 80, "Wi-Fi", wifi_clicked, ui);
+    button(toolbar, 442, 1, 150, "Set home location", relocate_clicked, ui);
+
+    lv_obj_t *sidebar = panel(ui->root, 620, 52, 388, 540);
+    ui->traffic = label(sidebar, 12, 14, 364, "Traffic unavailable");
+    label(sidebar, 12, 82, 364, "Airport weather");
+    ui->station = at(lv_textarea_create(sidebar), 12, 108, 218, 42);
+    lv_textarea_set_one_line(ui->station, true);
+    lv_textarea_set_max_length(ui->station, 4);
+    lv_textarea_set_accepted_chars(ui->station, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+    lv_textarea_set_placeholder_text(ui->station, "Airport ICAO");
+    lv_obj_add_event_cb(ui->station, show_keyboard, LV_EVENT_CLICKED, ui);
+    button(sidebar, 242, 108, 134, "Lookup", station_submit, ui);
+    lv_obj_t *tabs = at(lv_buttonmatrix_create(sidebar), 12, 160, 364, 46);
+    lv_buttonmatrix_set_map(tabs, tab_map);
+    lv_buttonmatrix_set_button_ctrl_all(tabs, LV_BUTTONMATRIX_CTRL_CHECKABLE);
+    lv_buttonmatrix_set_one_checked(tabs, true);
+    lv_buttonmatrix_set_button_ctrl(tabs, 0, LV_BUTTONMATRIX_CTRL_CHECKED);
+    lv_obj_add_event_cb(tabs, weather_changed, LV_EVENT_VALUE_CHANGED, ui);
+    lv_obj_t *report = panel(sidebar, 12, 222, 364, 304);
+    lv_obj_add_flag(report, LV_OBJ_FLAG_SCROLLABLE);
+    ui->weather = label(report, 0, 0, 350, "Weather unavailable");
+
+    ui->keyboard = at(lv_keyboard_create(ui->root), 408, 353, 600, 223);
+    lv_keyboard_set_mode(ui->keyboard, LV_KEYBOARD_MODE_TEXT_UPPER);
+    lv_keyboard_set_textarea(ui->keyboard, ui->station);
+    lv_obj_add_event_cb(ui->keyboard, station_submit, LV_EVENT_READY, ui);
+    lv_obj_add_event_cb(ui->keyboard, station_submit, LV_EVENT_CANCEL, ui);
+    visible(ui->keyboard, false);
+
+    ui->confirm = panel(ui->root, 272, 213, 480, 174);
+    lv_obj_set_style_border_width(ui->confirm, 2, 0);
+    label(ui->confirm, 24, 24, 432, "Open home location setup? Your current home stays active until you confirm new coordinates.");
+    button(ui->confirm, 24, 108, 138, "Cancel", cancel_relocate, ui);
+    button(ui->confirm, 290, 108, 166, "Continue", confirm_relocate, ui);
+    visible(ui->confirm, false);
+    apply_mode(ui);
+    return ui;
+}
+
+void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
+{
+    lv_label_set_text(ui->status, view->status ? view->status : "Offline");
+    lv_label_set_text(ui->location, view->location ? view->location : "Home location required");
+    lv_label_set_text(ui->traffic, view->traffic ? view->traffic : "Traffic unavailable");
+    lv_label_set_text(ui->weather, view->weather ? view->weather : "Weather unavailable");
+    lv_label_set_text(ui->map_status, view->map_status ? view->map_status : "Photo unavailable");
+    lv_image_set_src(ui->photo, view->photo);
+    lv_image_set_src(ui->lights, view->lights);
+    lv_obj_align(ui->photo, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_align(ui->lights, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_bg_opa(ui->darkness, view->darkness, 0);
+    lv_obj_set_style_opa(ui->lights, view->lights_opacity, 0);
+    apply_mode(ui);
+    for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
+        track_marker *marker = &ui->track[i];
+        const flight_ui_track *track = view->tracks && i < view->track_count ? &view->tracks[i] : NULL;
+        if (!track || !track->id || strlen(track->id) != 6 ||
+            !isfinite(track->east) || !isfinite(track->north) ||
+            (!ui->photo_mode && track->east * track->east + track->north * track->north > 1.0f) ||
+            fabsf(track->east) > 1.21f || fabsf(track->north) > 1.0f) {
+            if (marker->button) visible(marker->button, false);
+            continue;
+        }
+        if (!marker->button) {
+            marker->button = button(ui->map, 0, 0, 78, "", track_clicked, ui);
+            marker->label = lv_obj_get_child(marker->button, 0);
+        }
+        memcpy(marker->id, track->id, sizeof marker->id);
+        lv_label_set_text(marker->label, track->label ? track->label : track->id);
+        lv_obj_set_pos(marker->button, 257 + (int)(track->east * 244),
+                       223 - (int)(track->north * 244));
+        visible(marker->button, true);
+    }
+}
+
+void flight_ui_restore(flight_ui *ui, unsigned range_nm, bool photo_mode, unsigned theme)
+{
+    for (size_t i = 0; i < sizeof ranges / sizeof *ranges; ++i) {
+        if (ranges[i] == range_nm) ui->range_index = i;
+    }
+    ui->photo_mode = photo_mode;
+    ui->theme = !!theme;
+    lv_label_set_text_fmt(ui->range_label, "%u NM radius", ranges[ui->range_index]);
+    lv_label_set_text(ui->mode_label, photo_mode ? "Photo" : "Radar");
+    lv_obj_set_style_bg_color(ui->map, lv_color_hex(ui->theme ? 0x241b14 : 0x0b1e24), 0);
+    apply_mode(ui);
+}
+
+void flight_ui_destroy(flight_ui *ui)
+{
+    if (!ui) return;
+    lv_obj_delete(ui->root);
+    lv_free(ui);
+}

@@ -1,0 +1,51 @@
+#ifndef FLIGHT_UI_H
+#define FLIGHT_UI_H
+
+#include "lvgl.h"
+#include <stdbool.h>
+#include <stddef.h>
+
+#define FLIGHT_UI_WIDTH 1024
+#define FLIGHT_UI_HEIGHT 600
+#define FLIGHT_UI_TRACKS 64
+
+typedef enum {
+    FLIGHT_UI_RANGE, FLIGHT_UI_MODE, FLIGHT_UI_THEME, FLIGHT_UI_TRACK,
+    FLIGHT_UI_STATION, FLIGHT_UI_WEATHER, FLIGHT_UI_RELOCATE, FLIGHT_UI_WIFI
+} flight_ui_action;
+
+typedef struct {
+    const char *id;
+    const char *label;
+    /* East and north offsets in [-1,1] at the selected radius. */
+    float east;
+    float north;
+} flight_ui_track;
+
+typedef struct {
+    const char *status;
+    const char *location;
+    const char *traffic;
+    const char *weather;
+    const char *map_status;
+    const void *photo;
+    const void *lights;
+    lv_opa_t darkness;
+    lv_opa_t lights_opacity;
+    const flight_ui_track *tracks;
+    size_t track_count;
+} flight_ui_view;
+
+typedef void (*flight_ui_dispatch)(flight_ui_action action, unsigned value,
+                                   const char *text, void *context);
+
+typedef struct flight_ui flight_ui;
+
+/* Create and update from the LVGL thread or under the board's display lock.
+   Snapshot text and file paths are copied. Image descriptors remain borrowed until replaced. */
+flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void *context);
+void flight_ui_render(flight_ui *ui, const flight_ui_view *view);
+void flight_ui_restore(flight_ui *ui, unsigned range_nm, bool photo_mode, unsigned theme);
+void flight_ui_destroy(flight_ui *ui);
+
+#endif
