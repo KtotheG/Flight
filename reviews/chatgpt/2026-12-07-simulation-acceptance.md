@@ -16,3 +16,9 @@ Use virtual results for candidate acceptance when the physical board is unavaila
 - Early and rev3 each reached the production UI on three consecutive runs with the same saved-home fixture. Early reported SD unavailable on each boot. Rev3 mounted the writable FAT32 fixture on each boot. The prior empty and corrupt home runs remain separate passing cases.
 - The current rev3 P4 reached the app and received the C6 transport initialization. The C6 received repeated Wi-Fi connect RPCs against a synthetic open AP fixture. No station IP event was observed, so connected phone and provider workflows remain open. Reproduction used the stock ESP-Hosted C6 image and ESP-EMU v1.4.0's paired host/slave Unix socket and user-mode network.
 - The 16-case thermal model and nominal drawing inspection passed their consistency checks. At 40 °C ambient and 4 W, predicted bulk air is 52.53 °C with open vents and 62.22 °C with blocked vents. At 8 W those predictions are 62.02 °C and 84.44 °C. The nominal PCB projection leaves 13 mm per side and 18.5 mm above and below relative to the outer panel, before wall and connector allowances.
+
+## Phone-control workflow
+
+While the full radio connection remains open, the host suite compiles the production `main/phone.c` against test HTTP/netif adapters. It drives the registered GET and POST callbacks with fragmented reads and checks all four ranges, both modes, ICAO normalization, redirects, malformed inputs, receive failure, queue rejection, registration rollback, and restart on a changed station IP. Flight integration CI runs this suite. The target uses the unchanged ESP-IDF HTTP/netif implementations.
+
+A separate ESP-EMU run pinned WPA2-PSK instead of the open AP. P4 initialized the UI with its virtual SD card mounted, the C6 accepted connect RPCs, and the station disconnected and retried before the test ended. The run did not produce a station IP event. Host handler coverage is independent of that open radio path.

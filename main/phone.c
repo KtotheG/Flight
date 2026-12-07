@@ -74,8 +74,8 @@ bool flight_phone_start(flight_phone_submit submit, char *url, size_t capacity)
         return false;
     snprintf(path, sizeof path, "/%08lx%04lx", (unsigned long)esp_random(),
              (unsigned long)(esp_random() & 0xffff));
-    if (snprintf(url, capacity, "http://" IPSTR ":%d%s", IP2STR(&ip.ip), PHONE_PORT, path) >= capacity)
-        return false;
+    int length = snprintf(url, capacity, "http://" IPSTR ":%d%s", IP2STR(&ip.ip), PHONE_PORT, path);
+    if (length < 0 || (size_t)length >= capacity) return false;
     enqueue = submit;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = PHONE_PORT;
