@@ -63,6 +63,14 @@ int main(void)
     assert(flight_traffic_status(&traffic, 10101) == FLIGHT_STALE);
     assert(TRAFFIC(&traffic, "{\"ac\":[]}", 10222) == FLIGHT_PARSE_EMPTY);
     assert(!traffic.count && flight_traffic_status(&traffic, 10222) == FLIGHT_CURRENT);
+    const char *nearby = "[{\"icaoId\":\"KJFK\",\"lat\":40.639,\"lon\":-73.764,"
+        "\"obsTime\":20000,\"rawOb\":\"METAR KJFK\"},"
+        "{\"icaoId\":\"KLGA\",\"lat\":40.779,\"lon\":-73.88,"
+        "\"obsTime\":20001,\"rawOb\":\"METAR KLGA\"}]";
+    assert(flight_weather_nearest(nearby, strlen(nearby), 40.7, -73.78, 20002, icao));
+    assert(!strcmp(icao, "KJFK"));
+    assert(!flight_weather_nearest(nearby, strlen(nearby), 40.7, -73.78, 26000, icao));
+
     flight_map map;
     char day_url[512], lights_url[512], key[64];
     float x, y;

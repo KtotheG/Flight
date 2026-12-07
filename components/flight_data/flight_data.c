@@ -211,3 +211,41 @@ flight_availability flight_traffic_status(const flight_traffic *traffic, int64_t
     return traffic->refresh_failed || now < traffic->fetched_at ||
            now - traffic->fetched_at > 120 ? FLIGHT_STALE : FLIGHT_CURRENT;
 }
+
+bool flight_weather_nearest(const char *json, size_t length, double latitude, double longitude,
+                            int64_t now, char icao[5])
+{
+    static const double rad = 0.017453292519943295;
+    if (!icao || !isfinite(latitude) || !isfinite(longitude) ||
+        fabs(latitude) > 90 || fabs(longitude) > 180 || now < 5400)
+        return false;
+    cJSON *document = parse_document(json, length);
+    if (!cJSON_IsArray(document)) {
+        cJSON_Delete(document);
+        return false;
+    }
+    char closest[5] = {0};
+    double best = 2;
+    const cJSON *item;
+    cJSON_ArrayForEach(item, document) {
+        char candidate[5];
+        const cJSON *lat = field(item, "lat"), *lon = field(item, "lon");
+        int64_t observed = report_time(field(item, "obsTime"));
+        const char *raw = cJSON_GetStringValue(field(item, "rawOb"));
+        if (!flight_icao_parse(cJSON_GetStringValue(field(item, "icaoId")), candidate) ||
+            !bounded_number(lat, -90, 90) || !bounded_number(lon, -180, 180) ||
+            !raw || !*raw || observed < now - 5400 || observed > now)
+            continue;
+        double dy = sin((lat->valuedouble - latitude) * rad / 2);
+        double dx = sin((lon->valuedouble - longitude) * rad / 2);
+        double distance = dy * dy + cos(latitude * rad) * cos(lat->valuedouble * rad) * dx * dx;
+        if (distance < best) {
+            best = distance;
+            memcpy(closest, candidate, sizeof closest);
+        }
+    }
+    cJSON_Delete(document);
+    if (!closest[0]) return false;
+    memcpy(icao, closest, sizeof closest);
+    return true;
+}
