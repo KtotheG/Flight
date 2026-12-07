@@ -2,6 +2,7 @@
 
 #include "esp_crt_bundle.h"
 #include "esp_event.h"
+#include "esp_log.h"
 #include "esp_http_client.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
@@ -22,7 +23,13 @@ static atomic_bool configured;
 static void wifi_event(void *context, esp_event_base_t event, int32_t id, void *data)
 {
     (void)context;
-    (void)data;
+    if (event == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED && data) {
+        const wifi_event_sta_disconnected_t *disconnected = data;
+        ESP_LOGW("flight_wifi", "Station disconnected: reason=%u", (unsigned)disconnected->reason);
+    }
+    if (event == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+        ESP_LOGI("flight_wifi", "Station associated; awaiting DHCP");
+    }
     if (event == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         atomic_store(&online, true);
     } else if (event == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
@@ -42,7 +49,7 @@ esp_err_t flight_wifi_start(void)
     if (!esp_netif_create_default_wifi_sta()) return ESP_FAIL;
     wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
     if ((err = esp_wifi_init(&config)) != ESP_OK ||
-        (err = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
+        (err = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID,
                                           wifi_event, NULL)) != ESP_OK ||
         (err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
                                           wifi_event, NULL)) != ESP_OK ||
