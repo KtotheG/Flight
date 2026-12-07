@@ -1,0 +1,52 @@
+name: Hosted reference DHCP experiment
+on: [push, workflow_dispatch]
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install emulator and SDK
+        run: |
+          mkdir -p evidence
+          curl -fsSL https://raw.githubusercontent.com/espressif/esp-emulator/main/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          git clone --depth 1 --branch v5.5.2 --recursive --shallow-submodules https://github.com/espressif/esp-idf.git "$RUNNER_TEMP/idf"
+          "$RUNNER_TEMP/idf/install.sh" esp32p4,esp32c6
+          git clone --depth 1 https://github.com/espressif/esp-hosted-mcu.git "$RUNNER_TEMP/hosted"
+          git -C "$RUNNER_TEMP/hosted" rev-parse HEAD > evidence/hosted-revision.txt
+      - name: Build stock station and radio
+        run: |
+          . "$RUNNER_TEMP/idf/export.sh"
+          esp-emu --version | tee evidence/emulator-version.txt
+          cp -r "$IDF_PATH/examples/wifi/getting_started/station" "$RUNNER_TEMP/station"
+          cd "$RUNNER_TEMP/station"
+          printf '\nCONFIG_ESP_WIFI_SSID="myssid"\nCONFIG_ESP_WIFI_PASSWORD="mypassword"\n' >> sdkconfig.defaults
+          idf.py set-target esp32p4
+          idf.py build
+          cd build
+          python -m esptool --chip esp32p4 merge-bin -o merged_flash.bin @flash_args
+          cd "$RUNNER_TEMP/hosted/slave"
+          idf.py set-target esp32c6
+          idf.py build
+          cd build
+          python -m esptool --chip esp32c6 merge-bin -o merged_flash.bin @flash_args
+      - name: Execute dual MCU experiment
+        run: |
+          set -eu
+          sock="$RUNNER_TEMP/hosted.sock"
+          c="$RUNNER_TEMP/hosted/slave/build"
+          p="$RUNNER_TEMP/station/build"
+          RUST_LOG=info esp-emu --chip esp32c6 --firmware "$c/merged_flash.bin" --elf "$c/network_adapter.elf" --hosted "bridge:slave:$sock" --net user > evidence/c6.log 2>&1 &
+          slave=$!
+          trap 'kill "$slave" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do test -S "$sock" && break; sleep 1; done
+          test -S "$sock"
+          timeout 180 env RUST_LOG=info esp-emu --chip esp32p4 --firmware "$p/merged_flash.bin" --elf "$p/station.elf" --hosted "bridge:host:$sock" > evidence/p4.log 2>&1 || true
+          cat evidence/p4.log
+          grep -Ei 'got ip: *[1-9][0-9]*\.' evidence/p4.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-reference-evidence
+          path: evidence/
