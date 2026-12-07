@@ -59,3 +59,13 @@ matched the earlier daylight preview's dimensions and JPEG quantization
 tables. The SDL tests exercise those four ranges in daylight and twilight,
 using live-source imagery fixtures and capturing each frame at native
 size. The SDL regression also tests rejecting an undersized image.
+
+## Radar range and map zoom
+
+Range is a geographic radius. The 600-pixel outer circle remains fixed and
+centered at all four ranges on the 1024×600 display. Changing the range
+reprojects the aircraft and selects a new geographic bounding box and cache
+key for the native-resolution photo. The SDL regression taps from 25 to
+50 NM and checks that the fixed aircraft's screen offset halves while the
+outer ring retains identical bounds. The data regression checks bounding
+boxes, native photo dimensions and distinct cache keys from 10 to 100 NM.

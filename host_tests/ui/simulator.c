@@ -1,4 +1,5 @@
 #include "flight_ui.h"
+#include "flight_map.h"
 #include "src/drivers/sdl/lv_sdl_mouse.h"
 #include "src/drivers/sdl/lv_sdl_window.h"
 #include <SDL.h>
@@ -13,7 +14,19 @@ typedef struct {
     unsigned value;
     unsigned events;
     char text[16];
+    flight_ui_track tracks[2];
 } simulation;
+
+static void project_fixture(simulation *sim, unsigned range_nm)
+{
+    flight_map map;
+    if (!flight_map_init(&map, 40639160, -73763940, range_nm) ||
+        !flight_map_project(&map, 40.63916, -74.045,
+                            &sim->tracks[1].east, &sim->tracks[1].north)) {
+        fputs("Could not project the fixed aircraft fixture\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+}
 
 static void dispatch(flight_ui_action action, unsigned value, const char *text, void *context)
 {
@@ -22,7 +35,9 @@ static void dispatch(flight_ui_action action, unsigned value, const char *text, 
     sim->value = value;
     ++sim->events;
     snprintf(sim->text, sizeof sim->text, "%s", text ? text : "");
-    if (action == FLIGHT_UI_WEATHER) {
+    if (action == FLIGHT_UI_RANGE) {
+        project_fixture(sim, value);
+    } else if (action == FLIGHT_UI_WEATHER) {
         const char *const reports[] = {
             "Fixture METAR sample", "Fixture TAF sample",
             "ATIS unavailable", "ASOS unavailable", "AWOS unavailable"
@@ -136,10 +151,37 @@ static void test(simulation *sim)
 {
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
     expect_controls(root, false);
+    lv_obj_t *map = lv_obj_get_child(root, 0);
+    lv_obj_t *outer_ring = lv_obj_get_child(map, 5);
+    lv_obj_t *west_marker = lv_obj_get_child(map, -1);
+    lv_area_t ring_before, ring_after, marker_before, marker_after;
+    lv_obj_get_coords(outer_ring, &ring_before);
+    lv_obj_get_coords(west_marker, &marker_before);
+    const char *range_25_capture = getenv("FLIGHT_SIM_RADAR_25");
+    const char *range_50_capture = getenv("FLIGHT_SIM_RADAR_50");
+    if (range_25_capture) capture(range_25_capture);
     click(950, 570);
     expect_controls(root, true);
     click(85, 570);
     expect(sim, FLIGHT_UI_RANGE, 50, "", 1);
+    lv_obj_get_coords(outer_ring, &ring_after);
+    lv_obj_get_coords(west_marker, &marker_after);
+    int width = FLIGHT_UI_WIDTH < FLIGHT_UI_HEIGHT ? FLIGHT_UI_WIDTH : FLIGHT_UI_HEIGHT;
+    int west_25 = (FLIGHT_UI_WIDTH - marker_before.x1 - marker_before.x2 - 1) / 2;
+    int west_50 = (FLIGHT_UI_WIDTH - marker_after.x1 - marker_after.x2 - 1) / 2;
+    if (ring_before.x2 - ring_before.x1 + 1 != width ||
+        ring_before.y2 - ring_before.y1 + 1 != width ||
+        ring_before.x1 != ring_after.x1 || ring_before.x2 != ring_after.x2 ||
+        ring_before.y1 != ring_after.y1 || ring_before.y2 != ring_after.y2 ||
+        west_50 <= 0 || abs(west_25 - 2 * west_50) > 1) {
+        fputs("Range change must reproject aircraft and keep the largest ring fixed\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    if (range_50_capture) {
+        click(950, 570);
+        capture(range_50_capture);
+        click(950, 570);
+    }
     click(205, 570);
     expect(sim, FLIGHT_UI_MODE, 1, "", 2);
     click(310, 570);
@@ -157,7 +199,6 @@ static void test(simulation *sim)
     flight_ui_render(sim->ui, &sim->view);
     pump();
     scroll_report();
-    lv_obj_t *map = lv_obj_get_child(root, 0);
     lv_area_t viewport;
     lv_obj_get_coords(map, &viewport);
     if (viewport.x1 != 0 || viewport.y1 != 0 ||
@@ -267,18 +308,19 @@ static void test(simulation *sim)
 
 int main(int argc, char **argv)
 {
-    static const flight_ui_track tracks[] = {{"abcdef", "SIM100", 0, 0}};
     lv_init();
     lv_sdl_window_create(FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
     lv_sdl_mouse_create();
-    simulation sim = {.view = {
+    simulation sim = {.tracks = {{"abcdef", "SIM100", 0, 0}, {"bcdef0", "SIM204", 0, 0}}, .view = {
         .status = "Simulator fixture",
         .location = "Fixture home",
-        .traffic = "1 simulated aircraft",
+        .traffic = "2 simulated aircraft",
         .weather = "Fixture METAR sample",
         .map_status = "Photo unavailable",
-        .tracks = tracks, .track_count = 1
+        .track_count = 2
     }};
+    sim.view.tracks = sim.tracks;
+    project_fixture(&sim, 25);
     sim.ui = flight_ui_create(lv_screen_active(), dispatch, &sim);
     if (!sim.ui) return EXIT_FAILURE;
     flight_ui_render(sim.ui, &sim.view);

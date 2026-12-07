@@ -117,6 +117,22 @@ int main(void)
     assert(!strcmp(key, "v3_40639160_-73763940_25.jpg"));
     assert(flight_map_key(&map, FLIGHT_NIGHT_LIGHTS, key, sizeof key));
     assert(!strcmp(key, "v3_40639160_-73763940_25.png"));
+    const unsigned ranges[] = {10, 25, 50, 100};
+    char previous_key[64] = "";
+    for (size_t i = 0; i < sizeof ranges / sizeof *ranges; ++i) {
+        assert(flight_map_init(&map, 40639160, -73763940, ranges[i]));
+        assert(flight_map_url(&map, FLIGHT_AERIAL, day_url, sizeof day_url));
+        const char *bounds = strstr(day_url, "&BBOX=");
+        double west, south, east, north;
+        assert(bounds && sscanf(bounds + 6, "%lf,%lf,%lf,%lf", &west, &south, &east, &north) == 4);
+        assert(fabs((north - south) - 2 * map.half_height) < 0.002);
+        assert(fabs((east - west) / (north - south) -
+                    (double)FLIGHT_MAP_WIDTH / FLIGHT_MAP_HEIGHT) < 1e-6);
+        assert(strstr(day_url, "&WIDTH=1024&HEIGHT=600&FORMAT=image/jpeg"));
+        assert(flight_map_key(&map, FLIGHT_AERIAL, key, sizeof key));
+        assert(strcmp(previous_key, key) != 0);
+        snprintf(previous_key, sizeof previous_key, "%s", key);
+    }
     assert(flight_map_init(&map, 0, 179990000, 25));
     assert(!flight_map_url(&map, FLIGHT_AERIAL, day_url, sizeof day_url));
     assert(flight_map_project(&map, 0, -179.99, &x, &y) && x > 0 && x < 0.1f);
