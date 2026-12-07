@@ -225,7 +225,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     ui->range_label = lv_obj_get_child(range, 0);
     ui->mode_label = lv_obj_get_child(mode, 0);
     button(toolbar, 252, 1, 90, "Theme", theme_clicked, ui);
-    button(toolbar, 352, 80, "Wi-Fi", wifi_clicked, ui);
+    button(toolbar, 352, 1, 80, "Wi-Fi", wifi_clicked, ui);
     button(toolbar, 442, 1, 150, "Set home location", relocate_clicked, ui);
 
     lv_obj_t *sidebar = panel(ui->root, 620, 52, 388, 540);
