@@ -25,6 +25,8 @@ static void wifi_event(void *context, esp_event_base_t event, int32_t id, void *
     (void)data;
     if (event == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         atomic_store(&online, true);
+    } else if (event == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
+        atomic_store(&online, false);
     } else if (event == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         atomic_store(&online, false);
         if (atomic_load(&configured)) esp_wifi_connect();
@@ -43,6 +45,8 @@ esp_err_t flight_wifi_start(void)
         (err = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
                                           wifi_event, NULL)) != ESP_OK ||
         (err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
+                                          wifi_event, NULL)) != ESP_OK ||
+        (err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP,
                                           wifi_event, NULL)) != ESP_OK ||
         (err = esp_wifi_set_mode(WIFI_MODE_STA)) != ESP_OK ||
         (err = esp_wifi_start()) != ESP_OK)
