@@ -56,10 +56,22 @@ int main(void)
     assert(flight_atis_parse(&report, "KLGA", atis, strlen(atis), 1796601600) == FLIGHT_PARSE_INVALID);
     const char *asos = "station,valid,metar\r\n"
         "JFK,2026-12-06 23:30,KJFK 062330Z AUTO SAMPLE MADISHF\r\n";
-    assert(flight_asos_parse(&report, "KJFK", asos, strlen(asos), 1796600400) == FLIGHT_PARSE_OK);
+    assert(flight_surface_parse(&report, FLIGHT_ASOS, "KJFK", asos, strlen(asos), 1796600400) == FLIGHT_PARSE_OK);
     assert(flight_weather_status(&report, "KJFK", FLIGHT_ASOS, 1796600400) == FLIGHT_CURRENT);
     assert(flight_weather_status(&report, "KJFK", FLIGHT_METAR, 1796600400) == FLIGHT_UNAVAILABLE);
-    assert(flight_asos_parse(&report, "KLGA", asos, strlen(asos), 1796600400) == FLIGHT_PARSE_INVALID);
+    assert(flight_surface_parse(&report, FLIGHT_ASOS, "KLGA", asos, strlen(asos), 1796600400) == FLIGHT_PARSE_INVALID);
+    const char *catalog = "{\"result\":{\"isError\":false,\"structuredContent\":{"
+        "\"stations\":[{\"icao\":\"KBLM\",\"station_type\":\"AWOS-3PT\"},"
+        "{\"icao\":\"KSMQ\",\"station_type\":\"ASOS\"}]}}}";
+    assert(flight_surface_catalog("KBLM", catalog, strlen(catalog)) == FLIGHT_AWOS);
+    assert(flight_surface_catalog("KSMQ", catalog, strlen(catalog)) == FLIGHT_ASOS);
+    assert(flight_surface_catalog("KJFK", catalog, strlen(catalog)) == FLIGHT_REPORT_TYPES);
+    const char *awos = "station,valid,metar\n"
+        "BLM,2026-12-06 23:30,KBLM 062330Z AUTO SAMPLE MADISHF\n";
+    assert(flight_surface_parse(&report, FLIGHT_AWOS, "KBLM", awos, strlen(awos), 1796600400)
+           == FLIGHT_PARSE_OK);
+    assert(flight_weather_status(&report, "KBLM", FLIGHT_ASOS, 1796600400)
+           == FLIGHT_UNAVAILABLE);
     flight_traffic traffic = {0};
     const char *aircraft = "{\"ac\":[{\"hex\":\"a1b2c3\",\"flight\":\"UAL1518 \","
         "\"lat\":40.5,\"lon\":-74.2,\"seen_pos\":3.25,\"alt_baro\":2900},"

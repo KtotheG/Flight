@@ -222,12 +222,43 @@ flight_parse_result flight_atis_parse(flight_weather *out, const char *icao, con
     return FLIGHT_PARSE_OK;
 }
 
-flight_parse_result flight_asos_parse(flight_weather *out, const char *icao, const char *csv,
-                                      size_t length, int64_t fetched_at)
+flight_report_type flight_surface_catalog(const char *icao, const char *json, size_t length)
 {
-    flight_weather next = {.type = FLIGHT_ASOS, .fetched_at = fetched_at};
+    char station[5];
+    if (!flight_icao_parse(icao, station)) return FLIGHT_REPORT_TYPES;
+    cJSON *document = parse_document(json, length);
+    const cJSON *result = field(document, "result");
+    const cJSON *records = field(field(result, "structuredContent"), "stations");
+    flight_report_type type = FLIGHT_REPORT_TYPES;
+    if (cJSON_IsFalse(field(result, "isError")) && cJSON_IsArray(records)) {
+        const cJSON *record;
+        cJSON_ArrayForEach(record, records) {
+            const char *id = cJSON_GetStringValue(field(record, "icao"));
+            const char *kind = cJSON_GetStringValue(field(record, "station_type"));
+            if (!id || strcmp(id, station) || !kind) continue;
+            flight_report_type candidate = FLIGHT_REPORT_TYPES;
+            if (strcmp(kind, "ASOS") == 0) candidate = FLIGHT_ASOS;
+            else if (strcmp(kind, "AWOS") == 0 || strncmp(kind, "AWOS-", 5) == 0)
+                candidate = FLIGHT_AWOS;
+            if (type != FLIGHT_REPORT_TYPES && candidate != type) {
+                type = FLIGHT_REPORT_TYPES;
+                break;
+            }
+            type = candidate;
+        }
+    }
+    cJSON_Delete(document);
+    return type;
+}
+
+flight_parse_result flight_surface_parse(flight_weather *out, flight_report_type type,
+                                         const char *icao, const char *csv, size_t length,
+                                         int64_t fetched_at)
+{
+    flight_weather next = {.type = type, .fetched_at = fetched_at};
     const char header[] = "station,valid,metar";
-    if (!out || !flight_icao_parse(icao, next.icao) || next.icao[0] != 'K' ||
+    if (!out || (type != FLIGHT_ASOS && type != FLIGHT_AWOS) ||
+        !flight_icao_parse(icao, next.icao) || next.icao[0] != 'K' ||
         !csv || length > MAX_RESPONSE_BYTES || fetched_at <= 0 || memchr(csv, 0, length) ||
         length <= sizeof header || memcmp(csv, header, sizeof header - 1))
         return FLIGHT_PARSE_INVALID;
@@ -273,13 +304,13 @@ flight_availability flight_weather_status(const flight_weather *report, const ch
     char station[5];
     if (!report || report->type != type || !report->text[0] || !flight_icao_parse(icao, station) ||
         memcmp(report->icao, station, sizeof station) ||
-        type == FLIGHT_AWOS || type >= FLIGHT_REPORT_TYPES)
+        type >= FLIGHT_REPORT_TYPES)
         return FLIGHT_UNAVAILABLE;
     return report->refresh_failed || report->fetched_at > now ||
            report->reported_at <= 0 || report->reported_at > now ||
            (type == FLIGHT_METAR && now - report->reported_at > 90 * 60) ||
            (type == FLIGHT_ATIS && now - report->reported_at > 45 * 60) ||
-           (type == FLIGHT_ASOS && now - report->reported_at > 20 * 60) ||
+           ((type == FLIGHT_ASOS || type == FLIGHT_AWOS) && now - report->reported_at > 20 * 60) ||
            (type == FLIGHT_TAF && report->valid_until <= now)
            ? FLIGHT_STALE : FLIGHT_CURRENT;
 }
