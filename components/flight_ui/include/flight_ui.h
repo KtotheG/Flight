@@ -18,7 +18,7 @@ typedef enum {
 typedef struct {
     const char *id;
     const char *label;
-    /* East and north offsets in [-1,1] at the selected radius. */
+    /* East and north offsets in units of the selected radius. */
     float east;
     float north;
 } flight_ui_track;

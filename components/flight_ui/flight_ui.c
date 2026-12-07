@@ -24,6 +24,7 @@ struct flight_ui {
     lv_obj_t *status;
     lv_obj_t *location;
     lv_obj_t *traffic;
+    lv_obj_t *weather_panel;
     lv_obj_t *weather;
     lv_obj_t *station;
     lv_obj_t *keyboard;
@@ -107,6 +108,16 @@ static void mode_clicked(lv_event_t *event)
     lv_label_set_text(ui->mode_label, ui->photo_mode ? "Photo" : "Radar");
     apply_mode(ui);
     emit(ui, FLIGHT_UI_MODE, ui->photo_mode, NULL);
+}
+
+static void weather_panel_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    bool show = lv_obj_has_flag(ui->weather_panel, LV_OBJ_FLAG_HIDDEN);
+    visible(ui->weather_panel, show);
+    if (!show) visible(ui->keyboard, false);
+    lv_label_set_text(lv_obj_get_child(lv_event_get_target(event), 0),
+                      show ? "Hide details" : "Show details");
 }
 
 static void wifi_clicked(lv_event_t *event)
@@ -206,20 +217,19 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     ui->root = panel(screen, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
     lv_obj_set_style_bg_color(ui->root, lv_color_hex(0xe8eef0), 0);
 
-    label(ui->root, 16, 16, 180, "AIRSPACE PERSONAL");
-    ui->location = label(ui->root, 215, 16, 400, "Home location required");
-    ui->status = label(ui->root, 648, 16, 360, "Starting");
-    ui->map = panel(ui->root, 16, 52, 592, 488);
+    ui->map = panel(ui->root, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    lv_obj_set_style_radius(ui->map, 0, 0);
     lv_obj_set_style_bg_color(ui->map, lv_color_hex(0x0b1e24), 0);
     ui->photo = lv_image_create(ui->map);
     ui->lights = lv_image_create(ui->map);
-    ui->darkness = panel(ui->map, 0, 0, 592, 488);
+    ui->darkness = panel(ui->map, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
     lv_obj_set_style_radius(ui->darkness, 0, 0);
     lv_obj_set_style_bg_color(ui->darkness, lv_color_black(), 0);
     lv_obj_move_foreground(ui->lights);
     for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i) {
-        int diameter = 152 * (i + 1);
-        ui->rings[i] = panel(ui->map, (592 - diameter) / 2, (488 - diameter) / 2,
+        int diameter = FLIGHT_UI_HEIGHT * (i + 1) / 3;
+        ui->rings[i] = panel(ui->map, (FLIGHT_UI_WIDTH - diameter) / 2,
+                             (FLIGHT_UI_HEIGHT - diameter) / 2,
                              diameter, diameter);
         lv_obj_set_style_bg_opa(ui->rings[i], LV_OPA_TRANSP, 0);
         lv_obj_set_style_radius(ui->rings[i], LV_RADIUS_CIRCLE, 0);
@@ -227,9 +237,20 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
         lv_obj_set_style_border_color(ui->rings[i], lv_color_hex(0x437078), 0);
         lv_obj_remove_flag(ui->rings[i], LV_OBJ_FLAG_CLICKABLE);
     }
-    ui->map_status = label(ui->map, 12, 12, 568, "Photo unavailable");
+    lv_obj_t *header = panel(ui->root, 0, 0, FLIGHT_UI_WIDTH, 46);
+    lv_obj_set_style_radius(header, 0, 0);
+    lv_obj_set_style_bg_opa(header, LV_OPA_90, 0);
+    label(header, 16, 16, 180, "AIRSPACE PERSONAL");
+    ui->location = label(header, 215, 16, 400, "Home location required");
+    ui->status = label(header, 648, 8, 360, "Starting");
+    ui->map_status = label(ui->root, 16, 54, LV_SIZE_CONTENT, "Photo unavailable");
+    lv_obj_set_style_pad_all(ui->map_status, 7, 0);
+    lv_obj_set_style_radius(ui->map_status, 6, 0);
+    lv_obj_set_style_bg_color(ui->map_status, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(ui->map_status, LV_OPA_80, 0);
     lv_obj_set_style_text_color(ui->map_status, lv_color_white(), 0);
     lv_obj_t *toolbar = panel(ui->root, 16, 548, 592, 44);
+    lv_obj_set_style_bg_opa(toolbar, LV_OPA_TRANSP, 0);
     lv_obj_t *range = button(toolbar, 0, 1, 136, "25 NM radius", range_clicked, ui);
     lv_obj_t *mode = button(toolbar, 146, 1, 96, "Radar", mode_clicked, ui);
     ui->range_label = lv_obj_get_child(range, 0);
@@ -238,7 +259,9 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     button(toolbar, 352, 1, 80, "Wi-Fi", wifi_clicked, ui);
     button(toolbar, 442, 1, 150, "Set home location", relocate_clicked, ui);
 
-    lv_obj_t *sidebar = panel(ui->root, 620, 52, 388, 540);
+    lv_obj_t *sidebar = panel(ui->root, 620, 52, 388, 484);
+    ui->weather_panel = sidebar;
+    lv_obj_set_style_bg_opa(sidebar, LV_OPA_80, 0);
     ui->traffic = label(sidebar, 12, 14, 260, "Traffic unavailable");
     label(sidebar, 12, 82, 220, "Airport weather");
     button(sidebar, 278, 15, 98, "Phone", phone_clicked, ui);
@@ -258,10 +281,12 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_buttonmatrix_set_one_checked(tabs, true);
     lv_buttonmatrix_set_button_ctrl(tabs, 0, LV_BUTTONMATRIX_CTRL_CHECKED);
     lv_obj_add_event_cb(tabs, weather_changed, LV_EVENT_VALUE_CHANGED, ui);
-    lv_obj_t *report = panel(sidebar, 12, 222, 364, 304);
+    lv_obj_t *report = panel(sidebar, 12, 222, 364, 250);
+    lv_obj_set_style_bg_opa(report, LV_OPA_TRANSP, 0);
     lv_obj_add_flag(report, LV_OBJ_FLAG_SCROLLABLE);
     ui->weather = label(report, 0, 0, 350, "Weather unavailable");
 
+    button(ui->root, 856, 549, 152, "Hide details", weather_panel_clicked, ui);
     ui->keyboard = at(lv_keyboard_create(ui->root), 408, 353, 600, 223);
     lv_keyboard_set_mode(ui->keyboard, LV_KEYBOARD_MODE_TEXT_UPPER);
     lv_keyboard_set_textarea(ui->keyboard, ui->station);
@@ -297,8 +322,11 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     lv_label_set_text(ui->location, view->location ? view->location : "Home location required");
     lv_label_set_text(ui->traffic, view->traffic ? view->traffic : "Traffic unavailable");
     const char *report = view->weather ? view->weather : "Weather unavailable";
-    if (strcmp(lv_label_get_text(ui->weather), report) != 0)
+    if (strcmp(lv_label_get_text(ui->weather), report) != 0) {
         lv_label_set_text(ui->weather, report);
+        lv_obj_update_layout(ui->weather);
+        lv_obj_readjust_scroll(lv_obj_get_parent(ui->weather), LV_ANIM_OFF);
+    }
     lv_label_set_text(ui->map_status, view->map_status ? view->map_status : "Photo unavailable");
     update_source(ui->photo, view->photo);
     update_source(ui->lights, view->lights);
@@ -311,7 +339,7 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         if (!track || !track->id || strlen(track->id) != 6 ||
             !isfinite(track->east) || !isfinite(track->north) ||
             (!ui->photo_mode && track->east * track->east + track->north * track->north > 1.0f) ||
-            fabsf(track->east) > 1.21f || fabsf(track->north) > 1.0f) {
+            fabsf(track->east) > (float)FLIGHT_UI_WIDTH / FLIGHT_UI_HEIGHT || fabsf(track->north) > 1.0f) {
             if (marker->button) visible(marker->button, false);
             continue;
         }
@@ -321,8 +349,8 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         }
         memcpy(marker->id, track->id, sizeof marker->id);
         lv_label_set_text(marker->label, track->label ? track->label : track->id);
-        lv_obj_set_pos(marker->button, 257 + (int)(track->east * 244),
-                       223 - (int)(track->north * 244));
+        lv_obj_set_pos(marker->button, (FLIGHT_UI_WIDTH - 78) / 2 + (int)(track->east * FLIGHT_UI_HEIGHT / 2),
+                       (FLIGHT_UI_HEIGHT - 42) / 2 - (int)(track->north * FLIGHT_UI_HEIGHT / 2));
         visible(marker->button, true);
     }
 }

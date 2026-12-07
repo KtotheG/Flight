@@ -107,8 +107,10 @@ int main(void)
     assert(flight_map_url(&map, FLIGHT_NIGHT_LIGHTS, lights_url, sizeof lights_url));
     size_t bbox = strcspn(strstr(day_url, "bbox=") + 5, "&");
     assert(!strncmp(strstr(day_url, "bbox=") + 5, strstr(lights_url, "BBOX=") + 5, bbox));
+    assert(strstr(day_url, "&size=1024,600&"));
+    assert(strstr(lights_url, "&WIDTH=1024&HEIGHT=600&"));
     assert(flight_map_key(&map, FLIGHT_AERIAL, key, sizeof key));
-    assert(!strcmp(key, "v1_40639160_-73763940_25.jpg"));
+    assert(!strcmp(key, "v2_40639160_-73763940_25.jpg"));
     assert(flight_map_init(&map, 0, 179990000, 25));
     assert(!flight_map_url(&map, FLIGHT_AERIAL, day_url, sizeof day_url));
     assert(flight_map_project(&map, 0, -179.99, &x, &y) && x > 0 && x < 0.1f);

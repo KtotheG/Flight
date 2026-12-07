@@ -72,7 +72,7 @@ bool flight_map_key(const flight_map *map, flight_map_layer layer, char *out, si
 {
     if (!map || !out || !size || (layer != FLIGHT_AERIAL && layer != FLIGHT_NIGHT_LIGHTS))
         return false;
-    int n = snprintf(out, size, "v1_%ld_%ld_%u.%s", (long)map->latitude_e6,
+    int n = snprintf(out, size, "v2_%ld_%ld_%u.%s", (long)map->latitude_e6,
                      (long)map->longitude_e6, map->radius_nm,
                      layer == FLIGHT_AERIAL ? "jpg" : "png");
     return n >= 0 && (size_t)n < size;

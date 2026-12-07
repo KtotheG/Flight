@@ -129,7 +129,7 @@ static void test(simulation *sim)
     expect(sim, FLIGHT_UI_MODE, 1, "", 2);
     click(310, 570);
     expect(sim, FLIGHT_UI_THEME, 1, "", 3);
-    click(312, 296);
+    click(512, 300);
     expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", 4);
     for (unsigned i = 0; i < 5; ++i) {
         click(670 + 72 * i, 236);
@@ -143,13 +143,27 @@ static void test(simulation *sim)
     pump();
     scroll_report();
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
-    lv_obj_t *sidebar = lv_obj_get_child(root, 5);
+    lv_obj_t *map = lv_obj_get_child(root, 0);
+    lv_area_t viewport;
+    lv_obj_get_coords(map, &viewport);
+    if (viewport.x1 != 0 || viewport.y1 != 0 ||
+        viewport.x2 != FLIGHT_UI_WIDTH - 1 || viewport.y2 != FLIGHT_UI_HEIGHT - 1) {
+        fputs("Map does not cover the framebuffer\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    lv_obj_t *sidebar = lv_obj_get_child(root, 4);
     lv_obj_t *report = lv_obj_get_child(sidebar, -1);
     if (lv_obj_get_scroll_y(report) < 50) {
         fputs("Weather report did not scroll\n", stderr);
         exit(EXIT_FAILURE);
     }
     sim->view.weather = "AWOS unavailable";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_get_scroll_y(report) != 0) {
+        fputs("Shorter report is still scrolled out of view\n", stderr);
+        exit(EXIT_FAILURE);
+    }
     click(667, 178);
     /* Touch the LVGL keyboard itself to enter QWER. */
     for (unsigned i = 0; i < 4; ++i) click(487 + 46 * i, 377);
@@ -164,12 +178,24 @@ static void test(simulation *sim)
     sim->view = (flight_ui_view){.status = "Network unavailable",
                                 .map_status = "SD unavailable"};
     flight_ui_render(sim->ui, &sim->view);
-    click(312, 296);
+    click(512, 300);
     expect(sim, FLIGHT_UI_RELOCATE, 0, "", 11);
+    click(925, 570);
+    if (!lv_obj_has_flag(sidebar, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+    click(925, 570);
+    if (lv_obj_has_flag(sidebar, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
     const char *capture_path = getenv("FLIGHT_SIM_SCREENSHOT");
     const char *aerial = getenv("FLIGHT_SIM_AERIAL");
     const char *lights = getenv("FLIGHT_SIM_LIGHTS");
     if (capture_path) {
+        static const flight_ui_track photo_tracks[] = {
+            {"abcdef", "SIM100", 0, 0}, {"bcdef0", "SIM204", -0.82f, -0.38f}
+        };
+        sim->view.tracks = photo_tracks;
+        sim->view.track_count = sizeof photo_tracks / sizeof *photo_tracks;
+        sim->view.traffic = "2 simulated aircraft";
+        sim->view.weather = "AWOS unavailable\nSimulator fixture";
+        flight_ui_restore(sim->ui, 25, true, 1);
         sim->view.status = "Photo fixture from public imagery";
         sim->view.location = "New York area";
         sim->view.map_status = "USGS NAIP / NASA VIIRS City Lights (2012)";
@@ -180,19 +206,19 @@ static void test(simulation *sim)
         if (aerial) {
             lv_image_header_t header;
             if (lv_image_decoder_get_info(aerial, &header) != LV_RESULT_OK ||
-                header.w != 592 || header.h != 488) exit(EXIT_FAILURE);
+                header.w != FLIGHT_UI_WIDTH || header.h != FLIGHT_UI_HEIGHT) exit(EXIT_FAILURE);
         }
         if (lights) {
             lv_image_header_t header;
             if (lv_image_decoder_get_info(lights, &header) != LV_RESULT_OK ||
-                header.w != 592 || header.h != 488) exit(EXIT_FAILURE);
+                header.w != FLIGHT_UI_WIDTH || header.h != FLIGHT_UI_HEIGHT) exit(EXIT_FAILURE);
         }
         flight_ui_render(sim->ui, &sim->view);
         pump();
         capture(capture_path);
     }
     puts("SDL pointer workflow passed: range, mode, theme, track, five weather tabs, "
-         "report scrolling, ICAO keyboard, relocation confirmation/cancel, and offline view");
+         "report scrolling, full-screen map, detail toggle, ICAO keyboard, relocation confirmation/cancel, and offline view");
 }
 
 int main(int argc, char **argv)

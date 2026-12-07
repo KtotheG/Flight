@@ -24,6 +24,8 @@
 #include <time.h>
 #include <unistd.h>
 
+_Static_assert(FLIGHT_MAP_WIDTH == FLIGHT_UI_WIDTH && FLIGHT_MAP_HEIGHT == FLIGHT_UI_HEIGHT,
+               "Map imagery and the display must have the same dimensions");
 _Static_assert(BSP_LCD_H_RES == FLIGHT_UI_WIDTH && BSP_LCD_V_RES == FLIGHT_UI_HEIGHT,
                "Wrong display BSP");
 

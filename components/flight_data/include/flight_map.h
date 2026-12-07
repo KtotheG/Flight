@@ -5,8 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define FLIGHT_MAP_WIDTH 592
-#define FLIGHT_MAP_HEIGHT 488
+#define FLIGHT_MAP_WIDTH 1024
+#define FLIGHT_MAP_HEIGHT 600
 
 typedef struct {
     int32_t latitude_e6;
