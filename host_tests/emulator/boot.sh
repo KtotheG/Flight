@@ -18,7 +18,7 @@ flash="$scratch/flash.bin"
 extra=()
 case "$state" in
     empty) expected=EMPTY ;;
-    saved|corrupt)
+    saved|corrupt|legacy-ui|saved-ui|invalid-ui)
         expected=READY
         if [[ "$state" == corrupt ]]; then expected=CORRUPT; fi
         python - "$scratch" "$state" <<'PY'
@@ -34,17 +34,33 @@ crc = zlib.crc32(record)
 if sys.argv[2] == "corrupt":
     crc ^= 1
 (base / "home.bin").write_bytes(record + struct.pack("<I", crc))
-(base / "nvs.csv").write_text(
-    "key,type,encoding,value\nairspace,namespace,,\nhome0,file,binary," +
-    str(base / "home.bin") + "\n"
-)
+rows = [
+    "key,type,encoding,value",
+    "airspace,namespace,,",
+    f'home0,file,binary,{base / "home.bin"}',
+]
+if sys.argv[2] in {"legacy-ui", "saved-ui", "invalid-ui"}:
+    rows += ["flight_ui,namespace,,", "theme,data,u8,1", "photo,data,u8,1"]
+    if sys.argv[2] == "invalid-ui":
+        rows += ["range,data,u16,75", "ring_color,data,u8,255"]
+    else:
+        rows += ["range,data,u16,50"]
+        if sys.argv[2] == "saved-ui":
+            rows += ["ring_color,data,u8,3"]
+(base / "nvs.csv").write_text("\n".join(rows) + "\n")
 PY
         python "$IDF_PATH/components/nvs_flash/nvs_partition_generator/nvs_partition_gen.py" \
             generate "$scratch/nvs.csv" "$scratch/nvs.bin" 0x6000 --version 2
         extra=(0x9000 "$scratch/nvs.bin") ;;
-    *) echo "Expected empty, saved or corrupt" >&2; exit 2 ;;
+    *) echo "Expected empty, saved, corrupt, legacy-ui, saved-ui or invalid-ui" >&2; exit 2 ;;
 esac
 python -m esptool --chip esp32p4 merge_bin -o "$flash" @flash_args "${extra[@]}"
+display=
+case "$state" in
+    legacy-ui) display='range=50, mode=photo, theme=1, ring=0' ;;
+    saved-ui) display='range=50, mode=photo, theme=1, ring=3' ;;
+    invalid-ui) display='range=25, mode=photo, theme=1, ring=0' ;;
+esac
 rom=()
 if [[ -n "${FLIGHT_EMU_ROM:-}" ]]; then
     : "${FLIGHT_EMU_EFUSE:?Set the matching eFuse fixture}"
@@ -67,6 +83,9 @@ for ((boot = 1; boot <= boots; boot++)); do
     rg -F 'Display initialized' "$scratch/boot.log"
     rg -F 'TouchPad_ID:0x39,0x31,0x31' "$scratch/boot.log"
     rg -F "UI ready, home=$expected, SD=$sd_state" "$scratch/boot.log"
+    if [[ -n "$display" ]]; then
+        rg -F "Display settings: $display" "$scratch/boot.log"
+    fi
     if rg -e 'Firmware abort|Guru Meditation|ESP_ERROR_CHECK failed' "$scratch/boot.log"; then
         exit 1
     fi

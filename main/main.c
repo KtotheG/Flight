@@ -594,6 +594,8 @@ void app_main(void)
     if (sd_ready && mkdir(CACHE_DIR, 0777) != 0 && errno != EEXIST) sd_ready = false;
     ESP_LOGI("flight", "UI ready, home=%s, SD=%s", core_boot_name(home.boot),
              sd_ready ? "mounted" : "unavailable");
+    ESP_LOGI("flight", "Display settings: range=%u, mode=%s, theme=%u, ring=%u",
+             range_nm, photo ? "photo" : "radar", theme, ring_color);
     if (xTaskCreate(start_wifi, "flight_wifi", 6144, NULL, 4, NULL) != pdPASS)
         ESP_LOGW("flight", "Could not start Wi-Fi task");
 

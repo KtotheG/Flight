@@ -60,3 +60,12 @@ FLIGHT_EMU_LOG=/tmp/flight-phone-loopback.log \
 ```
 
 The test app is separate from both installable firmware variants.
+
+## Display preferences from NVS
+
+The same boot runner can seed `legacy-ui` (50 NM, photo mode and theme 1
+without a ring-color key), `saved-ui` (the same settings with amber rings),
+or `invalid-ui` (an unsupported radius and ring color). It checks the
+resolved display settings from the production firmware on every boot.
+The invalid values should fall back to 25 NM and white while the valid
+photo and theme values still load.
