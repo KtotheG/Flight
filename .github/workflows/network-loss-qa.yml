@@ -1,0 +1,8 @@
+name: Network loss QA
+on: [push, pull_request]
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/network_loss_regression.py
