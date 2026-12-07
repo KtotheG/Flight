@@ -57,6 +57,10 @@ bool flight_weather_nearest(const char *json, size_t length, double latitude, do
 flight_parse_result flight_weather_parse(flight_weather *out, flight_report_type type,
                                         const char *icao, const char *json, size_t length,
                                         int64_t fetched_at);
+flight_parse_result flight_atis_parse(flight_weather *out, const char *icao, const char *json,
+                                      size_t length, int64_t fetched_at);
+flight_parse_result flight_asos_parse(flight_weather *out, const char *icao, const char *csv,
+                                      size_t length, int64_t fetched_at);
 flight_parse_result flight_traffic_parse(flight_traffic *out, const char *json, size_t length,
                                         int64_t fetched_at);
 flight_availability flight_weather_status(const flight_weather *report, const char *icao,

@@ -46,6 +46,20 @@ int main(void)
     assert(flight_weather_status(&report, "KJFK", FLIGHT_TAF, 1796601600) == FLIGHT_CURRENT);
     assert(flight_weather_status(&report, "KJFK", FLIGHT_TAF, 1796709600) == FLIGHT_STALE);
 
+    const char *atis = "{\"result\":{\"isError\":false,\"structuredContent\":{"
+        "\"airport_id\":\"KJFK\",\"display_type\":\"atis\",\"text\":\"Fixture ATIS\","
+        "\"observed_at\":\"2026-12-06T23:33:00Z\"}}}";
+    assert(flight_atis_parse(&report, "KJFK", atis, strlen(atis), 1796601600) == FLIGHT_PARSE_OK);
+    assert(report.reported_at == 1796599980);
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_ATIS, 1796601600) == FLIGHT_CURRENT);
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_ATIS, 1796602800) == FLIGHT_STALE);
+    assert(flight_atis_parse(&report, "KLGA", atis, strlen(atis), 1796601600) == FLIGHT_PARSE_INVALID);
+    const char *asos = "station,valid,metar\r\n"
+        "JFK,2026-12-06 23:30,KJFK 062330Z AUTO SAMPLE MADISHF\r\n";
+    assert(flight_asos_parse(&report, "KJFK", asos, strlen(asos), 1796600400) == FLIGHT_PARSE_OK);
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_ASOS, 1796600400) == FLIGHT_CURRENT);
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_METAR, 1796600400) == FLIGHT_UNAVAILABLE);
+    assert(flight_asos_parse(&report, "KLGA", asos, strlen(asos), 1796600400) == FLIGHT_PARSE_INVALID);
     flight_traffic traffic = {0};
     const char *aircraft = "{\"ac\":[{\"hex\":\"a1b2c3\",\"flight\":\"UAL1518 \","
         "\"lat\":40.5,\"lon\":-74.2,\"seen_pos\":3.25,\"alt_baro\":2900},"
