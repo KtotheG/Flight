@@ -44,10 +44,29 @@ static void pump(void)
     }
 }
 
-static void click(int x, int y)
+static SDL_Window *sim_window(void)
 {
     SDL_Window *window = SDL_GetKeyboardFocus();
-    if (!window) window = SDL_GetWindowFromID(1);
+    return window ? window : SDL_GetWindowFromID(1);
+}
+
+static void capture(const char *path)
+{
+    SDL_Renderer *renderer = SDL_GetRenderer(sim_window());
+    SDL_Surface *image = SDL_CreateRGBSurfaceWithFormat(
+        0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT, 32, SDL_PIXELFORMAT_ARGB8888);
+    if (!image || SDL_RenderReadPixels(renderer, NULL, image->format->format,
+                                       image->pixels, image->pitch) ||
+        SDL_SaveBMP(image, path)) {
+        fprintf(stderr, "Screenshot failed: %s\n", SDL_GetError());
+        exit(EXIT_FAILURE);
+    }
+    SDL_FreeSurface(image);
+}
+
+static void click(int x, int y)
+{
+    SDL_Window *window = sim_window();
     SDL_Event event = {0};
     event.button.windowID = SDL_GetWindowID(window);
     event.button.button = SDL_BUTTON_LEFT;
@@ -102,6 +121,31 @@ static void test(simulation *sim)
     flight_ui_render(sim->ui, &sim->view);
     click(312, 296);
     expect(sim, FLIGHT_UI_RELOCATE, 0, "", 11);
+    const char *capture_path = getenv("FLIGHT_SIM_SCREENSHOT");
+    const char *aerial = getenv("FLIGHT_SIM_AERIAL");
+    const char *lights = getenv("FLIGHT_SIM_LIGHTS");
+    if (capture_path) {
+        sim->view.status = "Photo fixture from public imagery";
+        sim->view.location = "New York area";
+        sim->view.map_status = "USGS NAIP / NASA VIIRS City Lights (2012)";
+        sim->view.photo = aerial;
+        sim->view.lights = lights;
+        sim->view.darkness = 70;
+        sim->view.lights_opacity = 58;
+        if (aerial) {
+            lv_image_header_t header;
+            if (lv_image_decoder_get_info(aerial, &header) != LV_RESULT_OK ||
+                header.w != 592 || header.h != 488) exit(EXIT_FAILURE);
+        }
+        if (lights) {
+            lv_image_header_t header;
+            if (lv_image_decoder_get_info(lights, &header) != LV_RESULT_OK ||
+                header.w != 592 || header.h != 488) exit(EXIT_FAILURE);
+        }
+        flight_ui_render(sim->ui, &sim->view);
+        pump();
+        capture(capture_path);
+    }
     puts("SDL pointer workflow passed: range, mode, theme, track, five weather tabs, "
          "ICAO keyboard, relocation confirmation/cancel, and offline view");
 }
@@ -130,8 +174,9 @@ int main(int argc, char **argv)
         lv_deinit();
         return EXIT_SUCCESS;
     }
-    for (;;) {
+    while (SDL_GetWindowFromID(1)) {
         lv_timer_handler();
         SDL_Delay(5);
     }
+    return EXIT_SUCCESS;
 }
