@@ -1,0 +1,68 @@
+
+/tmp/flight-final-target.log
+Bootloader binary size 0x5940 bytes. 0x6c0 bytes (7%) free.
+[4/10] Building C object esp-idf/espressif__esp_hosted/CMakeFiles/__idf_espressif__esp_hosted.dir/__/__/flight_sdio_wrapper.c.obj
+airspace_personal.bin binary size 0x15a120 bytes. Smallest app partition is 0x800000 bytes. 0x6a5ee0 bytes (83%) free.
+Project build complete. To flash, run:
+
+/tmp/flight-rev3-target.log
+Bootloader binary size 0x5940 bytes. 0x6c0 bytes (7%) free.
+[4/10] Building C object esp-idf/espressif__esp_hosted/CMakeFiles/__idf_espressif__esp_hosted.dir/__/__/flight_sdio_wrapper.c.obj
+airspace_personal.bin binary size 0x15a810 bytes. Smallest app partition is 0x800000 bytes. 0x6a57f0 bytes (83%) free.
+Project build complete. To flash, run:
+
+Host regression
+Test project /workspace/flight-integration/build/host-core
+    Start 1: test_location
+1/4 Test #1: test_location ....................   Passed    0.01 sec
+    Start 2: test_nvs_backend
+2/4 Test #2: test_nvs_backend .................   Passed    0.01 sec
+    Start 3: test_solar
+3/4 Test #3: test_solar .......................   Passed    0.01 sec
+    Start 4: test_baseline_compat
+4/4 Test #4: test_baseline_compat .............   Passed    0.01 sec
+
+100% tests passed out of 4
+
+Total Test time (real) =   0.04 sec
+Flight data parser and freshness regressions passed
+Test project /tmp/flight-ui-build
+    Start 1: touch_workflow
+1/1 Test #1: touch_workflow ...................   Passed    3.00 sec
+
+100% tests passed out of 1
+
+Total Test time (real) =   3.00 sec
+
+ESP-EMU UART excerpts
+/tmp/flight-final-early.log:I (465) ESP32_P4_EV: Display initialized
+/tmp/flight-final-early.log:I (465) GT911: TouchPad_ID:0x39,0x31,0x31
+/tmp/flight-final-early.log:I (555) flight: UI ready, home=EMPTY, SD=unavailable
+/tmp/flight-final-early.log:E (1725) H_SDIO_DRV: sdio card init failed; suspending RX task
+/tmp/flight-final-rev3-empty.log:I (467) ESP32_P4_EV: Display initialized
+/tmp/flight-final-rev3-empty.log:I (467) GT911: TouchPad_ID:0x39,0x31,0x31
+/tmp/flight-final-rev3-empty.log:I (547) flight: UI ready, home=EMPTY, SD=unavailable
+/tmp/flight-final-rev3-empty.log:E (1727) H_SDIO_DRV: sdio card init failed; suspending RX task
+/tmp/flight-final-rev3-saved.log:I (467) ESP32_P4_EV: Display initialized
+/tmp/flight-final-rev3-saved.log:I (467) GT911: TouchPad_ID:0x39,0x31,0x31
+/tmp/flight-final-rev3-saved.log:I (547) flight: UI ready, home=READY, SD=unavailable
+/tmp/flight-final-rev3-saved.log:E (1727) H_SDIO_DRV: sdio card init failed; suspending RX task
+/tmp/flight-final-rev3-corrupt.log:I (467) ESP32_P4_EV: Display initialized
+/tmp/flight-final-rev3-corrupt.log:I (467) GT911: TouchPad_ID:0x39,0x31,0x31
+/tmp/flight-final-rev3-corrupt.log:I (547) flight: UI ready, home=CORRUPT, SD=unavailable
+/tmp/flight-final-rev3-corrupt.log:E (1727) H_SDIO_DRV: sdio card init failed; suspending RX task
+/tmp/flight-final-rev3-sd.log:I (467) ESP32_P4_EV: Display initialized
+/tmp/flight-final-rev3-sd.log:I (467) GT911: TouchPad_ID:0x39,0x31,0x31
+/tmp/flight-final-rev3-sd.log:I (547) flight: UI ready, home=READY, SD=mounted
+/tmp/flight-final-rev3-sd.log:E (1727) H_SDIO_DRV: sdio card init failed; suspending RX task
+
+ESP-Hosted bridge (before slot-isolation correction)
+I (2067) transport: Received INIT event from ESP32 peripheral
+I (2067) transport: Base transport is set-up
+I (2067) H_SDIO_DRV: Received INIT event
+I (102) fg_mcu_slave:                 ESP-Hosted-MCU Slave FW version :: 1.4.7                        
+I (102) fg_mcu_slave:                 ESP-Hosted-MCU Slave FW version :: 1.4.7                        
+
+Local firmware package SHA-256
+3b79a1cac3ac8ebab5a35ac376c27529123d4c3fe3ba36a41ed040222620e4a7  airspace-personal-7b-early-v0.4.0-candidate.zip
+2c55218fb53f35999c94dffb5203cd9456033ae660fddeb9b66aa350b216d9ed  airspace-personal-7b-rev3-v0.4.0-candidate.zip
