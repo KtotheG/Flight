@@ -239,7 +239,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     button(toolbar, 442, 1, 150, "Set home location", relocate_clicked, ui);
 
     lv_obj_t *sidebar = panel(ui->root, 620, 52, 388, 540);
-    ui->traffic = label(sidebar, 12, 14, 364, "Traffic unavailable");
+    ui->traffic = label(sidebar, 12, 14, 260, "Traffic unavailable");
     label(sidebar, 12, 82, 220, "Airport weather");
     button(sidebar, 278, 15, 98, "Phone", phone_clicked, ui);
     button(sidebar, 248, 61, 128, "Saved airports", favorite_clicked, ui);
@@ -251,6 +251,8 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_add_event_cb(ui->station, show_keyboard, LV_EVENT_CLICKED, ui);
     button(sidebar, 242, 108, 134, "Lookup", station_submit, ui);
     lv_obj_t *tabs = at(lv_buttonmatrix_create(sidebar), 12, 160, 364, 46);
+    lv_obj_set_style_pad_all(tabs, 4, 0);
+    lv_obj_set_style_pad_column(tabs, 4, 0);
     lv_buttonmatrix_set_map(tabs, tab_map);
     lv_buttonmatrix_set_button_ctrl_all(tabs, LV_BUTTONMATRIX_CTRL_CHECKABLE);
     lv_buttonmatrix_set_one_checked(tabs, true);
