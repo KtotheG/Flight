@@ -3,6 +3,14 @@
 #include <math.h>
 #include <string.h>
 
+enum {
+    SWEEP_REVOLUTION_MS = 6000,
+    SWEEP_FRAME_MS = 40,
+    SWEEP_TRAIL_SEGMENTS = 15,
+    SWEEP_SEGMENT_DEGREES = 4,
+    RING_WIDTH = 3
+};
+
 static const unsigned ranges[] = {10, 25, 50, 100};
 
 static const struct {
@@ -30,6 +38,11 @@ struct flight_ui {
     lv_obj_t *darkness;
     lv_obj_t *lights;
     lv_obj_t *rings[3];
+    lv_obj_t *sweep;
+    lv_timer_t *sweep_timer;
+    uint32_t sweep_tick;
+    uint32_t sweep_phase_ms;
+    lv_point_precise_t sweep_tips[SWEEP_TRAIL_SEGMENTS + 1];
     lv_obj_t *map_status;
     lv_obj_t *status;
     lv_obj_t *location;
@@ -96,6 +109,72 @@ static void visible(lv_obj_t *obj, bool show)
 {
     if (show) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void draw_sweep(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    lv_layer_t *layer = lv_event_get_layer(event);
+    lv_area_t area;
+    lv_obj_get_coords(ui->sweep, &area);
+    lv_point_precise_t center = {area.x1 + FLIGHT_UI_WIDTH / 2, area.y1 + FLIGHT_UI_HEIGHT / 2};
+    lv_point_precise_t tips[SWEEP_TRAIL_SEGMENTS + 1];
+    for (unsigned i = 0; i <= SWEEP_TRAIL_SEGMENTS; ++i) {
+        tips[i] = (lv_point_precise_t){center.x + ui->sweep_tips[i].x, center.y + ui->sweep_tips[i].y};
+    }
+
+    lv_color_t color = lv_obj_get_style_border_color(ui->rings[0], LV_PART_MAIN);
+    lv_draw_triangle_dsc_t trail;
+    lv_draw_triangle_dsc_init(&trail);
+    trail.color = color;
+    trail.p[0] = center;
+    for (unsigned i = SWEEP_TRAIL_SEGMENTS; i > 0; --i) {
+        unsigned strength = SWEEP_TRAIL_SEGMENTS - i + 1;
+        trail.opa = 100 * strength * strength / (SWEEP_TRAIL_SEGMENTS * SWEEP_TRAIL_SEGMENTS);
+        if (trail.opa < LV_OPA_MIN) continue;
+        trail.p[1] = tips[i - 1];
+        trail.p[2] = tips[i];
+        lv_draw_triangle(layer, &trail);
+    }
+
+    lv_draw_line_dsc_t beam;
+    lv_draw_line_dsc_init(&beam);
+    beam.color = color;
+    beam.width = RING_WIDTH;
+    beam.p1 = center;
+    beam.p2 = tips[0];
+    lv_draw_line(layer, &beam);
+}
+
+static void update_sweep(lv_timer_t *timer)
+{
+    flight_ui *ui = lv_timer_get_user_data(timer);
+    ui->sweep_phase_ms = (ui->sweep_phase_ms + lv_tick_elaps(ui->sweep_tick)) % SWEEP_REVOLUTION_MS;
+    ui->sweep_tick = lv_tick_get();
+    int angle = 360 * ui->sweep_phase_ms / SWEEP_REVOLUTION_MS;
+    lv_area_t area;
+    lv_obj_get_coords(ui->sweep, &area);
+    int center_x = area.x1 + FLIGHT_UI_WIDTH / 2;
+    int center_y = area.y1 + FLIGHT_UI_HEIGHT / 2;
+    lv_area_t dirty = {center_x, center_y, center_x, center_y};
+
+    /* Redraw only the swept region, including the previous frame. */
+    int radius = FLIGHT_UI_HEIGHT / 2 - RING_WIDTH;
+    for (unsigned i = 0; i <= SWEEP_TRAIL_SEGMENTS; ++i) {
+        int bearing = angle - (int)i * SWEEP_SEGMENT_DEGREES;
+        lv_point_precise_t next = {
+            radius * lv_trigo_sin(bearing) / LV_TRIGO_SIN_MAX,
+            -radius * lv_trigo_sin(bearing + 90) / LV_TRIGO_SIN_MAX
+        };
+        lv_point_precise_t previous = ui->sweep_tips[i];
+        dirty.x1 = LV_MIN(dirty.x1, center_x + LV_MIN(previous.x, next.x));
+        dirty.y1 = LV_MIN(dirty.y1, center_y + LV_MIN(previous.y, next.y));
+        dirty.x2 = LV_MAX(dirty.x2, center_x + LV_MAX(previous.x, next.x));
+        dirty.y2 = LV_MAX(dirty.y2, center_y + LV_MAX(previous.y, next.y));
+        ui->sweep_tips[i] = next;
+    }
+    lv_area_increase(&dirty, RING_WIDTH, RING_WIDTH);
+    lv_obj_invalidate_area(ui->sweep, &dirty);
 }
 
 static void apply_mode(flight_ui *ui)
@@ -280,11 +359,15 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
                              diameter, diameter);
         lv_obj_set_style_bg_opa(ui->rings[i], LV_OPA_TRANSP, 0);
         lv_obj_set_style_radius(ui->rings[i], LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_border_width(ui->rings[i], 2, 0);
+        lv_obj_set_style_border_width(ui->rings[i], RING_WIDTH, 0);
         lv_obj_set_style_outline_width(ui->rings[i], 1, 0);
         lv_obj_set_style_outline_color(ui->rings[i], lv_color_black(), 0);
         lv_obj_remove_flag(ui->rings[i], LV_OBJ_FLAG_CLICKABLE);
     }
+    ui->sweep = panel(ui->map, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    lv_obj_set_style_bg_opa(ui->sweep, LV_OPA_TRANSP, 0);
+    lv_obj_remove_flag(ui->sweep, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(ui->sweep, draw_sweep, LV_EVENT_DRAW_MAIN, ui);
     lv_obj_t *header = panel(ui->root, 0, 0, FLIGHT_UI_WIDTH, 46);
     ui->header = header;
     lv_obj_set_style_radius(header, 0, 0);
@@ -377,6 +460,13 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     flight_ui_set_ring_color(ui, FLIGHT_RING_WHITE);
     show_controls(ui, false);
     apply_mode(ui);
+    ui->sweep_tick = lv_tick_get();
+    ui->sweep_timer = lv_timer_create(update_sweep, SWEEP_FRAME_MS, ui);
+    if (!ui->sweep_timer) {
+        flight_ui_destroy(ui);
+        return NULL;
+    }
+    lv_timer_ready(ui->sweep_timer);
     return ui;
 }
 
@@ -479,6 +569,7 @@ void flight_ui_set_ring_color(flight_ui *ui, unsigned color)
 void flight_ui_destroy(flight_ui *ui)
 {
     if (!ui) return;
+    if (ui->sweep_timer) lv_timer_delete(ui->sweep_timer);
     lv_obj_delete(ui->root);
     lv_free(ui);
 }
