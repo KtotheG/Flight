@@ -121,8 +121,23 @@ static void expect(simulation *sim, flight_ui_action action, unsigned value,
     }
 }
 
+static void expect_controls(lv_obj_t *root, bool shown)
+{
+    const int children[] = {1, 3, 4};
+    for (size_t i = 0; i < sizeof children / sizeof *children; ++i) {
+        if (lv_obj_has_flag(lv_obj_get_child(root, children[i]), LV_OBJ_FLAG_HIDDEN) == shown) {
+            fputs("Controls visibility does not match map mode\n", stderr);
+            exit(EXIT_FAILURE);
+        }
+    }
+}
+
 static void test(simulation *sim)
 {
+    lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
+    expect_controls(root, false);
+    click(950, 570);
+    expect_controls(root, true);
     click(85, 570);
     expect(sim, FLIGHT_UI_RANGE, 50, "", 1);
     click(205, 570);
@@ -142,7 +157,6 @@ static void test(simulation *sim)
     flight_ui_render(sim->ui, &sim->view);
     pump();
     scroll_report();
-    lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
     lv_obj_t *map = lv_obj_get_child(root, 0);
     lv_area_t viewport;
     lv_obj_get_coords(map, &viewport);
@@ -180,10 +194,12 @@ static void test(simulation *sim)
     flight_ui_render(sim->ui, &sim->view);
     click(512, 300);
     expect(sim, FLIGHT_UI_RELOCATE, 0, "", 11);
-    click(925, 570);
-    if (!lv_obj_has_flag(sidebar, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
-    click(925, 570);
-    if (lv_obj_has_flag(sidebar, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+    click(950, 570);
+    expect_controls(root, false);
+    click(950, 570);
+    expect_controls(root, true);
+    click(950, 570);
+    expect_controls(root, false);
     const char *capture_path = getenv("FLIGHT_SIM_SCREENSHOT");
     const char *aerial = getenv("FLIGHT_SIM_AERIAL");
     const char *lights = getenv("FLIGHT_SIM_LIGHTS");
@@ -215,10 +231,14 @@ static void test(simulation *sim)
         }
         flight_ui_render(sim->ui, &sim->view);
         pump();
+        expect_controls(root, false);
         capture(capture_path);
+        click(512, 300);
+        expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", 12);
+        expect_controls(root, true);
     }
     puts("SDL pointer workflow passed: range, mode, theme, track, five weather tabs, "
-         "report scrolling, full-screen map, detail toggle, ICAO keyboard, relocation confirmation/cancel, and offline view");
+         "report scrolling, full-screen map, controls toggle, ICAO keyboard, relocation confirmation/cancel, and offline view");
 }
 
 int main(int argc, char **argv)

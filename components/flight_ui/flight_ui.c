@@ -25,6 +25,9 @@ struct flight_ui {
     lv_obj_t *location;
     lv_obj_t *traffic;
     lv_obj_t *weather_panel;
+    lv_obj_t *header;
+    lv_obj_t *toolbar;
+    lv_obj_t *controls;
     lv_obj_t *weather;
     lv_obj_t *station;
     lv_obj_t *keyboard;
@@ -110,14 +113,20 @@ static void mode_clicked(lv_event_t *event)
     emit(ui, FLIGHT_UI_MODE, ui->photo_mode, NULL);
 }
 
-static void weather_panel_clicked(lv_event_t *event)
+static void show_controls(flight_ui *ui, bool show)
 {
-    flight_ui *ui = lv_event_get_user_data(event);
-    bool show = lv_obj_has_flag(ui->weather_panel, LV_OBJ_FLAG_HIDDEN);
+    visible(ui->header, show);
+    visible(ui->toolbar, show);
     visible(ui->weather_panel, show);
     if (!show) visible(ui->keyboard, false);
-    lv_label_set_text(lv_obj_get_child(lv_event_get_target(event), 0),
-                      show ? "Hide details" : "Show details");
+    lv_obj_set_y(ui->map_status, show ? 54 : FLIGHT_UI_HEIGHT - 44);
+    lv_label_set_text(lv_obj_get_child(ui->controls, 0), show ? "Done" : "Controls");
+}
+
+static void controls_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    show_controls(ui, lv_obj_has_flag(ui->toolbar, LV_OBJ_FLAG_HIDDEN));
 }
 
 static void wifi_clicked(lv_event_t *event)
@@ -200,6 +209,7 @@ static void track_clicked(lv_event_t *event)
     lv_obj_t *target = lv_event_get_target(event);
     for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
         if (ui->track[i].button == target) {
+            show_controls(ui, true);
             emit(ui, FLIGHT_UI_TRACK, 0, ui->track[i].id);
             return;
         }
@@ -238,6 +248,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
         lv_obj_remove_flag(ui->rings[i], LV_OBJ_FLAG_CLICKABLE);
     }
     lv_obj_t *header = panel(ui->root, 0, 0, FLIGHT_UI_WIDTH, 46);
+    ui->header = header;
     lv_obj_set_style_radius(header, 0, 0);
     lv_obj_set_style_bg_opa(header, LV_OPA_90, 0);
     label(header, 16, 16, 180, "AIRSPACE PERSONAL");
@@ -250,6 +261,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_set_style_bg_opa(ui->map_status, LV_OPA_80, 0);
     lv_obj_set_style_text_color(ui->map_status, lv_color_white(), 0);
     lv_obj_t *toolbar = panel(ui->root, 16, 548, 592, 44);
+    ui->toolbar = toolbar;
     lv_obj_set_style_bg_opa(toolbar, LV_OPA_TRANSP, 0);
     lv_obj_t *range = button(toolbar, 0, 1, 136, "25 NM radius", range_clicked, ui);
     lv_obj_t *mode = button(toolbar, 146, 1, 96, "Radar", mode_clicked, ui);
@@ -284,9 +296,12 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_t *report = panel(sidebar, 12, 222, 364, 250);
     lv_obj_set_style_bg_opa(report, LV_OPA_TRANSP, 0);
     lv_obj_add_flag(report, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(report, LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
     ui->weather = label(report, 0, 0, 350, "Weather unavailable");
 
-    button(ui->root, 856, 549, 152, "Hide details", weather_panel_clicked, ui);
+    ui->controls = button(ui->root, 892, 549, 116, "Controls", controls_clicked, ui);
+    lv_obj_set_style_bg_color(ui->controls, lv_color_hex(0x101b24), 0);
+    lv_obj_set_style_bg_opa(ui->controls, LV_OPA_90, 0);
     ui->keyboard = at(lv_keyboard_create(ui->root), 408, 353, 600, 223);
     lv_keyboard_set_mode(ui->keyboard, LV_KEYBOARD_MODE_TEXT_UPPER);
     lv_keyboard_set_textarea(ui->keyboard, ui->station);
@@ -300,6 +315,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     button(ui->confirm, 24, 108, 138, "Cancel", cancel_relocate, ui);
     button(ui->confirm, 290, 108, 166, "Continue", confirm_relocate, ui);
     visible(ui->confirm, false);
+    show_controls(ui, false);
     apply_mode(ui);
     return ui;
 }

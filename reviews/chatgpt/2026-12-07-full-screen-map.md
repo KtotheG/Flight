@@ -15,3 +15,12 @@ It decoded 1024×600 USGS and NASA imagery from the same test bounds and
 captured the [simulator framebuffer](sdl-full-screen-map.png). Both target
 revisions compiled and all flash segment checksums matched after extraction.
 Physical hardware validation is still pending.
+
+## Follow-up v0.4.2
+
+The [new simulator capture](sdl-map-view.png) shows the default map view.
+The header, toolbar, and right panel start hidden. Tap **Controls** or an
+aircraft to open the overlays. Tap **Done** to return to the map.
+Aircraft markers and photo attribution remain over the map. The SDL
+test verifies the default and restored overlay states and can capture
+the full-screen view with live-source imagery fixtures.
