@@ -199,6 +199,11 @@ flight_parse_result flight_atis_parse(flight_weather *out, const char *icao, con
     cJSON *document = parse_document(json, length);
     const cJSON *result = field(document, "result");
     const cJSON *report = field(result, "structuredContent");
+    if (cJSON_IsFalse(field(result, "isError")) && cJSON_IsObject(report) && !report->child) {
+        cJSON_Delete(document);
+        *out = next;
+        return FLIGHT_PARSE_EMPTY;
+    }
     const char *id = cJSON_GetStringValue(field(report, "airport_id"));
     const char *text = cJSON_GetStringValue(field(report, "text"));
     const char *kind = cJSON_GetStringValue(field(report, "display_type"));
