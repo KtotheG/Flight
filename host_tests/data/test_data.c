@@ -1,0 +1,83 @@
+#include "flight_data.h"
+#include "flight_map.h"
+#include <math.h>
+
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#define WEATHER(out, kind, station, payload, now) \
+    flight_weather_parse(out, kind, station, payload, strlen(payload), now)
+#define TRAFFIC(out, payload, now) \
+    flight_traffic_parse(out, payload, strlen(payload), now)
+
+int main(void)
+{
+    char icao[5];
+    assert(flight_icao_parse("kjfk", icao) && strcmp(icao, "KJFK") == 0);
+    assert(!flight_icao_parse("JFK", icao));
+    assert(!flight_icao_parse("KJFK?", icao));
+    assert(!flight_icao_parse("KJF\n", icao));
+
+    flight_weather report = {0};
+    const char *metar = "[{\"icaoId\":\"KJFK\",\"rawOb\":\"older\",\"obsTime\":9999},"
+        "{\"icaoId\":\"KLGA\",\"rawOb\":\"wrong airport\",\"obsTime\":10005},"
+        "{\"icaoId\":\"KJFK\",\"rawOb\":\"newer\",\"obsTime\":10001}]";
+    assert(WEATHER(&report, FLIGHT_METAR, "kjfk", metar, 10006) == FLIGHT_PARSE_OK);
+    assert(strcmp(report.text, "newer") == 0);
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_METAR, 10007) == FLIGHT_CURRENT);
+    assert(flight_weather_status(&report, "KLGA", FLIGHT_METAR, 10007) == FLIGHT_UNAVAILABLE);
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_TAF, 10007) == FLIGHT_UNAVAILABLE);
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_METAR, 15402) == FLIGHT_STALE);
+    assert(WEATHER(&report, FLIGHT_METAR, "KJFK", "[] garbage", 10007) == FLIGHT_PARSE_INVALID);
+    assert(WEATHER(&report, FLIGHT_METAR, "KJFK", "[{\"icaoId\":\"KLGA\"}]", 10007)
+           == FLIGHT_PARSE_INVALID);
+    assert(WEATHER(&report, FLIGHT_ATIS, "KJFK", metar, 10007) == FLIGHT_PARSE_INVALID);
+    assert(strcmp(report.text, "newer") == 0);
+    report.refresh_failed = true;
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_METAR, 10007) == FLIGHT_STALE);
+    assert(WEATHER(&report, FLIGHT_METAR, "KJFK", "[] \n", 10008) == FLIGHT_PARSE_EMPTY);
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_METAR, 10008) == FLIGHT_UNAVAILABLE);
+
+    const char *taf = "[{\"icaoId\":\"KJFK\",\"issueTime\":\"2026-12-06T23:33:00.000Z\","
+        "\"validTimeTo\":1796709600,\"rawTAF\":\"TAF KJFK 062333Z 0700/0806\"}]";
+    assert(WEATHER(&report, FLIGHT_TAF, "KJFK", taf, 1796601600) == FLIGHT_PARSE_OK);
+    assert(report.reported_at == 1796599980);
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_TAF, 1796601600) == FLIGHT_CURRENT);
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_TAF, 1796709600) == FLIGHT_STALE);
+
+    flight_traffic traffic = {0};
+    const char *aircraft = "{\"ac\":[{\"hex\":\"a1b2c3\",\"flight\":\"UAL1518 \","
+        "\"lat\":40.5,\"lon\":-74.2,\"seen_pos\":3.25,\"alt_baro\":2900},"
+        "{\"hex\":\"a923a9\",\"lat\":40.6,\"lon\":-74.1,\"seen_pos\":0,\"alt_baro\":\"ground\"},"
+        "{\"hex\":\"aaaaaa\",\"lat\":91,\"lon\":11,\"seen_pos\":0},"
+        "{\"hex\":\"bbbbbb\",\"lat\":10,\"lon\":11,\"seen_pos\":121}]}";
+    assert(TRAFFIC(&traffic, aircraft, 10100) == FLIGHT_PARSE_OK && traffic.count == 2);
+    assert(!strcmp(traffic.aircraft[0].callsign, "UAL1518"));
+    assert(traffic.aircraft[0].altitude_known && traffic.aircraft[0].altitude_ft == 2900);
+    assert(!traffic.aircraft[1].altitude_known && traffic.aircraft[1].on_ground);
+    assert(TRAFFIC(&traffic, "{}", 10101) == FLIGHT_PARSE_INVALID && traffic.count == 2);
+    assert(flight_traffic_status(&traffic, 10101) == FLIGHT_CURRENT);
+    assert(flight_traffic_status(&traffic, 10221) == FLIGHT_STALE);
+    traffic.refresh_failed = true;
+    assert(flight_traffic_status(&traffic, 10101) == FLIGHT_STALE);
+    assert(TRAFFIC(&traffic, "{\"ac\":[]}", 10222) == FLIGHT_PARSE_EMPTY);
+    assert(!traffic.count && flight_traffic_status(&traffic, 10222) == FLIGHT_CURRENT);
+    flight_map map;
+    char day_url[512], lights_url[512], key[64];
+    float x, y;
+    assert(flight_map_init(&map, 40639160, -73763940, 25));
+    assert(flight_map_project(&map, 40.63916, -73.76394, &x, &y) && fabsf(x) < 1e-6f &&
+           fabsf(y) < 1e-6f);
+    assert(flight_map_url(&map, FLIGHT_AERIAL, day_url, sizeof day_url));
+    assert(flight_map_url(&map, FLIGHT_NIGHT_LIGHTS, lights_url, sizeof lights_url));
+    size_t bbox = strcspn(strstr(day_url, "bbox=") + 5, "&");
+    assert(!strncmp(strstr(day_url, "bbox=") + 5, strstr(lights_url, "BBOX=") + 5, bbox));
+    assert(flight_map_key(&map, FLIGHT_AERIAL, key, sizeof key));
+    assert(!strcmp(key, "v1_40639160_-73763940_25.jpg"));
+    assert(flight_map_init(&map, 0, 179990000, 25));
+    assert(!flight_map_url(&map, FLIGHT_AERIAL, day_url, sizeof day_url));
+    assert(flight_map_project(&map, 0, -179.99, &x, &y) && x > 0 && x < 0.1f);
+    puts("Flight data parser and freshness regressions passed");
+    return 0;
+}
