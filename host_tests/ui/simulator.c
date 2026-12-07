@@ -302,8 +302,39 @@ static void test(simulation *sim)
         expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", 12);
         expect_controls(root, true);
     }
+    for (int i = 3; i <= 5; ++i) {
+        if (lv_obj_has_flag(lv_obj_get_child(map, i), LV_OBJ_FLAG_HIDDEN)) {
+            fputs("Range rings must remain visible with the satellite imagery\n", stderr);
+            exit(EXIT_FAILURE);
+        }
+    }
+    if (!capture_path) click(950, 570);
+    unsigned events_before = sim->events;
+    click(668, 570);
+    static const uint32_t colors[] = {0xffffff, 0x55eaff, 0x8cff7e, 0xffc45b};
+    for (unsigned color = 0; color < FLIGHT_RING_COLOR_COUNT; ++color) {
+        click(343 + 112 * color, 295);
+        expect(sim, FLIGHT_UI_RING_COLOR, color, "", events_before + color + 1);
+        if (!lv_color_eq(lv_obj_get_style_border_color(outer_ring, 0), lv_color_hex(colors[color]))) {
+            fputs("Ring color choice did not update the map\n", stderr);
+            exit(EXIT_FAILURE);
+        }
+    }
+    const char *settings_capture = getenv("FLIGHT_SIM_RING_SETTINGS");
+    if (settings_capture) capture(settings_capture);
+    click(671, 345);
+    click(950, 570);
+    expect_controls(root, false);
+    const char *rings_capture = getenv("FLIGHT_SIM_RING_MAP");
+    if (rings_capture) capture(rings_capture);
+    flight_ui_set_ring_color(sim->ui, FLIGHT_RING_CYAN);
+    if (!lv_color_eq(lv_obj_get_style_border_color(outer_ring, 0), lv_color_hex(colors[FLIGHT_RING_CYAN])))
+        exit(EXIT_FAILURE);
+    flight_ui_set_ring_color(sim->ui, FLIGHT_RING_COLOR_COUNT);
+    if (!lv_color_eq(lv_obj_get_style_border_color(outer_ring, 0), lv_color_hex(colors[FLIGHT_RING_WHITE])))
+        exit(EXIT_FAILURE);
     puts("SDL pointer workflow passed: range, mode, theme, track, five weather tabs, "
-         "report scrolling, full-screen map, controls toggle, ICAO keyboard, relocation confirmation/cancel, and offline view");
+         "report scrolling, full-screen map, controls toggle, ICAO keyboard, relocation confirmation/cancel, offline view, and ring colors");
 }
 
 int main(int argc, char **argv)

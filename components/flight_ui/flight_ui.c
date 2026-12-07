@@ -5,6 +5,16 @@
 
 static const unsigned ranges[] = {10, 25, 50, 100};
 
+static const struct {
+    const char *name;
+    uint32_t rgb;
+} ring_colors[FLIGHT_RING_COLOR_COUNT] = {
+    [FLIGHT_RING_WHITE] = {"White", 0xffffff},
+    [FLIGHT_RING_CYAN] = {"Cyan", 0x55eaff},
+    [FLIGHT_RING_GREEN] = {"Green", 0x8cff7e},
+    [FLIGHT_RING_AMBER] = {"Amber", 0xffc45b}
+};
+
 typedef struct {
     lv_obj_t *button;
     lv_obj_t *label;
@@ -34,6 +44,8 @@ struct flight_ui {
     lv_obj_t *range_label;
     lv_obj_t *mode_label;
     lv_obj_t *confirm;
+    lv_obj_t *settings;
+    lv_obj_t *ring_options[FLIGHT_RING_COLOR_COUNT];
     track_marker track[FLIGHT_UI_TRACKS];
     unsigned range_index;
     unsigned theme;
@@ -93,8 +105,6 @@ static void apply_mode(flight_ui *ui)
     visible(ui->lights, showing_photo && lv_image_get_src(ui->lights));
     visible(ui->darkness, showing_photo);
     visible(ui->map_status, ui->photo_mode);
-    for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i)
-        visible(ui->rings[i], !showing_photo);
 }
 
 static void range_clicked(lv_event_t *event)
@@ -119,7 +129,10 @@ static void show_controls(flight_ui *ui, bool show)
     visible(ui->header, show);
     visible(ui->toolbar, show);
     visible(ui->weather_panel, show);
-    if (!show) visible(ui->keyboard, false);
+    if (!show) {
+        visible(ui->keyboard, false);
+        visible(ui->settings, false);
+    }
     lv_obj_align(ui->map_status, show ? LV_ALIGN_TOP_LEFT : LV_ALIGN_BOTTOM_LEFT,
                  16, show ? 54 : -14);
     lv_label_set_text(lv_obj_get_child(ui->controls, 0), show ? "Done" : "Controls");
@@ -129,6 +142,26 @@ static void controls_clicked(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
     show_controls(ui, lv_obj_has_flag(ui->toolbar, LV_OBJ_FLAG_HIDDEN));
+}
+
+static void settings_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    visible(ui->keyboard, false);
+    visible(ui->settings, lv_obj_has_flag(ui->settings, LV_OBJ_FLAG_HIDDEN));
+}
+
+static void ring_color_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    lv_obj_t *selected = lv_event_get_current_target(event);
+    for (unsigned color = 0; color < FLIGHT_RING_COLOR_COUNT; ++color) {
+        if (selected == ui->ring_options[color]) {
+            flight_ui_set_ring_color(ui, color);
+            emit(ui, FLIGHT_UI_RING_COLOR, color, NULL);
+            return;
+        }
+    }
 }
 
 static void wifi_clicked(lv_event_t *event)
@@ -247,8 +280,9 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
                              diameter, diameter);
         lv_obj_set_style_bg_opa(ui->rings[i], LV_OPA_TRANSP, 0);
         lv_obj_set_style_radius(ui->rings[i], LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_border_width(ui->rings[i], 1, 0);
-        lv_obj_set_style_border_color(ui->rings[i], lv_color_hex(0x437078), 0);
+        lv_obj_set_style_border_width(ui->rings[i], 2, 0);
+        lv_obj_set_style_outline_width(ui->rings[i], 1, 0);
+        lv_obj_set_style_outline_color(ui->rings[i], lv_color_black(), 0);
         lv_obj_remove_flag(ui->rings[i], LV_OBJ_FLAG_CLICKABLE);
     }
     lv_obj_t *header = panel(ui->root, 0, 0, FLIGHT_UI_WIDTH, 46);
@@ -264,7 +298,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_set_style_bg_color(ui->map_status, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(ui->map_status, LV_OPA_80, 0);
     lv_obj_set_style_text_color(ui->map_status, lv_color_white(), 0);
-    lv_obj_t *toolbar = panel(ui->root, 16, 548, 592, 44);
+    lv_obj_t *toolbar = panel(ui->root, 16, 548, 702, 44);
     ui->toolbar = toolbar;
     lv_obj_set_style_bg_opa(toolbar, LV_OPA_TRANSP, 0);
     lv_obj_t *range = button(toolbar, 0, 1, 136, "25 NM radius", range_clicked, ui);
@@ -274,6 +308,8 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     button(toolbar, 252, 1, 90, "Theme", theme_clicked, ui);
     button(toolbar, 352, 1, 80, "Wi-Fi", wifi_clicked, ui);
     button(toolbar, 442, 1, 150, "Set home location", relocate_clicked, ui);
+
+    button(toolbar, 602, 1, 100, "Settings", settings_clicked, ui);
 
     lv_obj_t *sidebar = panel(ui->root, 620, 52, 388, 484);
     ui->weather_panel = sidebar;
@@ -319,6 +355,26 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     button(ui->confirm, 24, 108, 138, "Cancel", cancel_relocate, ui);
     button(ui->confirm, 290, 108, 166, "Continue", confirm_relocate, ui);
     visible(ui->confirm, false);
+    ui->settings = panel(ui->root, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    lv_obj_set_style_bg_opa(ui->settings, LV_OPA_TRANSP, 0);
+    lv_obj_t *settings_card = panel(ui->settings, 272, 216, 480, 160);
+    lv_obj_set_style_border_width(settings_card, 2, 0);
+    label(settings_card, 20, 20, 220, "Radar ring color");
+    for (unsigned color = 0; color < FLIGHT_RING_COLOR_COUNT; ++color) {
+        lv_obj_t *option = button(settings_card, 20 + 112 * color, 58, 102,
+                                  ring_colors[color].name, ring_color_clicked, ui);
+        ui->ring_options[color] = option;
+        lv_color_t swatch = lv_color_hex(ring_colors[color].rgb);
+        lv_obj_set_style_bg_color(option, swatch, LV_STATE_DEFAULT);
+        lv_obj_set_style_bg_color(option, swatch, LV_STATE_CHECKED);
+        lv_obj_set_style_bg_color(option, swatch, LV_STATE_PRESSED);
+        lv_obj_set_style_bg_color(option, swatch, LV_STATE_CHECKED | LV_STATE_PRESSED);
+        lv_obj_set_style_text_color(lv_obj_get_child(option, 0), lv_color_black(), 0);
+        lv_obj_set_style_border_color(option, lv_color_black(), LV_STATE_CHECKED);
+        lv_obj_set_style_border_width(option, 3, LV_STATE_CHECKED);
+    }
+    button(settings_card, 350, 108, 98, "Close", settings_clicked, ui);
+    flight_ui_set_ring_color(ui, FLIGHT_RING_WHITE);
     show_controls(ui, false);
     apply_mode(ui);
     return ui;
@@ -406,6 +462,18 @@ void flight_ui_restore(flight_ui *ui, unsigned range_nm, bool photo_mode, unsign
     lv_label_set_text(ui->mode_label, photo_mode ? "Photo" : "Radar");
     lv_obj_set_style_bg_color(ui->map, lv_color_hex(ui->theme ? 0x241b14 : 0x0b1e24), 0);
     apply_mode(ui);
+}
+
+void flight_ui_set_ring_color(flight_ui *ui, unsigned color)
+{
+    if (color >= FLIGHT_RING_COLOR_COUNT) color = FLIGHT_RING_WHITE;
+    if (lv_obj_has_state(ui->ring_options[color], LV_STATE_CHECKED)) return;
+    for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i)
+        lv_obj_set_style_border_color(ui->rings[i], lv_color_hex(ring_colors[color].rgb), 0);
+    for (unsigned i = 0; i < FLIGHT_RING_COLOR_COUNT; ++i) {
+        if (i == color) lv_obj_add_state(ui->ring_options[i], LV_STATE_CHECKED);
+        else lv_obj_remove_state(ui->ring_options[i], LV_STATE_CHECKED);
+    }
 }
 
 void flight_ui_destroy(flight_ui *ui)
