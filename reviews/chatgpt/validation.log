@@ -56,12 +56,15 @@ ESP-EMU UART excerpts
 /tmp/flight-final-rev3-sd.log:I (547) flight: UI ready, home=READY, SD=mounted
 /tmp/flight-final-rev3-sd.log:E (1727) H_SDIO_DRV: sdio card init failed; suspending RX task
 
-ESP-Hosted bridge (before slot-isolation correction)
+ESP-Hosted bridge on the final target build
 I (2067) transport: Received INIT event from ESP32 peripheral
 I (2067) transport: Base transport is set-up
 I (2067) H_SDIO_DRV: Received INIT event
-I (102) fg_mcu_slave:                 ESP-Hosted-MCU Slave FW version :: 1.4.7
-I (102) fg_mcu_slave:                 ESP-Hosted-MCU Slave FW version :: 1.4.7
+I (2143) slave_ctrl: Received Req [0x116]
+I (2159) slave_ctrl: Received Req [0x104]
+I (2196) slave_ctrl: Received Req [0x118]
+I (2261) slave_ctrl: Received Req [0x11d]
+I (2286) slave_ctrl: Received Req [0x101]
 
 Local firmware package SHA-256
 3b79a1cac3ac8ebab5a35ac376c27529123d4c3fe3ba36a41ed040222620e4a7  airspace-personal-7b-early-v0.4.0-candidate.zip

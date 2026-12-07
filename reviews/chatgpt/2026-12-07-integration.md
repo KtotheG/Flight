@@ -13,7 +13,7 @@ integration review is requested. Main remains unmerged.
 | 1024×600 LVGL 9 SDL pointer workflow | Passed. Real SDL events drive range, mode, theme, aircraft selection, all five tabs, keyboard, report scrolling, relocation confirmation/cancel and offline fixture state. Screenshot includes decoded live-source aerial JPEG and VIIRS PNG fixtures. |
 | Exact Waveshare 7B build | ESP-IDF v5.4.5, Waveshare BSP 2.0.0, LVGL 9.3.0 and ESP-Hosted 1.4.7. Both P4 ROM revisions compiled and linked. Each app is approximately 1.42 MB in an 8 MB partition. |
 | ESP-EMU v1.4.0 | Both builds reach the production UI. Rev3 accepts a seeded NVS record, rejects a corrupt one and reports absent SD. Rev3 also mounts a FAT32 SD image and survives a missing C6 with the card mounted. |
-| C6 bridge | Emulated stock ESP-Hosted 1.4.7 C6 responds to P4 SDIO and Wi-Fi RPC startup on the preceding build. No provisioned network association was exercised. |
+| C6 bridge | Emulated stock ESP-Hosted 1.4.7 C6 responds to P4 SDIO and Wi-Fi RPC startup on the final firmware build. No provisioned network association was exercised. |
 | Installer | Both ZIPs reopen and all extracted segment hashes match. Instructions use the GUI Flash Download Tool and keep the NVS partition separate. |
 | Passive enclosure | Manufacturer dimensions cross-checked. The 16-case thermal matrix and rear vent layout are review artifacts. Physical fit, actual workload power and steady-state temperatures remain open. |
 

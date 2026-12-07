@@ -39,16 +39,18 @@ No added sensing hardware or fan is in the BOM.
 
 | Item | Allowance | Source |
 | --- | ---: | --- |
-| Waveshare 7B, SKU 32510 | $48.99 | [Manufacturer](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-7b.htm), [RobotShop](https://www.robotshop.com/products/waveshare-esp32-p4-7-touch-display-development-board-1024600-5-point-touch-wi-fi-6-bluetooth-5-no-camera) |
+| Waveshare 7B, SKU 32510 | $55.78 | [Manufacturer](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-7b.htm), [RobotShop](https://www.robotshop.com/products/waveshare-esp32-p4-7-touch-display-development-board-1024600-5-point-touch-wi-fi-6-bluetooth-5-no-camera) |
 | 5 V, 3 A USB-C power supply with cable | $5.95 | [Adafruit 5802](https://www.adafruit.com/product/5802) |
 | 32 GB microSD, FAT32 | $13.69 | [Adafruit 6010](https://www.adafruit.com/product/6010) |
-| USB data cable for installation | $4.95 | [Adafruit 4474](https://www.adafruit.com/product/4474) |
+| USB data cable for installation | Included | RobotShop lists a USB-A-to-C cable. [Adafruit 4474](https://www.adafruit.com/product/4474) is a $4.95 backup. |
 | Enclosure stock, feet and isolated mounts | $14.00 | Material allowance, excludes paid machining |
-| Total before tax and shipping | **$87.58** | Estimate |
+| Total before tax and shipping | **$89.42** | Estimate |
 
-The board allowance comes from the existing manufacturer trade study.
-The current manufacturer shop returned HTTP 403 to the build environment.
-Recheck checkout prices and stock before ordering. The cheaper Guition
+RobotShop listed SKU 32510 for $55.78 on demand with no ETA on 2026-12-07.
+The USB supply, microSD and backup cable prices come from the linked
+Adafruit listings. The estimate includes a $14 enclosure material allowance.
+The manufacturer shop returned HTTP 403 to the build environment.
+Recheck checkout prices and lead time before ordering. The cheaper Guition
 JC1060P470 family warrants consideration only with verified panel and
 touch revisions. Elecrow's comparable 7-inch P4 uses a different board
 support path. Waveshare's 8-inch 800×1280 family needs a different layout,
