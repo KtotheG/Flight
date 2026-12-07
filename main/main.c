@@ -1,0 +1,538 @@
+#include "bsp/esp-bsp.h"
+#include "bsp/display.h"
+#include "core_location_nvs.h"
+#include "core_solar.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "flight_data.h"
+#include "flight_map.h"
+#include "flight_ui.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "network.h"
+#include "phone.h"
+#include "nvs_flash.h"
+
+#include <errno.h>
+#include <stdatomic.h>
+#include <inttypes.h>
+#include <math.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+_Static_assert(BSP_LCD_H_RES == FLIGHT_UI_WIDTH && BSP_LCD_V_RES == FLIGHT_UI_HEIGHT,
+               "Wrong display BSP");
+
+#define CACHE_DIR BSP_SD_MOUNT_POINT "/flight"
+#define TRAFFIC_INTERVAL 180
+#define WX_INTERVAL 300
+#define IMG_RETRY_INTERVAL 300
+
+typedef struct {
+    flight_ui_action action;
+    unsigned value;
+    char text[33];
+    char second[64];
+} command;
+
+static core_loc_t home;
+static core_loc_nvs_t storage;
+static flight_ui *ui;
+static QueueHandle_t commands;
+static nvs_handle_t settings;
+static bool settings_open;
+static unsigned range_nm = 25;
+static unsigned theme;
+static bool photo;
+static bool sd_ready;
+static atomic_bool wifi_ready;
+static char station[5];
+static char nearest[5];
+static char favorites[3][5];
+static int64_t next_nearest, phone_expires;
+static char phone_url[64];
+static char selected[7];
+static flight_report_type weather_type;
+static flight_traffic traffic;
+static flight_weather reports[2];
+static int64_t next_aircraft, next_weather[2], next_map;
+static uint32_t traffic_generation;
+static unsigned traffic_range;
+static char image_sources[2][128];
+static char notice[64];
+static const char *const report_names[] = {"METAR", "TAF", "ATIS", "ASOS", "AWOS"};
+
+static lv_obj_t *dialog, *first_field, *second_field, *dialog_status;
+static flight_ui_action dialog_action;
+
+static bool send_command(const command *value)
+{
+    return xQueueSend(commands, value, 0) == pdTRUE;
+}
+
+static void close_dialog(lv_event_t *event)
+{
+    (void)event;
+    lv_obj_delete(dialog);
+    dialog = NULL;
+}
+
+static void save_dialog(lv_event_t *event)
+{
+    command value = {.action = dialog_action};
+    const char *first = lv_textarea_get_text(first_field);
+    const char *second = lv_textarea_get_text(second_field);
+    if (dialog_action == FLIGHT_UI_RELOCATE) {
+        char *end_a, *end_b;
+        double lat = strtod(first, &end_a), lon = strtod(second, &end_b);
+        if (end_a == first || end_b == second || *end_a || *end_b ||
+            !core_geo_valid((core_geo_t){lat, lon})) {
+            lv_label_set_text(dialog_status, "Enter valid decimal coordinates.");
+            return;
+        }
+    } else {
+        size_t length = strlen(second);
+        if (!*first || (length > 0 && length < 8)) {
+            lv_label_set_text(dialog_status, "Enter an SSID and a Wi-Fi password of at least 8 characters.");
+            return;
+        }
+    }
+    snprintf(value.text, sizeof value.text, "%s", first);
+    snprintf(value.second, sizeof value.second, "%s", second);
+    if (!send_command(&value)) {
+        lv_label_set_text(dialog_status, "Busy. Try again.");
+        return;
+    }
+    close_dialog(event);
+}
+
+static void focus_keyboard(lv_event_t *event)
+{
+    lv_keyboard_set_textarea(lv_event_get_user_data(event), lv_event_get_target(event));
+}
+
+static lv_obj_t *input_field(int x, const char *placeholder, unsigned maximum)
+{
+    lv_obj_t *input = lv_textarea_create(dialog);
+    lv_obj_set_pos(input, x, 66);
+    lv_obj_set_size(input, 290, 42);
+    lv_textarea_set_one_line(input, true);
+    lv_textarea_set_placeholder_text(input, placeholder);
+    lv_textarea_set_max_length(input, maximum);
+    return input;
+}
+
+static void dialog_button(int x, const char *title, lv_event_cb_t callback)
+{
+    lv_obj_t *button = lv_button_create(dialog);
+    lv_obj_set_pos(button, x, 132);
+    lv_obj_set_size(button, 180, 44);
+    lv_obj_t *label = lv_label_create(button);
+    lv_label_set_text(label, title);
+    lv_obj_center(label);
+    lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, NULL);
+}
+
+static void show_dialog(flight_ui_action action)
+{
+    if (dialog) return;
+    bool location = action == FLIGHT_UI_RELOCATE;
+    dialog_action = action;
+    dialog = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(dialog, 640, 440);
+    lv_obj_center(dialog);
+    lv_obj_remove_flag(dialog, LV_OBJ_FLAG_SCROLLABLE);
+    dialog_status = lv_label_create(dialog);
+    lv_obj_set_width(dialog_status, 595);
+    lv_label_set_text(dialog_status, location ? "Set home using decimal coordinates from your map app."
+                                            : "Connect to a 2.4 GHz Wi-Fi network.");
+    first_field = input_field(0, location ? "Latitude" : "Network name", 32);
+    second_field = input_field(304, location ? "Longitude" : "Password", 63);
+    if (!location) lv_textarea_set_password_mode(second_field, true);
+    if (location) {
+        lv_textarea_set_accepted_chars(first_field, "-0123456789.");
+        lv_textarea_set_accepted_chars(second_field, "-0123456789.");
+    }
+    dialog_button(0, "Cancel", close_dialog);
+    dialog_button(410, location ? "Confirm home" : "Connect", save_dialog);
+    lv_obj_t *keyboard = lv_keyboard_create(dialog);
+    lv_obj_set_size(keyboard, 595, 218);
+    lv_obj_align(keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_keyboard_set_mode(keyboard, location ? LV_KEYBOARD_MODE_NUMBER : LV_KEYBOARD_MODE_TEXT_LOWER);
+    lv_keyboard_set_textarea(keyboard, first_field);
+    lv_obj_add_event_cb(first_field, focus_keyboard, LV_EVENT_CLICKED, keyboard);
+    lv_obj_add_event_cb(second_field, focus_keyboard, LV_EVENT_CLICKED, keyboard);
+    lv_obj_add_event_cb(keyboard, save_dialog, LV_EVENT_READY, NULL);
+    lv_obj_add_event_cb(keyboard, close_dialog, LV_EVENT_CANCEL, NULL);
+}
+
+static void ui_action(flight_ui_action action, unsigned value, const char *text, void *context)
+{
+    (void)context;
+    if (action == FLIGHT_UI_RELOCATE || action == FLIGHT_UI_WIFI) {
+        show_dialog(action);
+        return;
+    }
+    command cmd = {.action = action, .value = value};
+    if (text) snprintf(cmd.text, sizeof cmd.text, "%s", text);
+    send_command(&cmd);
+}
+
+static bool phone_submit(flight_ui_action action, unsigned value, const char *text)
+{
+    command cmd = {.action = action, .value = value};
+    if (text) snprintf(cmd.text, sizeof cmd.text, "%s", text);
+    return send_command(&cmd);
+}
+
+static void save_settings(void)
+{
+    if (!settings_open ||
+        nvs_set_u16(settings, "range", range_nm) != ESP_OK ||
+        nvs_set_u8(settings, "theme", theme) != ESP_OK ||
+        nvs_set_u8(settings, "photo", photo) != ESP_OK ||
+        nvs_set_str(settings, "station", station) != ESP_OK ||
+        nvs_set_blob(settings, "favorites", favorites, sizeof favorites) != ESP_OK ||
+        nvs_commit(settings) != ESP_OK)
+        snprintf(notice, sizeof notice, "Settings could not be saved");
+}
+
+static void handle_command(const command *cmd)
+{
+    switch (cmd->action) {
+    case FLIGHT_UI_RANGE:
+        range_nm = cmd->value;
+        next_map = 0;
+        save_settings();
+        break;
+    case FLIGHT_UI_MODE:
+        photo = cmd->value;
+        save_settings();
+        break;
+    case FLIGHT_UI_THEME:
+        theme = cmd->value;
+        save_settings();
+        break;
+    case FLIGHT_UI_WEATHER:
+        if (cmd->value < FLIGHT_REPORT_TYPES) weather_type = cmd->value;
+        break;
+    case FLIGHT_UI_STATION:
+        if (flight_icao_parse(cmd->text, station)) {
+            size_t index = 0;
+            while (index < 2 && memcmp(favorites[index], station, sizeof station) != 0) ++index;
+            memmove(favorites + 1, favorites, index * sizeof favorites[0]);
+            memcpy(favorites[0], station, sizeof station);
+            save_settings();
+        }
+        break;
+    case FLIGHT_UI_FAVORITE: {
+        size_t index = 0;
+        while (index < 3 && memcmp(station, favorites[index], sizeof station) != 0) ++index;
+        if (!station[0]) memcpy(station, favorites[0], sizeof station);
+        else if (index + 1 < 3 && favorites[index + 1][0])
+            memcpy(station, favorites[index + 1], sizeof station);
+        else station[0] = 0;
+        save_settings();
+        break;
+    }
+    case FLIGHT_UI_PHONE:
+        if (phone_expires) {
+            flight_phone_stop();
+            phone_expires = 0;
+        } else if (flight_wifi_online() && flight_phone_start(phone_submit, phone_url, sizeof phone_url)) {
+            phone_expires = esp_timer_get_time() / 1000000 + 300;
+        } else {
+            snprintf(notice, sizeof notice, "Phone controls require Wi-Fi");
+        }
+        break;
+    case FLIGHT_UI_TRACK:
+        if (strlen(cmd->text) == 6) memcpy(selected, cmd->text, sizeof selected);
+        break;
+    case FLIGHT_UI_RELOCATE: {
+        core_fix_t fix = {.pos = {strtod(cmd->text, NULL), strtod(cmd->second, NULL)},
+                          .confirmed = true};
+        core_fix_result_t result = home.have_home ? core_loc_relocate_explicit(&home, fix)
+                                                  : core_loc_setup(&home, fix);
+        if (result == CORE_FIX_SETUP_DONE || result == CORE_FIX_RELOCATED) {
+            next_map = next_nearest = 0;
+            nearest[0] = 0;
+        }
+        if (home.needs_reload) core_loc_reload(&home);
+        snprintf(notice, sizeof notice, "Home: %s", core_fix_result_name(result));
+        break;
+    }
+    case FLIGHT_UI_WIFI: {
+        esp_err_t err = atomic_load(&wifi_ready) ? flight_wifi_connect(cmd->text, cmd->second) : ESP_FAIL;
+        snprintf(notice, sizeof notice, "%s",
+                 err == ESP_OK ? "Connecting to Wi-Fi" : "Wi-Fi setup failed");
+        break;
+    }
+    }
+}
+
+static void refresh_traffic(const flight_map *map, uint32_t generation,
+                            int64_t monotonic, int64_t now)
+{
+    if (monotonic < next_aircraft) return;
+    next_aircraft = monotonic + TRAFFIC_INTERVAL;
+    char url[128];
+    snprintf(url, sizeof url, "https://api.adsb.lol/v2/point/%.6f/%.6f/%u",
+             map->latitude_e6 / 1e6, map->longitude_e6 / 1e6, range_nm);
+    char *body;
+    size_t length;
+    int status = flight_https_text(url, &body, &length);
+    if (status == 429) next_aircraft = monotonic + 900;
+    if (status != 200 || flight_traffic_parse(&traffic, body, length, now) == FLIGHT_PARSE_INVALID)
+        traffic.refresh_failed = true;
+    else {
+        traffic_generation = generation;
+        traffic_range = range_nm;
+    }
+    free(body);
+}
+
+static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
+{
+    if (monotonic < next_nearest) return;
+    next_nearest = monotonic + 900;
+    double width = fmin(8.0, 1.25 / cos(saved.lat * 0.017453292519943295));
+    char url[170];
+    snprintf(url, sizeof url,
+             "https://aviationweather.gov/api/data/metar?bbox=%.5f,%.5f,%.5f,%.5f&format=json",
+             fmax(-90.0, saved.lat - 1.25), fmax(-180.0, saved.lon - width),
+             fmin(90.0, saved.lat + 1.25), fmin(180.0, saved.lon + width));
+    char *body;
+    size_t length;
+    int status = flight_https_text(url, &body, &length);
+    if (status == 200 && flight_weather_nearest(body, length, saved.lat, saved.lon, now, nearest)) {
+        flight_weather_parse(&reports[0], FLIGHT_METAR, nearest, body, length, now);
+    } else if (status == 200 || status == 204) {
+        nearest[0] = 0;
+    }
+    free(body);
+}
+
+static void refresh_weather(int64_t monotonic, int64_t now)
+{
+    const char *active_station = station[0] ? station : nearest;
+    unsigned index = weather_type;
+    if (!active_station[0] || index >= 2 || monotonic < next_weather[index]) return;
+    next_weather[index] = monotonic + WX_INTERVAL;
+    char url[96];
+    snprintf(url, sizeof url, "https://aviationweather.gov/api/data/%s?ids=%s&format=json",
+             index == 0 ? "metar" : "taf", active_station);
+    char *body;
+    size_t length;
+    int status = flight_https_text(url, &body, &length);
+    if (status == 429) next_weather[index] = monotonic + 900;
+    if (status == 204) {
+        flight_weather_parse(&reports[index], index, active_station, "[]", 2, now);
+    } else if (status != 200 ||
+               flight_weather_parse(&reports[index], index, active_station, body, length, now)
+               == FLIGHT_PARSE_INVALID) {
+        reports[index].refresh_failed = true;
+    }
+    free(body);
+}
+
+static void refresh_map(const flight_map *map, int64_t monotonic, bool can_download)
+{
+    if (!sd_ready) return;
+    bool retry = false;
+    for (unsigned i = 0; i < 2; ++i) {
+        char key[64], url[512], path[112];
+        image_sources[i][0] = 0;
+        if (!flight_map_key(map, i, key, sizeof key) || !flight_map_url(map, i, url, sizeof url))
+            continue;
+        snprintf(path, sizeof path, "%s/%s", CACHE_DIR, key);
+        /* FatFS accepts short filename aliases only unless LFN is enabled. */
+        struct stat info;
+        bool exists = stat(path, &info) == 0 && info.st_size > 8;
+        if (!exists && can_download && monotonic >= next_map) {
+            exists = flight_https_image(url, path, i == FLIGHT_NIGHT_LIGHTS);
+            retry |= !exists;
+        }
+        if (exists) snprintf(image_sources[i], sizeof image_sources[i], "S:%s", path);
+    }
+    if (retry) next_map = monotonic + IMG_RETRY_INTERVAL;
+}
+
+static void draw(const flight_map *map, uint32_t generation, int64_t now)
+{
+    static flight_ui_track tracks[FLIGHT_UI_TRACKS];
+    static char weather[FLIGHT_REPORT_CAPACITY + 130];
+    char location[80], aircraft_status[128];
+    char status[100];
+    bool online = flight_wifi_online();
+    if (map)
+        snprintf(location, sizeof location, "Home %.5f, %.5f",
+                 map->latitude_e6 / 1e6, map->longitude_e6 / 1e6);
+    else
+        snprintf(location, sizeof location, "Home: %s", core_boot_name(home.boot));
+    if (phone_expires) snprintf(status, sizeof status, "%s", phone_url);
+    else snprintf(status, sizeof status, "%s%s%s", online ? "Wi-Fi connected" : "Wi-Fi offline",
+             notice[0] ? " | " : "", notice);
+
+    unsigned count = 0;
+    flight_availability traffic_state = flight_traffic_status(&traffic, now);
+    if (map && traffic_state != FLIGHT_UNAVAILABLE && traffic_generation == generation) {
+        int64_t age = now >= traffic.fetched_at ? now - traffic.fetched_at : 0;
+        snprintf(aircraft_status, sizeof aircraft_status,
+                 "adsb.lol | %" PRId64 "s ago%s%s\n%zu positions%s", age,
+                 traffic_state == FLIGHT_STALE || !online || traffic_range != range_nm ? " | stale" : "",
+                 traffic.truncated ? " | capped" : "", traffic.count,
+                 traffic_range != range_nm ? " (previous range)" : "");
+        for (size_t i = 0; i < traffic.count && count < FLIGHT_UI_TRACKS; ++i) {
+            const flight_aircraft *a = &traffic.aircraft[i];
+            float east, north;
+            if (!flight_map_project(map, a->latitude, a->longitude, &east, &north)) continue;
+            tracks[count++] = (flight_ui_track){a->hex, a->callsign[0] ? a->callsign : a->hex, east, north};
+            if (strcmp(selected, a->hex) == 0) {
+                size_t used = strlen(aircraft_status);
+                if (a->altitude_known)
+                    snprintf(aircraft_status + used, sizeof aircraft_status - used,
+                             "\n%s | %d ft", tracks[count - 1].label, a->altitude_ft);
+                else
+                    snprintf(aircraft_status + used, sizeof aircraft_status - used,
+                             "\n%s | %s", tracks[count - 1].label,
+                             a->on_ground ? "On ground" : "Altitude unavailable");
+            }
+        }
+    } else {
+        snprintf(aircraft_status, sizeof aircraft_status, "Aircraft data unavailable");
+    }
+
+    const char *active_station = station[0] ? station : nearest;
+    flight_availability weather_state = FLIGHT_UNAVAILABLE;
+    if (weather_type <= FLIGHT_TAF)
+        weather_state = flight_weather_status(&reports[weather_type], active_station, weather_type, now);
+    if (weather_state != FLIGHT_UNAVAILABLE) {
+        const flight_weather *r = &reports[weather_type];
+        if (r->reported_at > 0 && now >= r->reported_at)
+            snprintf(weather, sizeof weather, "%s %s | AviationWeather.gov\nIssued %" PRId64
+                     " min ago%s\n\n%s", active_station, report_names[weather_type], (now - r->reported_at) / 60,
+                     weather_state == FLIGHT_STALE || !online ? " | stale" : "", r->text);
+        else
+            snprintf(weather, sizeof weather, "%s %s | AviationWeather.gov\nAge unavailable\n\n%s",
+                     active_station, report_names[weather_type], r->text);
+    } else {
+        snprintf(weather, sizeof weather, "%s %s unavailable",
+                 active_station[0] ? active_station : "Airport", report_names[weather_type]);
+    }
+
+    if (nearest[0]) {
+        size_t used = strlen(weather);
+        snprintf(weather + used, sizeof weather - used, "\n\nNearest reporting airport: %s", nearest);
+    }
+    core_solar_result_t solar;
+    bool timed = core_solar_for_home(&home, now, &solar);
+    const char *photo_source = map && image_sources[0][0] ? image_sources[0] : NULL;
+    const char *lights = timed && photo_source && image_sources[1][0] ? image_sources[1] : NULL;
+    flight_ui_view view = {
+        .status = status, .location = location, .traffic = aircraft_status, .weather = weather,
+        .tracks = tracks, .track_count = count, .photo = photo_source, .lights = lights,
+        .darkness = timed ? (lv_opa_t)((1.0 - solar.lighting.day) * 255.0) : 0,
+        .lights_opacity = lights ? (lv_opa_t)(solar.lighting.lights * 255.0) : 0,
+        .map_status = photo_source ? (lights ? "USGS NAIP | NASA VIIRS City Lights (2012)"
+                                            : "USGS NAIP | Night layer unavailable")
+                                   : sd_ready ? "Aerial imagery unavailable" : "SD unavailable"
+    };
+    if (bsp_display_lock(100)) {
+        flight_ui_restore(ui, range_nm, photo, theme);
+        flight_ui_render(ui, &view);
+        bsp_display_unlock();
+    }
+}
+
+static void start_wifi(void *arg)
+{
+    (void)arg;
+    esp_err_t err = flight_wifi_start();
+    atomic_store(&wifi_ready, err == ESP_OK);
+    if (err != ESP_OK) ESP_LOGW("flight", "Wi-Fi startup failed: %s", esp_err_to_name(err));
+    vTaskDelete(NULL);
+}
+
+void app_main(void)
+{
+    if (nvs_flash_init() == ESP_OK) {
+        if (core_loc_nvs_open(&storage) == ESP_OK)
+            core_loc_init(&home, core_loc_nvs_ops(&storage));
+        if (nvs_open("flight_ui", NVS_READWRITE, &settings) == ESP_OK) {
+            settings_open = true;
+            uint16_t saved_range = 0;
+            uint8_t saved_theme = 0, saved_photo = 0;
+            size_t size = sizeof station;
+            nvs_get_u16(settings, "range", &saved_range);
+            nvs_get_u8(settings, "theme", &saved_theme);
+            nvs_get_u8(settings, "photo", &saved_photo);
+            nvs_get_str(settings, "station", station, &size);
+            size = sizeof favorites;
+            if (nvs_get_blob(settings, "favorites", favorites, &size) == ESP_OK) {
+                for (size_t i = 0; i < 3; ++i) {
+                    favorites[i][4] = 0;
+                    if (!flight_icao_parse(favorites[i], favorites[i])) favorites[i][0] = 0;
+                }
+            }
+            if (saved_range == 10 || saved_range == 25 || saved_range == 50 || saved_range == 100)
+                range_nm = saved_range;
+            theme = !!saved_theme;
+            photo = !!saved_photo;
+        }
+    }
+    commands = xQueueCreate(16, sizeof(command));
+    lv_display_t *display = bsp_display_start();
+    if (!display || !commands || !bsp_display_lock(1000)) {
+        ESP_LOGE("flight", "Display or settings queue unavailable");
+        return;
+    }
+    ui = flight_ui_create(lv_display_get_screen_active(display), ui_action, NULL);
+    if (ui) flight_ui_restore(ui, range_nm, photo, theme);
+    bsp_display_unlock();
+    if (!ui) return;
+    bsp_display_backlight_on();
+    sd_ready = bsp_sdcard_mount() == ESP_OK;
+    if (sd_ready && mkdir(CACHE_DIR, 0777) != 0 && errno != EEXIST) sd_ready = false;
+    ESP_LOGI("flight", "UI ready, home=%s, SD=%s", core_boot_name(home.boot),
+             sd_ready ? "mounted" : "unavailable");
+    if (xTaskCreate(start_wifi, "flight_wifi", 6144, NULL, 4, NULL) != pdPASS)
+        ESP_LOGW("flight", "Could not start Wi-Fi task");
+
+    uint32_t last_generation = 0;
+    unsigned last_range = 0;
+    for (;;) {
+        command cmd;
+        if (xQueueReceive(commands, &cmd, pdMS_TO_TICKS(500)) == pdTRUE)
+            handle_command(&cmd);
+        uint32_t generation = 0;
+        flight_map map;
+        core_geo_t saved;
+        bool located = core_loc_get_home(&home, &saved, &generation) &&
+                       flight_map_init(&map, home.home.lat_e6, home.home.lon_e6, range_nm);
+        int64_t now = time(NULL);
+        int64_t monotonic = esp_timer_get_time() / 1000000;
+        bool online = flight_wifi_online() && now >= CORE_SOLAR_MIN_SYNCED_UTC;
+        if (phone_expires && (!flight_wifi_online() || monotonic >= phone_expires)) {
+            flight_phone_stop();
+            phone_expires = 0;
+        }
+        if (last_generation != generation || last_range != range_nm) {
+            memset(image_sources, 0, sizeof image_sources);
+            last_generation = generation;
+            last_range = range_nm;
+        }
+        draw(located ? &map : NULL, generation, now);
+        if (located) refresh_map(&map, monotonic, online);
+        if (online) {
+            if (located) {
+                refresh_traffic(&map, generation, monotonic, now);
+                refresh_nearest(saved, monotonic, now);
+            }
+            refresh_weather(monotonic, now);
+        }
+    }
+}

@@ -1,0 +1,160 @@
+#include "network.h"
+
+#include "esp_crt_bundle.h"
+#include "esp_event.h"
+#include "esp_http_client.h"
+#include "esp_netif.h"
+#include "esp_netif_sntp.h"
+#include "esp_wifi.h"
+#include "esp_heap_caps.h"
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define MAX_TEXT (256U * 1024U)
+#define MAX_IMAGE (2U * 1024U * 1024U)
+
+static atomic_bool online;
+static atomic_bool configured;
+
+static void wifi_event(void *context, esp_event_base_t event, int32_t id, void *data)
+{
+    (void)context;
+    (void)data;
+    if (event == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        atomic_store(&online, true);
+    } else if (event == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        atomic_store(&online, false);
+        if (atomic_load(&configured)) esp_wifi_connect();
+    }
+}
+
+esp_err_t flight_wifi_start(void)
+{
+    esp_err_t err = esp_netif_init();
+    if (err != ESP_OK) return err;
+    err = esp_event_loop_create_default();
+    if (err != ESP_OK) return err;
+    if (!esp_netif_create_default_wifi_sta()) return ESP_FAIL;
+    wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
+    if ((err = esp_wifi_init(&config)) != ESP_OK ||
+        (err = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
+                                          wifi_event, NULL)) != ESP_OK ||
+        (err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
+                                          wifi_event, NULL)) != ESP_OK ||
+        (err = esp_wifi_set_mode(WIFI_MODE_STA)) != ESP_OK ||
+        (err = esp_wifi_start()) != ESP_OK)
+        return err;
+    esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    err = esp_netif_sntp_init(&sntp);
+    wifi_config_t saved = {0};
+    if (esp_wifi_get_config(WIFI_IF_STA, &saved) == ESP_OK && saved.sta.ssid[0]) {
+        atomic_store(&configured, true);
+        esp_wifi_connect();
+    }
+    return err;
+}
+
+bool flight_wifi_online(void)
+{
+    return atomic_load(&online);
+}
+
+esp_err_t flight_wifi_connect(const char *ssid, const char *password)
+{
+    wifi_config_t cfg = {0};
+    size_t ssid_len = strlen(ssid), password_len = strlen(password);
+    if (ssid_len == 0 || ssid_len > sizeof cfg.sta.ssid ||
+        password_len > 63 || (password_len > 0 && password_len < 8))
+        return ESP_ERR_INVALID_ARG;
+    memcpy(cfg.sta.ssid, ssid, ssid_len);
+    memcpy(cfg.sta.password, password, password_len);
+    cfg.sta.threshold.authmode = password_len ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    atomic_store(&configured, false);
+    atomic_store(&online, false);
+    esp_wifi_disconnect();
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    if (err != ESP_OK) return err;
+    atomic_store(&configured, true);
+    return esp_wifi_connect();
+}
+
+static esp_http_client_handle_t open_client(const char *url, int *status)
+{
+    *status = 0;
+    esp_http_client_config_t config = {
+        .url = url, .crt_bundle_attach = esp_crt_bundle_attach,
+        .timeout_ms = 7000, .disable_auto_redirect = true,
+        .user_agent = "AirspacePersonal/0.4"
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client) return NULL;
+    if (esp_http_client_open(client, 0) != ESP_OK ||
+        esp_http_client_fetch_headers(client) < 0) {
+        esp_http_client_cleanup(client);
+        return NULL;
+    }
+    *status = esp_http_client_get_status_code(client);
+    return client;
+}
+
+int flight_https_text(const char *url, char **out, size_t *length)
+{
+    *out = NULL;
+    *length = 0;
+    int status;
+    esp_http_client_handle_t client = open_client(url, &status);
+    if (!client) return 0;
+    if (status == 200) {
+        char *body = heap_caps_malloc(MAX_TEXT + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (body) {
+            int count = esp_http_client_read_response(client, body, MAX_TEXT + 1);
+            if (count > 0 && count <= MAX_TEXT && esp_http_client_is_complete_data_received(client)) {
+                body[count] = 0;
+                *out = body;
+                *length = count;
+            } else {
+                free(body);
+            }
+        }
+        if (!*out) status = 0;
+    }
+    esp_http_client_cleanup(client);
+    return status;
+}
+
+bool flight_https_image(const char *url, const char *path, bool png)
+{
+    char temp[160];
+    if (snprintf(temp, sizeof temp, "%s.tmp", path) >= sizeof temp) return false;
+    int status;
+    esp_http_client_handle_t client = open_client(url, &status);
+    if (!client) return false;
+    bool ok = false;
+    FILE *file = status == 200 ? fopen(temp, "wb") : NULL;
+    if (file) {
+        unsigned char buffer[2048];
+        unsigned char signature[8];
+        int count;
+        size_t bytes = 0;
+        while ((count = esp_http_client_read(client, (char *)buffer, sizeof buffer)) > 0) {
+            for (int i = 0; i < count && bytes + i < sizeof signature; ++i)
+                signature[bytes + i] = buffer[i];
+            bytes += count;
+            if (bytes > MAX_IMAGE || fwrite(buffer, 1, count, file) != count) break;
+        }
+        static const unsigned char png_signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
+        ok = count == 0 && bytes > sizeof signature && bytes <= MAX_IMAGE &&
+             esp_http_client_is_complete_data_received(client) &&
+             (png ? memcmp(signature, png_signature, sizeof signature) == 0 :
+                    signature[0] == 0xff && signature[1] == 0xd8 && signature[2] == 0xff);
+        bool durable = fflush(file) == 0 && fsync(fileno(file)) == 0;
+        if (fclose(file) != 0 || !durable) ok = false;
+        ok = ok && rename(temp, path) == 0;
+        if (!ok) unlink(temp);
+    }
+    esp_http_client_cleanup(client);
+    return ok;
+}

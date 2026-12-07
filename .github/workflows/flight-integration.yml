@@ -1,0 +1,44 @@
+name: Flight integration
+on:
+  pull_request:
+    paths:
+      - 'components/**'
+      - 'host_tests/**'
+      - 'main/**'
+      - 'installer/**'
+      - 'dependencies.lock'
+      - 'partitions.csv'
+      - 'sdkconfig.defaults'
+      - 'CMakeLists.txt'
+      - '.github/workflows/flight-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - run: git clone --depth 1 --branch v9.3.0 https://github.com/lvgl/lvgl.git "$RUNNER_TEMP/lvgl"
+      - run: git clone --depth 1 --branch v1.7.19 https://github.com/DaveGamble/cJSON.git "$RUNNER_TEMP/cjson"
+      - run: bash host_tests/core/run_tests.sh
+      - run: CJSON_DIR="$RUNNER_TEMP/cjson" bash host_tests/data/run_tests.sh
+      - run: cmake -S host_tests/ui -B build/simulator -DLVGL_DIR="$RUNNER_TEMP/lvgl"
+      - run: cmake --build build/simulator --parallel
+      - run: ctest --test-dir build/simulator --output-on-failure
+  p4:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.4.5
+          target: esp32p4
+          command: idf.py build
+      - run: python3 installer/package.py build airspace-personal-7b.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airspace-personal-7b
+          path: airspace-personal-7b.zip
+          if-no-files-found: error
