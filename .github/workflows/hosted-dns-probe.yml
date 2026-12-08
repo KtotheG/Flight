@@ -1,0 +1,86 @@
+name: HOSTED DNS probe
+on:
+  push:
+    branches: [chatgpt/hosted-dns-probe]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install reference toolchain
+        run: |
+          mkdir -p evidence
+          curl -fsSL https://raw.githubusercontent.com/espressif/esp-emulator/main/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          git clone --depth 1 --branch v5.5.2 --recursive --shallow-submodules https://github.com/espressif/esp-idf.git "$RUNNER_TEMP/idf"
+          "$RUNNER_TEMP/idf/install.sh" esp32p4,esp32c6
+      - name: Build reference with DNS probe
+        run: |
+          . "$RUNNER_TEMP/idf/export.sh"
+          esp-emu --version | tee evidence/emulator-version.txt
+          cp -r "$IDF_PATH/examples/wifi/getting_started/station" "$RUNNER_TEMP/station"
+          cd "$RUNNER_TEMP/station"
+          printf '\nCONFIG_ESP_WIFI_SSID="myssid"\nCONFIG_ESP_WIFI_PASSWORD="mypassword"\nCONFIG_ESP32P4_SELECTS_REV_LESS_V3=n\nCONFIG_ESP32P4_REV_MIN_300=y\n' >> sdkconfig.defaults
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("main/station_example_main.c")
+          s = p.read_text()
+          marker = "wifi_init_sta();"
+          assert s.count(marker) == 1
+          s = '#include "lwip/netdb.h"\n#include "lwip/inet.h"\n' + s
+          s = s.replace(marker, marker + '''
+              struct addrinfo hints = {0}, *result = NULL;
+              hints.ai_family = AF_INET;
+              hints.ai_socktype = SOCK_STREAM;
+              int rc = getaddrinfo("example.com", NULL, &hints, &result);
+              if (rc == 0 && result) {
+                  char ip[INET_ADDRSTRLEN];
+                  struct sockaddr_in *addr = (struct sockaddr_in *)result->ai_addr;
+                  if (inet_ntop(AF_INET, &addr->sin_addr, ip, sizeof(ip))) {
+                      ESP_LOGI(TAG, "FLIGHT_DNS_PASS %s", ip);
+                  }
+              } else {
+                  ESP_LOGE(TAG, "FLIGHT_DNS_FAIL %d", rc);
+              }
+              if (result) freeaddrinfo(result);
+          ''')
+          p.write_text(s)
+          PY
+          idf.py set-target esp32p4
+          idf.py build
+          cd build
+          python -m esptool --chip esp32p4 merge_bin -o merged_flash.bin @flash_args
+          hosted="$RUNNER_TEMP/station/managed_components/espressif__esp_hosted"
+          test -d "$hosted/slave"
+          cp "$RUNNER_TEMP/station/dependencies.lock" "$GITHUB_WORKSPACE/evidence/dependencies.lock"
+          cp -a "$hosted" "$RUNNER_TEMP/hosted"
+          cd "$RUNNER_TEMP/hosted/slave"
+          idf.py set-target esp32c6
+          idf.py build
+          cd build
+          python -m esptool --chip esp32c6 merge_bin -o merged_flash.bin @flash_args
+      - name: Execute DNS experiment
+        run: |
+          set -eu
+          sock="$RUNNER_TEMP/hosted.sock"
+          c="$RUNNER_TEMP/hosted/slave/build"
+          p="$RUNNER_TEMP/station/build"
+          RUST_LOG=info esp-emu --chip esp32c6 --firmware "$c/merged_flash.bin" --elf "$c/network_adapter.elf" --hosted "bridge:slave:$sock" --net user > evidence/c6.log 2>&1 &
+          slave=$!
+          trap 'kill "$slave" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do test -S "$sock" && break; sleep 1; done
+          test -S "$sock"
+          sleep 2
+          timeout 180 env RUST_LOG=info esp-emu --chip esp32p4 --firmware "$p/merged_flash.bin" --elf "$p/wifi_station.elf" --hosted "bridge:host:$sock" > evidence/p4.log 2>&1 || true
+          cat evidence/c6.log evidence/p4.log
+          grep -Ei 'got ip: *[1-9][0-9]*\.' evidence/p4.log
+          grep -E 'FLIGHT_DNS_PASS [0-9]+\.' evidence/p4.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-dns-evidence
+          path: evidence/
