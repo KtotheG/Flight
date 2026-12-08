@@ -10,14 +10,13 @@
 bool flight_icao_parse(const char *input, char output[5])
 {
     char normalized[5] = {0};
-    if (!input || !output) return false;
+    if (!input || !output || strlen(input) != 4) return false;
     for (size_t i = 0; i < 4; ++i) {
         char ch = input[i];
         if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
         if (ch < 'A' || ch > 'Z') return false;
         normalized[i] = ch;
     }
-    if (input[4] != '\0') return false;
     memcpy(output, normalized, sizeof normalized);
     return true;
 }
