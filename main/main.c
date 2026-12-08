@@ -49,6 +49,7 @@ static nvs_handle_t settings;
 static bool settings_open;
 static unsigned range_nm = 25;
 static unsigned theme;
+static unsigned ring_color = FLIGHT_RING_WHITE;
 static bool photo;
 static bool sd_ready;
 static atomic_bool wifi_ready;
@@ -199,6 +200,7 @@ static void save_settings(void)
     if (!settings_open ||
         nvs_set_u16(settings, "range", range_nm) != ESP_OK ||
         nvs_set_u8(settings, "theme", theme) != ESP_OK ||
+        nvs_set_u8(settings, "ring_color", ring_color) != ESP_OK ||
         nvs_set_u8(settings, "photo", photo) != ESP_OK ||
         nvs_set_str(settings, "station", station) != ESP_OK ||
         nvs_set_blob(settings, "favorites", favorites, sizeof favorites) != ESP_OK ||
@@ -221,6 +223,12 @@ static void handle_command(const command *cmd)
     case FLIGHT_UI_THEME:
         theme = cmd->value;
         save_settings();
+        break;
+    case FLIGHT_UI_RING_COLOR:
+        if (cmd->value < FLIGHT_RING_COLOR_COUNT) {
+            ring_color = cmd->value;
+            save_settings();
+        }
         break;
     case FLIGHT_UI_WEATHER:
         if (cmd->value < FLIGHT_REPORT_TYPES) weather_type = cmd->value;
@@ -523,6 +531,7 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
     };
     if (bsp_display_lock(100)) {
         flight_ui_restore(ui, range_nm, photo, theme);
+        flight_ui_set_ring_color(ui, ring_color);
         flight_ui_render(ui, &view);
         bsp_display_unlock();
     }
@@ -546,10 +555,12 @@ void app_main(void)
             settings_open = true;
             uint16_t saved_range = 0;
             uint8_t saved_theme = 0, saved_photo = 0;
+            uint8_t saved_ring_color = FLIGHT_RING_WHITE;
             size_t size = sizeof station;
             nvs_get_u16(settings, "range", &saved_range);
             nvs_get_u8(settings, "theme", &saved_theme);
             nvs_get_u8(settings, "photo", &saved_photo);
+            nvs_get_u8(settings, "ring_color", &saved_ring_color);
             nvs_get_str(settings, "station", station, &size);
             size = sizeof favorites;
             if (nvs_get_blob(settings, "favorites", favorites, &size) == ESP_OK) {
@@ -561,6 +572,7 @@ void app_main(void)
             if (saved_range == 10 || saved_range == 25 || saved_range == 50 || saved_range == 100)
                 range_nm = saved_range;
             theme = !!saved_theme;
+            if (saved_ring_color < FLIGHT_RING_COLOR_COUNT) ring_color = saved_ring_color;
             photo = !!saved_photo;
         }
     }
@@ -571,7 +583,10 @@ void app_main(void)
         return;
     }
     ui = flight_ui_create(lv_display_get_screen_active(display), ui_action, NULL);
-    if (ui) flight_ui_restore(ui, range_nm, photo, theme);
+    if (ui) {
+        flight_ui_restore(ui, range_nm, photo, theme);
+        flight_ui_set_ring_color(ui, ring_color);
+    }
     bsp_display_unlock();
     if (!ui) return;
     bsp_display_backlight_on();
@@ -579,6 +594,8 @@ void app_main(void)
     if (sd_ready && mkdir(CACHE_DIR, 0777) != 0 && errno != EEXIST) sd_ready = false;
     ESP_LOGI("flight", "UI ready, home=%s, SD=%s", core_boot_name(home.boot),
              sd_ready ? "mounted" : "unavailable");
+    ESP_LOGI("flight", "Display settings: range=%u, mode=%s, theme=%u, ring=%u",
+             range_nm, photo ? "photo" : "radar", theme, ring_color);
     if (xTaskCreate(start_wifi, "flight_wifi", 6144, NULL, 4, NULL) != pdPASS)
         ESP_LOGW("flight", "Could not start Wi-Fi task");
 
