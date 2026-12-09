@@ -21,6 +21,10 @@ bundle.
 - The ESP-IDF and ESP-EMU executables are not installed in this workspace, so
   the new P4/C6 target project has not been built or run locally. The dedicated
   workflow must pass before this experiment can be counted as successful.
+- Initial PR CI reached CMake configuration and failed because the probe named
+  `esp_crt_bundle` as a standalone component. ESP-IDF 5.4.5 exposes it through
+  `mbedtls`; that dependency was corrected. No emulator result was produced by
+  that run; a fresh CI run is pending.
 
 The firmware's provider adapters, LVGL Wi-Fi dialog and live external APIs are
 not covered by this small network-module probe. The exact board radio and
