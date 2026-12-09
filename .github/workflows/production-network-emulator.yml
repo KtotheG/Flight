@@ -1,0 +1,49 @@
+name: Production network emulator
+on:
+  pull_request:
+    paths:
+      - 'main/network.c'
+      - 'main/network.h'
+      - 'host_tests/emulator/network/**'
+      - '.github/workflows/production-network-emulator.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  production-network:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install emulator and ESP-IDF
+        run: |
+          mkdir -p evidence
+          curl -fsSL https://raw.githubusercontent.com/espressif/esp-emulator/main/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          git clone --depth 1 --branch v5.4.5 --recursive --shallow-submodules https://github.com/espressif/esp-idf.git "$RUNNER_TEMP/idf"
+          "$RUNNER_TEMP/idf/install.sh" esp32p4,esp32c6
+      - name: Build production network module and ESP-Hosted bridge
+        run: |
+          . "$RUNNER_TEMP/idf/export.sh"
+          esp-emu --version | tee evidence/emulator-version.txt
+          idf.py -C host_tests/emulator/network -B "$RUNNER_TEMP/flight-network" build
+          cd "$RUNNER_TEMP/flight-network"
+          python -m esptool --chip esp32p4 merge_bin -o merged_flash.bin @flash_args
+          hosted="$PWD/managed_components/espressif__esp_hosted"
+          test -d "$hosted/slave"
+          cp "$PWD/dependencies.lock" "$GITHUB_WORKSPACE/evidence/dependencies.lock"
+          cp -a "$hosted" "$RUNNER_TEMP/hosted"
+          cd "$RUNNER_TEMP/hosted/slave"
+          idf.py set-target esp32c6
+          idf.py build
+          cd build
+          python -m esptool --chip esp32c6 merge_bin -o merged_flash.bin @flash_args
+      - name: Verify production DHCP, DNS, SNTP and TLS HTTPS
+        run: |
+          ESP_EMU="$HOME/.local/bin/esp-emu" FLIGHT_NETWORK_LOG_DIR="$GITHUB_WORKSPACE/evidence/runtime" \
+            bash host_tests/emulator/network/run.sh "$RUNNER_TEMP/flight-network"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: production-network-emulator-evidence
+          path: evidence/

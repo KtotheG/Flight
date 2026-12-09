@@ -1,0 +1,27 @@
+# Production network emulator coverage
+
+Base candidate: `2fd8fc389e696386488aa8dad4d128c498f4b506` on
+`codex/integration`. This adds a separate ESP-EMU target project that compiles
+the candidate's actual `main/network.c` with ESP-IDF 5.4.5, ESP-Hosted 1.4.7
+and Wi-Fi Remote 0.14. The probe requires the production event handler to
+report DHCP, auto-reconnect after an explicit station disconnect, resolve a
+public hostname, obtain synchronized time and receive an HTTP 200 response
+from `https://example.com/` through `flight_https_text` and the certificate
+bundle.
+
+## Local checks
+
+- `ASAN_OPTIONS=detect_leaks=0 bash host_tests/core/run_tests.sh`: passed, 4/4
+  executables; 52 named test cases and 36,832 checks. Leak detection is disabled
+  because LeakSanitizer fails under this sandbox tracer, as recorded in the
+  earlier candidate evidence.
+- `ASAN_OPTIONS=detect_leaks=0 CJSON_DIR=/tmp/flight-cjson bash host_tests/data/run_tests.sh`:
+  passed, including data freshness and short-ICAO bounds regressions.
+- `CJSON_DIR=/tmp/flight-cjson bash host_tests/phone/run_tests.sh`: passed.
+- The ESP-IDF and ESP-EMU executables are not installed in this workspace, so
+  the new P4/C6 target project has not been built or run locally. The dedicated
+  workflow must pass before this experiment can be counted as successful.
+
+The firmware's provider adapters, LVGL Wi-Fi dialog and live external APIs are
+not covered by this small network-module probe. The exact board radio and
+physical reconnection still require hardware acceptance.
