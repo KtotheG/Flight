@@ -60,7 +60,7 @@ void app_main(void)
         ESP_LOGE(TAG, "FLIGHT_PRODUCTION_SNTP_FAIL");
         abort();
     }
-    ESP_LOGI(TAG, "FLIGHT_PRODUCTION_SNTP_PASS");
+    ESP_LOGI(TAG, "FLIGHT_PRODUCTION_SNTP_PASS epoch=%lld", (long long)time(NULL));
 
     const struct {
         const char *name;

@@ -56,6 +56,13 @@ bundle.
   the production 12 KB main-task stack and uses debug rather than verbose
   logging. No diagnostic result was obtained. See run
   [48382578996](https://github.com/KtotheG/Flight/actions/runs/48382578996).
+- The debug-level run completed DHCP, reconnect, DNS and SNTP. Its TLS trace
+  reported that IEM's peer certificate chain had expired; AWC failed in the
+  same handshake stage and adsb.lol succeeded. The emulator had only checked
+  that the clock exceeded 2023, so the probe/workflow now records device and
+  runner UTC epochs to test whether the virtual SNTP clock caused the
+  expiration flag. See run
+  [48383842190](https://github.com/KtotheG/Flight/actions/runs/48383842190).
 
 The firmware's provider adapters, LVGL Wi-Fi dialog and live external APIs are
 not covered by this small network-module probe. The exact board radio and

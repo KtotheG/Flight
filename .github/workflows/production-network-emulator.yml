@@ -41,6 +41,7 @@ jobs:
           python -m esptool --chip esp32c6 merge_bin -o merged_flash.bin @flash_args
       - name: Verify production DHCP, DNS, SNTP and TLS HTTPS
         run: |
+          date -u '+runner_utc=%Y-%m-%dT%H:%M:%SZ epoch=%s' | tee evidence/runner-clock.txt
           ESP_EMU="$HOME/.local/bin/esp-emu" FLIGHT_NETWORK_LOG_DIR="$GITHUB_WORKSPACE/evidence/runtime" \
             bash host_tests/emulator/network/run.sh "$RUNNER_TEMP/flight-network" \
               "$RUNNER_TEMP/hosted/slave/build"
