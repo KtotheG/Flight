@@ -40,6 +40,12 @@ bundle.
   the actual AviationWeather.gov METAR API used by the application, to
   determine whether the failure is endpoint-specific. See run
   [48377443247](https://github.com/KtotheG/Flight/actions/runs/48377443247).
+- The fifth run repeated DHCP, reconnect, DNS and SNTP successfully. TLS to
+  AviationWeather.gov also failed with MbedTLS `-0x4C80`; DNS resolved it to
+  `172.66.147.243`. This shows the result is not specific to the
+  `example.com` hostname. The next probe checks AWC, IEM and adsb.lol in one run
+  so a provider-specific TLS compatibility boundary can be recorded. See run
+  [48378781173](https://github.com/KtotheG/Flight/actions/runs/48378781173).
 
 The firmware's provider adapters, LVGL Wi-Fi dialog and live external APIs are
 not covered by this small network-module probe. The exact board radio and

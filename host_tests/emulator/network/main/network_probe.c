@@ -62,20 +62,34 @@ void app_main(void)
     }
     ESP_LOGI(TAG, "FLIGHT_PRODUCTION_SNTP_PASS");
 
-    char *body = NULL;
-    size_t length = 0;
-    const int status = flight_https_text(
-        "https://aviationweather.gov/api/data/metar?ids=KTUS&format=json", NULL,
-        &body, &length);
-    if (status != 200 || !body || !length) {
-        ESP_LOGE(TAG, "FLIGHT_PRODUCTION_HTTPS_FAIL status=%d length=%u", status,
-                 (unsigned)length);
+    const struct {
+        const char *name;
+        const char *url;
+    } endpoints[] = {
+        {"AWC", "https://aviationweather.gov/api/data/metar?ids=KTUS&format=json"},
+        {"IEM", "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=TUS"
+                "&data=metar&hours=1&tz=Etc%%2FUTC&format=onlycomma&latlon=no&elev=no"
+                "&missing=empty&trace=empty&direct=no&report_type=1"},
+        {"ADSB", "https://api.adsb.lol/v2/point/32.2/-110.9/25"},
+    };
+    bool providers_ok = true;
+    for (size_t i = 0; i < sizeof endpoints / sizeof endpoints[0]; ++i) {
+        char *body = NULL;
+        size_t length = 0;
+        const int status = flight_https_text(endpoints[i].url, NULL, &body, &length);
+        const bool okay = (status == 200 && body && length) || status == 204;
+        if (okay)
+            ESP_LOGI(TAG, "FLIGHT_PRODUCTION_PROVIDER_PASS name=%s status=%d bytes=%u",
+                     endpoints[i].name, status, (unsigned)length);
+        else {
+            providers_ok = false;
+            ESP_LOGE(TAG, "FLIGHT_PRODUCTION_PROVIDER_FAIL name=%s status=%d bytes=%u",
+                     endpoints[i].name, status, (unsigned)length);
+        }
         free(body);
-        abort();
     }
-    free(body);
-    ESP_LOGI(TAG, "FLIGHT_PRODUCTION_HTTPS_PASS status=%d bytes=%u", status,
-             (unsigned)length);
+    if (!providers_ok) abort();
+    ESP_LOGI(TAG, "FLIGHT_PRODUCTION_HTTPS_PASS");
     ESP_LOGI(TAG, "FLIGHT_PRODUCTION_NETWORK_PASS");
     for (;;) vTaskDelay(portMAX_DELAY);
 }
