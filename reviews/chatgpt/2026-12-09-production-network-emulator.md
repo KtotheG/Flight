@@ -63,6 +63,18 @@ bundle.
   runner UTC epochs to test whether the virtual SNTP clock caused the
   expiration flag. See run
   [48383842190](https://github.com/KtotheG/Flight/actions/runs/48383842190).
+- Run 48385625329 built both P4 and C6 images and recorded runner epoch
+  `1796844618` and SNTP epoch `1796844632` (14 seconds later), so the emulator
+  clock is current and does not explain IEM's certificate rejection. DHCP,
+  forced reconnect, DNS and SNTP passed again. `adsb.lol` returned HTTP 200
+  (8,005 bytes). IEM failed certificate verification because its peer chain
+  was expired/revoked at the synchronized time. AviationWeather.gov's
+  certificate verified, but the handshake failed in
+  `mbedtls_ecdh_make_public()` with `-0x4c80` (`ECP - Invalid private or public
+  key`). The overall provider probe correctly failed; do not weaken certificate
+  validation or report live AWC/IEM success from this emulator run. Full CI run:
+  [48385625329](https://github.com/KtotheG/Flight/actions/runs/48385625329);
+  logs/artifact include both clock values and the TLS trace.
 
 The firmware's provider adapters, LVGL Wi-Fi dialog and live external APIs are
 not covered by this small network-module probe. The exact board radio and
