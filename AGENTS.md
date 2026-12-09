@@ -6,3 +6,6 @@ Do not stop at planning. Implement, run tests, fix failures and commit evidence.
 
 ## Release gate
 Passing host regression, actual LVGL interactive tests, target firmware build, documented emulator coverage and limitations, reproducible installer, verified BOM and passive enclosure drawings, explicit physical validation plan. No release-ready claim until feasible gates pass. Notify Keith only for final deliverable or indispensable action.
+
+## Integration control (mandatory)
+Use codex/integration as authoritative working baseline. Read and maintain reviews/acceptance-register.md and reviews/chatgpt/competitive-acceptance-sportys.md. Claim exclusive tasks in issue #1 before implementation, inspect existing evidence, and record independent gate review. Reassign stalled work; self-audit before, during and after execution and correct deficiencies in the same cycle. Do not repeat verified reference Wi-Fi tests absent regression. Main remains release target. No routine owner updates.
