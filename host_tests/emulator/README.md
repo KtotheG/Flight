@@ -68,8 +68,8 @@ ESP-IDF 5.4.5 and the same ESP-Hosted 1.4.7 / Wi-Fi Remote 0.14 dependency
 families as the 7B firmware. It starts the P4/C6 bridge, explicitly supplies
 the emulator's synthetic `myssid` network, then requires the production event
 handler to report DHCP, recover after a station disconnect, resolve DNS, sync
-time and retrieve HTTPS through `flight_https_text` with certificate
-validation enabled.
+time and retrieve a current AviationWeather.gov METAR response through
+`flight_https_text` with certificate validation enabled.
 
 The `production-network-emulator.yml` workflow builds the P4 probe and the
 managed C6 bridge, runs the paired ESP-EMU instances, and uploads UART logs and

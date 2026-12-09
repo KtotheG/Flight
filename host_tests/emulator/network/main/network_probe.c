@@ -64,7 +64,9 @@ void app_main(void)
 
     char *body = NULL;
     size_t length = 0;
-    const int status = flight_https_text("https://example.com/", NULL, &body, &length);
+    const int status = flight_https_text(
+        "https://aviationweather.gov/api/data/metar?ids=KTUS&format=json", NULL,
+        &body, &length);
     if (status != 200 || !body || !length) {
         ESP_LOGE(TAG, "FLIGHT_PRODUCTION_HTTPS_FAIL status=%d length=%u", status,
                  (unsigned)length);

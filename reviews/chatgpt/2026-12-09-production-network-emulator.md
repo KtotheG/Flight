@@ -33,6 +33,13 @@ bundle.
   component and dependency lock under the build directory; IDF places both
   beside the source project. The workflow paths have been corrected. It did
   not produce an emulator result.
+- The fourth run successfully built and executed the P4/C6 pair. Production
+  Wi-Fi reached DHCP, reconnected after a forced disconnect, resolved DNS and
+  synchronized SNTP. HTTPS to `example.com` failed in TLS with MbedTLS
+  `-0x4C80` (invalid EC key), so no HTTPS pass is claimed. The probe now targets
+  the actual AviationWeather.gov METAR API used by the application, to
+  determine whether the failure is endpoint-specific. See run
+  [48377443247](https://github.com/KtotheG/Flight/actions/runs/48377443247).
 
 The firmware's provider adapters, LVGL Wi-Fi dialog and live external APIs are
 not covered by this small network-module probe. The exact board radio and
