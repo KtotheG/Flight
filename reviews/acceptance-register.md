@@ -1,0 +1,15 @@
+# Authoritative acceptance register
+Working branch: codex/integration. Main is release target, not a parallel development baseline. Before claiming work, read this register, issue #1, current PRs and CI. Claim exclusive task ownership in issue #1 with base SHA and deliverable; release or reassign stalled claims. Update evidence here via reviewed changes. A passing component test is not end-to-end acceptance.
+
+| Gate | Owner | Evidence / current state | Required closure |
+|---|---|---|---|
+| Production native Wi-Fi and live data | Codex | Reference only: https://github.com/KtotheG/Flight/actions/runs/48084503297/job/147541225001 | Production application association, DHCP, DNS, TLS, aircraft/weather/imagery retrieval, LAN controls, disconnect/recovery |
+| Aircraft refresh | Grok | 180 s reported by independent audit; verify configuration | Compare lawful free providers and quota budgets; aim 5–15 s where feasible; label estimated positions and actual age |
+| GUI visual acceptance | Additional ChatGPT | Functional LVGL tests reported; visual review pending | Inspect actual 1024x600 rendered screens, typography, contrast, accessibility, interaction and error states; fix defects |
+| Competitive features | Chief engineer | [Matrix](chatgpt/competitive-acceptance-sportys.md) | Evidence for every matrix row; explicit gaps, no silent omissions |
+| Reliability | Additional ChatGPT / Codex, distinct claims | Component tests reported | Integrated restart, interrupted storage, network loss, memory and sustained operation |
+| Packaging | Chief engineer | PR #6 pending verification | Independent review, CI, reproducible installer and verified BOM |
+| Physical acceptance | Chief engineer | Not tested | Exact hardware, thermal and sustained operation; separate from virtual acceptance |
+
+## Review protocol
+Every gate closure must record commit SHA, exact run/job or artifact URL, test scope, observed result and independent reviewer. No self-approved unsupported claims. While CI runs advance a distinct claimed task. No repeated reference Wi-Fi experiments unless a changed dependency or regression requires them. No paid services or purchases. Quality outranks deadline. Independent reviewer remains read-only unless explicitly assigned implementation. Routine coordination stays in issue #1; owner notified only for indispensable action or final deliverable.
