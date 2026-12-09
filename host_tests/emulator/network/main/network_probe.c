@@ -68,7 +68,7 @@ void app_main(void)
     } endpoints[] = {
         {"AWC", "https://aviationweather.gov/api/data/metar?ids=KTUS&format=json"},
         {"IEM", "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=TUS"
-                "&data=metar&hours=1&tz=Etc%%2FUTC&format=onlycomma&latlon=no&elev=no"
+                "&data=metar&hours=1&tz=Etc%2FUTC&format=onlycomma&latlon=no&elev=no"
                 "&missing=empty&trace=empty&direct=no&report_type=1"},
         {"ADSB", "https://api.adsb.lol/v2/point/32.2/-110.9/25"},
     };
