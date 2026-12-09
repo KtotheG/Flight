@@ -29,9 +29,10 @@ jobs:
           idf.py -C host_tests/emulator/network -B "$RUNNER_TEMP/flight-network" build
           cd "$RUNNER_TEMP/flight-network"
           python -m esptool --chip esp32p4 merge_bin -o merged_flash.bin @flash_args
-          hosted="$PWD/managed_components/espressif__esp_hosted"
+          project="$GITHUB_WORKSPACE/host_tests/emulator/network"
+          hosted="$project/managed_components/espressif__esp_hosted"
           test -d "$hosted/slave"
-          cp "$PWD/dependencies.lock" "$GITHUB_WORKSPACE/evidence/dependencies.lock"
+          cp "$project/dependencies.lock" "$GITHUB_WORKSPACE/evidence/dependencies.lock"
           cp -a "$hosted" "$RUNNER_TEMP/hosted"
           cd "$RUNNER_TEMP/hosted/slave"
           idf.py set-target esp32c6
@@ -41,7 +42,8 @@ jobs:
       - name: Verify production DHCP, DNS, SNTP and TLS HTTPS
         run: |
           ESP_EMU="$HOME/.local/bin/esp-emu" FLIGHT_NETWORK_LOG_DIR="$GITHUB_WORKSPACE/evidence/runtime" \
-            bash host_tests/emulator/network/run.sh "$RUNNER_TEMP/flight-network"
+            bash host_tests/emulator/network/run.sh "$RUNNER_TEMP/flight-network" \
+              "$RUNNER_TEMP/hosted/slave/build"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

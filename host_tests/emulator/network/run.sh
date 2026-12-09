@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 BUILD="${1:?usage: run.sh BUILD_DIR}"
+C6_BUILD="${2:-$BUILD/managed_components/espressif__esp_hosted/slave/build}"
 EMU="${ESP_EMU:-esp-emu}"
 OUT="${FLIGHT_NETWORK_LOG_DIR:-$BUILD/network-evidence}"
 mkdir -p "$OUT"
 sock="$BUILD/hosted-network.sock"
-c6="$BUILD/managed_components/espressif__esp_hosted/slave/build"
-test -f "$c6/merged_flash.bin"
-test -f "$c6/network_adapter.elf"
+test -f "$C6_BUILD/merged_flash.bin"
+test -f "$C6_BUILD/network_adapter.elf"
 test -f "$BUILD/merged_flash.bin"
 
-RUST_LOG=info "$EMU" --chip esp32c6 --firmware "$c6/merged_flash.bin" \
-    --elf "$c6/network_adapter.elf" --hosted "bridge:slave:$sock" --net user \
+RUST_LOG=info "$EMU" --chip esp32c6 --firmware "$C6_BUILD/merged_flash.bin" \
+    --elf "$C6_BUILD/network_adapter.elf" --hosted "bridge:slave:$sock" --net user \
     >"$OUT/c6.log" 2>&1 &
 slave=$!
 cleanup() { kill "$slave" 2>/dev/null || true; wait "$slave" 2>/dev/null || true; }

@@ -27,8 +27,12 @@ bundle.
   that run.
 - The next CI build reached C compilation, then correctly rejected the test
   component's undeclared `esp_timer` dependency. `esp_timer` has now been added
-  to the component requirements. No emulator result was produced; the next CI
-  run is pending.
+  to the component requirements.
+- The third CI run compiled and linked the P4 probe, then exited before the C6
+  build. Review of the combined build script found it looked for the managed
+  component and dependency lock under the build directory; IDF places both
+  beside the source project. The workflow paths have been corrected. It did
+  not produce an emulator result.
 
 The firmware's provider adapters, LVGL Wi-Fi dialog and live external APIs are
 not covered by this small network-module probe. The exact board radio and
