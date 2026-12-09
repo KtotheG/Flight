@@ -42,10 +42,15 @@ bundle.
   [48377443247](https://github.com/KtotheG/Flight/actions/runs/48377443247).
 - The fifth run repeated DHCP, reconnect, DNS and SNTP successfully. TLS to
   AviationWeather.gov also failed with MbedTLS `-0x4C80`; DNS resolved it to
-  `172.66.147.243`. This shows the result is not specific to the
-  `example.com` hostname. The next probe checks AWC, IEM and adsb.lol in one run
-  so a provider-specific TLS compatibility boundary can be recorded. See run
+  `172.66.147.243`. See run
   [48378781173](https://github.com/KtotheG/Flight/actions/runs/48378781173).
+- The sixth run found that adsb.lol passed with HTTP 200, while AviationWeather.gov
+  and IEM failed during TLS with the same MbedTLS `-0x4C80`; it repeated after
+  correcting the IEM URL encoding. The probe now enables ESP-IDF's verbose
+  MbedTLS diagnostics to identify the failing key operation before changing
+  production crypto settings. See run
+  [48380382407](https://github.com/KtotheG/Flight/actions/runs/48380382407) and
+  [48381150902](https://github.com/KtotheG/Flight/actions/runs/48381150902).
 
 The firmware's provider adapters, LVGL Wi-Fi dialog and live external APIs are
 not covered by this small network-module probe. The exact board radio and
