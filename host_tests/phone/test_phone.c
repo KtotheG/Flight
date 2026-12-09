@@ -153,24 +153,28 @@ int main(void)
 
     httpd_req_t get = {0};
     assert(routes[HTTP_GET].handler(&get) == ESP_OK && strstr(response, "Airspace Personal"));
-    const char *const controls[] = {"r=10", "r=25", "r=50", "r=100", "m=0", "m=1", "s=ktus"};
-    const unsigned numbers[] = {10, 25, 50, 100, 0, 1, 0};
+    assert(strstr(response, "1 NM") && strstr(response, "2.5 NM") && strstr(response, "5 NM") &&
+           strstr(response, "10 NM") && strstr(response, "25 NM") && strstr(response, "30 NM") &&
+           strstr(response, "40 NM") && strstr(response, "50 NM") && strstr(response, "100 NM"));
+    const char *const controls[] = {"r=10", "r=25", "r=50", "r=100", "r=250", "r=300",
+        "r=400", "r=500", "r=1000", "m=0", "m=1", "s=ktus"};
+    const unsigned numbers[] = {10, 25, 50, 100, 250, 300, 400, 500, 1000, 0, 1, 0};
     for (unsigned i = 0; i < sizeof controls / sizeof *controls; ++i) {
         assert(post(controls[i], strlen(controls[i])) == ESP_OK && status == 303);
         assert(location && strcmp(location, routes[HTTP_GET].uri) == 0);
-        assert(action == (i < 4 ? FLIGHT_UI_RANGE : i < 6 ? FLIGHT_UI_MODE : FLIGHT_UI_STATION));
+        assert(action == (i < 9 ? FLIGHT_UI_RANGE : i < 11 ? FLIGHT_UI_MODE : FLIGHT_UI_STATION));
         assert(value == numbers[i]);
     }
-    assert(strcmp(station, "KTUS") == 0 && calls == 7);
-    assert(post("r=75", 4) == ESP_OK && status == 400 && calls == 7);
-    assert(post("s=K7US", 6) == ESP_OK && status == 400 && calls == 7);
-    assert(post("r=25\0", 5) == ESP_OK && status == 400 && calls == 7);
-    assert(post("r=", 2) == ESP_OK && status == 400 && calls == 7);
+    assert(strcmp(station, "KTUS") == 0 && calls == 12);
+    assert(post("r=75", 4) == ESP_OK && status == 400 && calls == 12);
+    assert(post("s=K7US", 6) == ESP_OK && status == 400 && calls == 12);
+    assert(post("r=25\0", 5) == ESP_OK && status == 400 && calls == 12);
+    assert(post("r=", 2) == ESP_OK && status == 400 && calls == 12);
     fail_receive = true;
-    assert(post("r=25", 4) == ESP_FAIL && status == 0 && calls == 7);
+    assert(post("r=25", 4) == ESP_FAIL && status == 0 && calls == 12);
     fail_receive = false;
     queue_available = false;
-    assert(post("r=25", 4) == ESP_OK && status == 400 && calls == 8);
+    assert(post("r=25", 4) == ESP_OK && status == 400 && calls == 13);
 
     flight_phone_stop();
     address = 0x0301a8c0;

@@ -47,7 +47,8 @@ static flight_ui *ui;
 static QueueHandle_t commands;
 static nvs_handle_t settings;
 static bool settings_open;
-static unsigned range_nm = 25;
+/* Tenths of an NM; values remain exact in the UI, cache key, and map bounds. */
+static unsigned range_tenths_nm = 250;
 static unsigned theme;
 static unsigned ring_color = FLIGHT_RING_WHITE;
 static bool photo;
@@ -198,7 +199,8 @@ static bool phone_submit(flight_ui_action action, unsigned value, const char *te
 static void save_settings(void)
 {
     if (!settings_open ||
-        nvs_set_u16(settings, "range", range_nm) != ESP_OK ||
+        nvs_set_u16(settings, "range", range_tenths_nm) != ESP_OK ||
+        nvs_set_u8(settings, "range_v", 1) != ESP_OK ||
         nvs_set_u8(settings, "theme", theme) != ESP_OK ||
         nvs_set_u8(settings, "ring_color", ring_color) != ESP_OK ||
         nvs_set_u8(settings, "photo", photo) != ESP_OK ||
@@ -212,7 +214,7 @@ static void handle_command(const command *cmd)
 {
     switch (cmd->action) {
     case FLIGHT_UI_RANGE:
-        range_nm = cmd->value;
+        range_tenths_nm = cmd->value;
         next_map = 0;
         save_settings();
         break;
@@ -293,8 +295,10 @@ static void refresh_traffic(const flight_map *map, uint32_t generation,
     if (monotonic < next_aircraft) return;
     next_aircraft = monotonic + TRAFFIC_INTERVAL;
     char url[128];
+    /* adsb.lol requires an integer radius; round outward so no selected-range area is omitted. */
+    unsigned traffic_radius_nm = (range_tenths_nm + 9) / 10;
     snprintf(url, sizeof url, "https://api.adsb.lol/v2/point/%.6f/%.6f/%u",
-             map->latitude_e6 / 1e6, map->longitude_e6 / 1e6, range_nm);
+             map->latitude_e6 / 1e6, map->longitude_e6 / 1e6, traffic_radius_nm);
     char *body;
     size_t length;
     int status = flight_https_text(url, NULL, &body, &length);
@@ -303,7 +307,7 @@ static void refresh_traffic(const flight_map *map, uint32_t generation,
         traffic.refresh_failed = true;
     else {
         traffic_generation = generation;
-        traffic_range = range_nm;
+        traffic_range = range_tenths_nm;
     }
     free(body);
 }
@@ -466,9 +470,9 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
         int64_t age = now >= traffic.fetched_at ? now - traffic.fetched_at : 0;
         snprintf(aircraft_status, sizeof aircraft_status,
                  "adsb.lol | %" PRId64 "s ago%s%s\n%zu positions%s", age,
-                 traffic_state == FLIGHT_STALE || !online || traffic_range != range_nm ? " | stale" : "",
+                 traffic_state == FLIGHT_STALE || !online || traffic_range != range_tenths_nm ? " | stale" : "",
                  traffic.truncated ? " | capped" : "", traffic.count,
-                 traffic_range != range_nm ? " (previous range)" : "");
+                 traffic_range != range_tenths_nm ? " (previous range)" : "");
         for (size_t i = 0; i < traffic.count && count < FLIGHT_UI_TRACKS; ++i) {
             const flight_aircraft *a = &traffic.aircraft[i];
             float east, north;
@@ -530,7 +534,7 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
                                    : sd_ready ? "Aerial imagery unavailable" : "SD unavailable"
     };
     if (bsp_display_lock(100)) {
-        flight_ui_restore(ui, range_nm, photo, theme);
+        flight_ui_restore(ui, range_tenths_nm, photo, theme);
         flight_ui_set_ring_color(ui, ring_color);
         flight_ui_render(ui, &view);
         bsp_display_unlock();
@@ -556,8 +560,10 @@ void app_main(void)
             uint16_t saved_range = 0;
             uint8_t saved_theme = 0, saved_photo = 0;
             uint8_t saved_ring_color = FLIGHT_RING_WHITE;
+            uint8_t range_version = 0;
             size_t size = sizeof station;
             nvs_get_u16(settings, "range", &saved_range);
+            nvs_get_u8(settings, "range_v", &range_version);
             nvs_get_u8(settings, "theme", &saved_theme);
             nvs_get_u8(settings, "photo", &saved_photo);
             nvs_get_u8(settings, "ring_color", &saved_ring_color);
@@ -569,8 +575,15 @@ void app_main(void)
                     if (!flight_icao_parse(favorites[i], favorites[i])) favorites[i][0] = 0;
                 }
             }
-            if (saved_range == 10 || saved_range == 25 || saved_range == 50 || saved_range == 100)
-                range_nm = saved_range;
+            if (range_version == 0) {
+                /* Migrate former whole-NM settings before interpreting overlapping values. */
+                if (saved_range == 10 || saved_range == 25 || saved_range == 50 || saved_range == 100)
+                    range_tenths_nm = (unsigned)saved_range * 10;
+            } else {
+                static const unsigned supported[] = {10,25,50,100,250,300,400,500,1000};
+                for (size_t i = 0; i < sizeof supported / sizeof supported[0]; ++i)
+                    if (saved_range == supported[i]) range_tenths_nm = saved_range;
+            }
             theme = !!saved_theme;
             if (saved_ring_color < FLIGHT_RING_COLOR_COUNT) ring_color = saved_ring_color;
             photo = !!saved_photo;
@@ -584,7 +597,7 @@ void app_main(void)
     }
     ui = flight_ui_create(lv_display_get_screen_active(display), ui_action, NULL);
     if (ui) {
-        flight_ui_restore(ui, range_nm, photo, theme);
+        flight_ui_restore(ui, range_tenths_nm, photo, theme);
         flight_ui_set_ring_color(ui, ring_color);
     }
     bsp_display_unlock();
@@ -594,8 +607,8 @@ void app_main(void)
     if (sd_ready && mkdir(CACHE_DIR, 0777) != 0 && errno != EEXIST) sd_ready = false;
     ESP_LOGI("flight", "UI ready, home=%s, SD=%s", core_boot_name(home.boot),
              sd_ready ? "mounted" : "unavailable");
-    ESP_LOGI("flight", "Display settings: range=%u, mode=%s, theme=%u, ring=%u",
-             range_nm, photo ? "photo" : "radar", theme, ring_color);
+    ESP_LOGI("flight", "Display settings: range=%.1f NM, mode=%s, theme=%u, ring=%u",
+             range_tenths_nm / 10.0, photo ? "photo" : "radar", theme, ring_color);
     if (xTaskCreate(start_wifi, "flight_wifi", 6144, NULL, 4, NULL) != pdPASS)
         ESP_LOGW("flight", "Could not start Wi-Fi task");
 
@@ -609,7 +622,7 @@ void app_main(void)
         flight_map map;
         core_geo_t saved;
         bool located = core_loc_get_home(&home, &saved, &generation) &&
-                       flight_map_init(&map, home.home.lat_e6, home.home.lon_e6, range_nm);
+                       flight_map_init(&map, home.home.lat_e6, home.home.lon_e6, range_tenths_nm);
         int64_t now = time(NULL);
         int64_t monotonic = esp_timer_get_time() / 1000000;
         bool online = flight_wifi_online() && now >= CORE_SOLAR_MIN_SYNCED_UTC;
@@ -617,10 +630,10 @@ void app_main(void)
             flight_phone_stop();
             phone_expires = 0;
         }
-        if (last_generation != generation || last_range != range_nm) {
+        if (last_generation != generation || last_range != range_tenths_nm) {
             memset(image_sources, 0, sizeof image_sources);
             last_generation = generation;
-            last_range = range_nm;
+            last_range = range_tenths_nm;
         }
         draw(located ? &map : NULL, generation, now);
         if (located) refresh_map(&map, monotonic, online);
