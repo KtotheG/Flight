@@ -51,6 +51,11 @@ bundle.
   production crypto settings. See run
   [48380382407](https://github.com/KtotheG/Flight/actions/runs/48380382407) and
   [48381150902](https://github.com/KtotheG/Flight/actions/runs/48381150902).
+- The verbose diagnostic run then hit a stack-protection fault while writing
+  its trace to UART, before completing any HTTPS request. The probe now matches
+  the production 12 KB main-task stack and uses debug rather than verbose
+  logging. No diagnostic result was obtained. See run
+  [48382578996](https://github.com/KtotheG/Flight/actions/runs/48382578996).
 
 The firmware's provider adapters, LVGL Wi-Fi dialog and live external APIs are
 not covered by this small network-module probe. The exact board radio and
