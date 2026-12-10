@@ -151,6 +151,16 @@ Center 33.4484, -112.0740. No adsb.lol requests.
 Rate: 77 adsb.fi requests in a little over 5 minutes, about 0.25/s, under the published 1/s limit.
 The 60.36 s sample is outside `FLIGHT_POSITION_STALE_S` and would be dropped.
 
+## Review follow-up
+
+Independent review on `7694d5c` (https://github.com/KtotheG/Flight/pull/10#pullrequestreview-6287878135) held three defects. The host tests now cover each one. This is still not a board run.
+
+- Quota import returns `FLIGHT_FEED_QUOTA_UNSYNCED` and does not change the feed when `device_now_s` is before `FLIGHT_FEED_MIN_TRUSTED_UTC` (2024-01-01, the same instant as `CORE_SOLAR_MIN_SYNCED_UTC`). The worker imports only after that, and it does not fetch while a saved blob is still waiting on the clock. Version 2 of the NVS blob stores `cooldown_until_s`. A reboot test loads an exhausted adsb.lol day plus a 120 s adsb.fi cooldown at monotonic 5000 ms and asserts the next poll waits with zero HTTP calls. An import at epoch leaves the counter at zero, and a later unsynced import does not wipe a count already restored.
+- Home, range and generation are one `flight_feed_fix` published and read under the traffic mutex. `identity` changes only when those fields change. After the fetch the worker publishes only when `flight_feed_fix_same` matches the captured identity. The interleaving test relocates from 33.44840,-112.07400 / 25 NM / generation 1 to 40.63916,-73.76394 / 50 NM / generation 2 while a request is held, and the URL built from the capture stays on the old home.
+- `flight_feed_poll` adds the transport `elapsed_ms` before applying Retry-After. A 429 with 4 s elapsed and `Retry-After: 10` is not eligible again until 14 s after the start, and the persisted deadline is 14 s after the pre-request clock. The device callback records `esp_timer` around `flight_https_exchange`.
+
+The live Phoenix sample was not passed through `flight_aircraft_alert_eligible`. Its `seen_pos` max was 60.36 s, which this parser removes, and its p99 was 46.2 s, which is kept on the map and is not alert-eligible. The per-aircraft gate is the host test, not that sample.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.

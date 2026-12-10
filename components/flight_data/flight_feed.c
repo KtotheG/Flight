@@ -9,7 +9,8 @@
 static void note_day(flight_feed *feed, int64_t device_now_s)
 {
     int64_t day;
-    if (!feed || device_now_s < 0) return;
+    /* An unsynced clock must not open a new quota day or wipe a restored count. */
+    if (!feed || device_now_s < FLIGHT_FEED_MIN_TRUSTED_UTC) return;
     day = device_now_s / 86400;
     if (day == feed->quota_day) return;
     feed->quota_day = day;
@@ -186,23 +187,79 @@ void flight_feed_export_quota(const flight_feed *feed, flight_feed_quota *out)
     out->quota_day = (int32_t)feed->quota_day;
     out->requests[FLIGHT_PROV_ADSB_FI] = feed->requests_today[FLIGHT_PROV_ADSB_FI];
     out->requests[FLIGHT_PROV_ADSB_LOL] = feed->requests_today[FLIGHT_PROV_ADSB_LOL];
+    out->cooldown_until_s[FLIGHT_PROV_ADSB_FI] = feed->cooldown_until_s[FLIGHT_PROV_ADSB_FI];
+    out->cooldown_until_s[FLIGHT_PROV_ADSB_LOL] = feed->cooldown_until_s[FLIGHT_PROV_ADSB_LOL];
 }
 
-void flight_feed_import_quota(flight_feed *feed, const flight_feed_quota *in, int64_t device_now_s)
+flight_feed_quota_result flight_feed_import_quota(flight_feed *feed, const flight_feed_quota *in,
+                                                  int64_t device_now_s, int64_t mono_ms)
 {
     int64_t day;
-    if (!feed || !in || in->magic != FLIGHT_FEED_QUOTA_MAGIC ||
-        in->version != FLIGHT_FEED_QUOTA_VERSION || device_now_s < 0)
-        return;
+    int provider;
+    if (!feed || !in) return FLIGHT_FEED_QUOTA_IGNORED;
+    if (device_now_s < FLIGHT_FEED_MIN_TRUSTED_UTC) return FLIGHT_FEED_QUOTA_UNSYNCED;
+    if (in->magic != FLIGHT_FEED_QUOTA_MAGIC || (in->version != 1 && in->version != 2))
+        return FLIGHT_FEED_QUOTA_IGNORED;
     day = device_now_s / 86400;
     feed->quota_day = day;
     feed->requests_today[FLIGHT_PROV_ADSB_FI] = 0;
     feed->requests_today[FLIGHT_PROV_ADSB_LOL] = 0;
-    if ((int64_t)in->quota_day != day) return;
-    if (in->requests[FLIGHT_PROV_ADSB_FI] > 0)
-        feed->requests_today[FLIGHT_PROV_ADSB_FI] = in->requests[FLIGHT_PROV_ADSB_FI];
-    if (in->requests[FLIGHT_PROV_ADSB_LOL] > 0)
-        feed->requests_today[FLIGHT_PROV_ADSB_LOL] = in->requests[FLIGHT_PROV_ADSB_LOL];
+    if ((int64_t)in->quota_day == day) {
+        if (in->requests[FLIGHT_PROV_ADSB_FI] > 0)
+            feed->requests_today[FLIGHT_PROV_ADSB_FI] = in->requests[FLIGHT_PROV_ADSB_FI];
+        if (in->requests[FLIGHT_PROV_ADSB_LOL] > 0)
+            feed->requests_today[FLIGHT_PROV_ADSB_LOL] = in->requests[FLIGHT_PROV_ADSB_LOL];
+    }
+    for (provider = 0; provider < FLIGHT_PROV_COUNT; ++provider) {
+        int64_t until = in->version >= 2 ? in->cooldown_until_s[provider] : 0;
+        int64_t remain_s;
+        feed->failures[provider] = 0;
+        feed->not_before_ms[provider] = 0;
+        feed->cooldown_until_s[provider] = 0;
+        if (until <= device_now_s) continue;
+        remain_s = until - device_now_s;
+        if (remain_s > 86400) remain_s = 86400;
+        feed->cooldown_until_s[provider] = device_now_s + remain_s;
+        feed->not_before_ms[provider] = mono_ms + remain_s * 1000;
+        feed->failures[provider] = 1;
+    }
+    return FLIGHT_FEED_QUOTA_APPLIED;
+}
+
+void flight_feed_fix_publish(flight_feed_fix *slot, int32_t lat_e6, int32_t lon_e6,
+                             uint32_t generation, unsigned range_nm, bool located, bool online)
+{
+    bool moved;
+    uint32_t identity;
+    bool expedite;
+    if (!slot) return;
+    moved = slot->identity == 0 || slot->lat_e6 != lat_e6 || slot->lon_e6 != lon_e6 ||
+            slot->generation != generation || slot->range_nm != range_nm || slot->located != located;
+    identity = slot->identity + (moved ? 1u : 0u);
+    expedite = slot->expedite;
+    *slot = (flight_feed_fix){
+        .identity = identity, .lat_e6 = lat_e6, .lon_e6 = lon_e6, .generation = generation,
+        .range_nm = range_nm, .located = located, .online = online, .expedite = expedite
+    };
+}
+
+void flight_feed_fix_read(const flight_feed_fix *slot, flight_feed_fix *out)
+{
+    if (!out) return;
+    if (!slot) {
+        memset(out, 0, sizeof *out);
+        return;
+    }
+    *out = *slot;
+}
+
+bool flight_feed_fix_same(const flight_feed_fix *captured, const flight_feed_fix *now)
+{
+    if (!captured || !now || captured->identity == 0 || captured->identity != now->identity)
+        return false;
+    return captured->lat_e6 == now->lat_e6 && captured->lon_e6 == now->lon_e6 &&
+           captured->generation == now->generation && captured->range_nm == now->range_nm &&
+           captured->located == now->located;
 }
 
 void flight_feed_begin(flight_feed *feed, int64_t mono_ms, int64_t device_now_s,
@@ -298,11 +355,17 @@ flight_feed_class flight_feed_observe(flight_feed *feed, const flight_feed_plan 
         if (next < mono_ms) next = mono_ms;
         feed->not_before_ms[provider] = next;
         feed->failures[provider] = 0;
+        feed->cooldown_until_s[provider] = 0;
     } else {
         if (feed->failures[provider] < 1000) feed->failures[provider]++;
         delay = class == FLIGHT_FEED_HTTP_429 ? retry_after_ms(response->retry_after_s)
                                              : failure_backoff_ms(feed, feed->failures[provider]);
+        /* mono_ms is completion time. A slow 429 must not spend its own Retry-After. */
         feed->not_before_ms[provider] = mono_ms + delay;
+        if (response->device_now_s >= FLIGHT_FEED_MIN_TRUSTED_UTC) {
+            int64_t delay_s = (delay + 999) / 1000;
+            feed->cooldown_until_s[provider] = response->device_now_s + delay_s;
+        }
     }
     feed->last_status = response->status;
     feed->last_class = class;
@@ -328,17 +391,26 @@ flight_feed_class flight_feed_poll(flight_feed *feed, int64_t mono_ms, int64_t d
     request.url = plan->url;
     request.timeout_ms = plan->timeout_ms;
     if (http) http(&request, &response, context);
-    outcome = (flight_feed_response){
-        .status = response.status,
-        .timed_out = response.timed_out,
-        .retry_after_s = response.retry_after_s,
-        .body = response.body,
-        .length = response.length ? response.length : (response.body ? strlen(response.body) : 0),
-        .device_now_s = device_now_s,
-        .home_lat = latitude,
-        .home_lon = longitude
-    };
-    class = flight_feed_observe(feed, plan, &outcome, mono_ms, out);
+    {
+        int64_t elapsed = response.elapsed_ms > 0 ? response.elapsed_ms : 0;
+        int64_t finished_ms = mono_ms + elapsed;
+        int64_t finished_unix = device_now_s;
+        if (elapsed > 0 && device_now_s >= FLIGHT_FEED_MIN_TRUSTED_UTC) {
+            int64_t add = (elapsed + 999) / 1000;
+            if (finished_unix <= INT64_MAX - add) finished_unix += add;
+        }
+        outcome = (flight_feed_response){
+            .status = response.status,
+            .timed_out = response.timed_out,
+            .retry_after_s = response.retry_after_s,
+            .body = response.body,
+            .length = response.length ? response.length : (response.body ? strlen(response.body) : 0),
+            .device_now_s = finished_unix,
+            .home_lat = latitude,
+            .home_lon = longitude
+        };
+        class = flight_feed_observe(feed, plan, &outcome, finished_ms, out);
+    }
     if (response.owns_body) free(response.body);
     return class;
 }

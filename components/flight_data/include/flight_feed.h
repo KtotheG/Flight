@@ -37,7 +37,9 @@
 #define FLIGHT_FEED_HTTP_TIMEOUT_MS 7000
 #define FLIGHT_ADSB_LOL_DAILY_CAP 500
 #define FLIGHT_FEED_QUOTA_MAGIC 0x31305146u
-#define FLIGHT_FEED_QUOTA_VERSION 1
+#define FLIGHT_FEED_QUOTA_VERSION 2
+/* Same instant as CORE_SOLAR_MIN_SYNCED_UTC. An earlier clock is not a UTC day. */
+#define FLIGHT_FEED_MIN_TRUSTED_UTC 1704067200LL
 
 typedef enum {
     FLIGHT_PROV_ADSB_FI = 0,
@@ -67,6 +69,9 @@ typedef struct {
     int failures[FLIGHT_PROV_COUNT];
     int requests_today[FLIGHT_PROV_COUNT];
     int64_t quota_day;
+    /* Absolute Unix second when this provider may be tried again. 0 means none.
+       Survives reboot; not_before_ms does not. */
+    int64_t cooldown_until_s[FLIGHT_PROV_COUNT];
     uint32_t rng;
     bool expedite;
     int last_status;
@@ -106,6 +111,8 @@ typedef struct {
     char *body;
     size_t length;
     bool owns_body;
+    /* Time the mocked or real transport took. Cooldowns start when this ends. */
+    int64_t elapsed_ms;
 } flight_http_response;
 
 typedef int (*flight_http_fn)(const flight_http_request *request, flight_http_response *response,
@@ -113,10 +120,31 @@ typedef int (*flight_http_fn)(const flight_http_request *request, flight_http_re
 
 typedef struct {
     uint32_t magic;
-    int32_t version;
+    int32_t version; /* 1 counts only; 2 also stores cooldown_until_s */
     int32_t quota_day;
     int32_t requests[FLIGHT_PROV_COUNT];
+    int64_t cooldown_until_s[FLIGHT_PROV_COUNT];
 } flight_feed_quota;
+
+/* One home/range view. identity changes only when lat, lon, generation,
+   range or located changes, so a reader cannot pair an old latitude with a
+   new generation. */
+typedef struct {
+    uint32_t identity;
+    int32_t lat_e6;
+    int32_t lon_e6;
+    uint32_t generation;
+    unsigned range_nm;
+    bool located;
+    bool online;
+    bool expedite;
+} flight_feed_fix;
+
+typedef enum {
+    FLIGHT_FEED_QUOTA_APPLIED = 0,
+    FLIGHT_FEED_QUOTA_UNSYNCED, /* clock earlier than FLIGHT_FEED_MIN_TRUSTED_UTC; feed unchanged */
+    FLIGHT_FEED_QUOTA_IGNORED   /* magic or version rejected; feed unchanged */
+} flight_feed_quota_result;
 
 void flight_feed_init(flight_feed *feed);
 /* Non-zero seed enables ±10% jitter on failure backoff only. The 4 s success
@@ -146,8 +174,18 @@ int flight_feed_requests_today(const flight_feed *feed, flight_provider_id provi
 int flight_feed_failures(const flight_feed *feed, flight_provider_id provider);
 
 void flight_feed_export_quota(const flight_feed *feed, flight_feed_quota *out);
-/* Applies today's counts. A blob from another UTC day, or a bad magic, leaves
-   the counter at zero for the current day. */
-void flight_feed_import_quota(flight_feed *feed, const flight_feed_quota *in, int64_t device_now_s);
+/* Installs today's counts and any cooldown that is still in the future.
+   device_now_s earlier than FLIGHT_FEED_MIN_TRUSTED_UTC leaves the feed
+   unchanged and returns FLIGHT_FEED_QUOTA_UNSYNCED. mono_ms is the caller's
+   monotonic clock, used to rebuild not_before_ms from an absolute cooldown. */
+flight_feed_quota_result flight_feed_import_quota(flight_feed *feed, const flight_feed_quota *in,
+                                                  int64_t device_now_s, int64_t mono_ms);
+
+void flight_feed_fix_publish(flight_feed_fix *slot, int32_t lat_e6, int32_t lon_e6,
+                             uint32_t generation, unsigned range_nm, bool located, bool online);
+void flight_feed_fix_read(const flight_feed_fix *slot, flight_feed_fix *out);
+/* True only when both copies are the same published identity and the same
+   coordinates, generation and range. */
+bool flight_feed_fix_same(const flight_feed_fix *captured, const flight_feed_fix *now);
 
 #endif

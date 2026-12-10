@@ -34,6 +34,7 @@ typedef struct {
     int lol_status;
     int retry_after_s;
     bool timed_out;
+    int64_t elapsed_ms;
     const char *body;
 } split_http;
 
@@ -56,6 +57,7 @@ static int split_get(const flight_http_request *request, flight_http_response *r
         response->body = NULL;
         response->length = 0;
     }
+    response->elapsed_ms = http->elapsed_ms;
     assert(request->timeout_ms == FLIGHT_FEED_HTTP_TIMEOUT_MS);
     return 0;
 }
@@ -257,7 +259,7 @@ static void test_quota_backoff_failover(void)
         .quota_day = (int32_t)(DEVICE_NOW / 86400),
         .requests = {0, FLIGHT_ADSB_LOL_DAILY_CAP}
     };
-    flight_feed_import_quota(&feed, &saved, DEVICE_NOW);
+    flight_feed_import_quota(&feed, &saved, DEVICE_NOW, 0);
     http = (split_http){.fi_status = 429, .lol_status = 200, .retry_after_s = -1, .body = fixture_body};
     class = flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic);
     assert(class == FLIGHT_FEED_HTTP_429);
@@ -269,7 +271,7 @@ static void test_quota_backoff_failover(void)
     assert(class == FLIGHT_FEED_HTTP_429 && http.fi_calls == 2 && http.lol_calls == 0);
 
     flight_feed_init(&feed);
-    flight_feed_import_quota(&feed, &saved, DEVICE_NOW);
+    flight_feed_import_quota(&feed, &saved, DEVICE_NOW, 0);
     http = (split_http){.fi_status = 503, .lol_status = 500, .retry_after_s = -1, .body = fixture_body};
     class = flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic);
     assert(class == FLIGHT_FEED_HTTP_5XX);
@@ -282,7 +284,7 @@ static void test_quota_backoff_failover(void)
     assert(http.lol_calls == 0);
 
     flight_feed_init(&feed);
-    flight_feed_import_quota(&feed, &saved, DEVICE_NOW);
+    flight_feed_import_quota(&feed, &saved, DEVICE_NOW, 0);
     http = (split_http){.fi_status = 200, .lol_status = 200, .timed_out = true, .retry_after_s = -1,
                         .body = fixture_body};
     class = flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic);
@@ -296,7 +298,7 @@ static void test_quota_backoff_failover(void)
     assert(flight_feed_not_before_ms(&feed, FLIGHT_PROV_ADSB_FI) == 8000 + 16000);
 
     flight_feed_init(&feed);
-    flight_feed_import_quota(&feed, &saved, DEVICE_NOW);
+    flight_feed_import_quota(&feed, &saved, DEVICE_NOW, 0);
     http = (split_http){.fi_status = 404, .lol_status = 200, .retry_after_s = -1, .body = fixture_body};
     class = flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic);
     assert(class == FLIGHT_FEED_HTTP_OTHER);
@@ -304,7 +306,7 @@ static void test_quota_backoff_failover(void)
     assert(http.lol_calls == 0);
 
     flight_feed_init(&feed);
-    flight_feed_import_quota(&feed, &saved, DEVICE_NOW);
+    flight_feed_import_quota(&feed, &saved, DEVICE_NOW, 0);
     traffic.count = 7;
     http = (split_http){.fi_status = 200, .lol_status = 200, .retry_after_s = -1, .body = "{"};
     class = flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic);
@@ -314,7 +316,7 @@ static void test_quota_backoff_failover(void)
 
     flight_feed_init(&feed);
     flight_feed_seed(&feed, 1);
-    flight_feed_import_quota(&feed, &saved, DEVICE_NOW);
+    flight_feed_import_quota(&feed, &saved, DEVICE_NOW, 0);
     http = (split_http){.fi_status = 502, .lol_status = 200, .retry_after_s = -1, .body = fixture_body};
     class = flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic);
     assert(class == FLIGHT_FEED_HTTP_5XX);
@@ -326,7 +328,7 @@ static void test_quota_backoff_failover(void)
     /* 499 already spent: the next fallback request is the 500th and the one after is refused. */
     flight_feed_init(&feed);
     saved.requests[FLIGHT_PROV_ADSB_LOL] = FLIGHT_ADSB_LOL_DAILY_CAP - 1;
-    flight_feed_import_quota(&feed, &saved, DEVICE_NOW);
+    flight_feed_import_quota(&feed, &saved, DEVICE_NOW, 0);
     http = (split_http){.fi_status = 503, .lol_status = 200, .retry_after_s = -1, .body = fixture_body};
     class = flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic);
     assert(class == FLIGHT_FEED_HTTP_5XX && http.lol_calls == 0);
@@ -340,9 +342,9 @@ static void test_quota_backoff_failover(void)
     {
         flight_feed restored;
         flight_feed_init(&restored);
-        flight_feed_import_quota(&restored, &saved, DEVICE_NOW);
+        flight_feed_import_quota(&restored, &saved, DEVICE_NOW, 0);
         assert(flight_feed_requests_today(&restored, FLIGHT_PROV_ADSB_LOL) == FLIGHT_ADSB_LOL_DAILY_CAP);
-        flight_feed_import_quota(&restored, &saved, DEVICE_NOW + 86400);
+        flight_feed_import_quota(&restored, &saved, DEVICE_NOW + 86400, 0);
         assert(flight_feed_requests_today(&restored, FLIGHT_PROV_ADSB_LOL) == 0);
         http.lol_calls = 0;
         http.fi_calls = 0;
@@ -387,6 +389,90 @@ static void test_quota_backoff_failover(void)
     assert(strstr(plan.url, "opendata.adsb.fi"));
 }
 
+static void test_retry_after_starts_at_completion(void)
+{
+    flight_feed feed;
+    flight_traffic traffic;
+    flight_feed_plan plan;
+    flight_feed_quota saved;
+    split_http http = {.fi_status = 429, .lol_status = 200, .retry_after_s = 10,
+                       .elapsed_ms = 4000, .body = fixture_body};
+    flight_feed_init(&feed);
+    saved = (flight_feed_quota){
+        .magic = FLIGHT_FEED_QUOTA_MAGIC, .version = FLIGHT_FEED_QUOTA_VERSION,
+        .quota_day = (int32_t)(DEVICE_NOW / 86400),
+        .requests = {0, FLIGHT_ADSB_LOL_DAILY_CAP}
+    };
+    assert(flight_feed_import_quota(&feed, &saved, DEVICE_NOW, 0) == FLIGHT_FEED_QUOTA_APPLIED);
+    assert(flight_feed_poll(&feed, 1000, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic) ==
+           FLIGHT_FEED_HTTP_429);
+    /* 4 s of transport plus 10 s of Retry-After, measured from completion. */
+    assert(flight_feed_not_before_ms(&feed, FLIGHT_PROV_ADSB_FI) == 1000 + 4000 + 10000);
+    flight_feed_export_quota(&feed, &saved);
+    assert(saved.cooldown_until_s[FLIGHT_PROV_ADSB_FI] == DEVICE_NOW + 4 + 10);
+    assert(http.lol_calls == 0);
+}
+
+static void test_reboot_keeps_quota_and_cooldown(void)
+{
+    flight_feed_quota blob = {
+        .magic = FLIGHT_FEED_QUOTA_MAGIC, .version = FLIGHT_FEED_QUOTA_VERSION,
+        .quota_day = (int32_t)(DEVICE_NOW / 86400),
+        .requests = {0, FLIGHT_ADSB_LOL_DAILY_CAP},
+        .cooldown_until_s = {DEVICE_NOW + 120, 0}
+    };
+    flight_feed cold;
+    flight_traffic traffic;
+    flight_feed_plan plan;
+    split_http http = {.fi_status = 200, .lol_status = 200, .retry_after_s = -1, .body = fixture_body};
+    flight_feed_init(&cold);
+    assert(flight_feed_import_quota(&cold, &blob, 0, 0) == FLIGHT_FEED_QUOTA_UNSYNCED);
+    assert(flight_feed_requests_today(&cold, FLIGHT_PROV_ADSB_LOL) == 0);
+    assert(flight_feed_not_before_ms(&cold, FLIGHT_PROV_ADSB_FI) == 0);
+    assert(flight_feed_import_quota(&cold, &blob, DEVICE_NOW, 5000) == FLIGHT_FEED_QUOTA_APPLIED);
+    assert(flight_feed_requests_today(&cold, FLIGHT_PROV_ADSB_LOL) == FLIGHT_ADSB_LOL_DAILY_CAP);
+    assert(flight_feed_failures(&cold, FLIGHT_PROV_ADSB_FI) == 1);
+    assert(flight_feed_not_before_ms(&cold, FLIGHT_PROV_ADSB_FI) == 5000 + 120000);
+    /* A clock that falls back must not wipe the count just restored. */
+    assert(flight_feed_import_quota(&cold, &blob, FLIGHT_FEED_MIN_TRUSTED_UTC - 1, 5000) ==
+           FLIGHT_FEED_QUOTA_UNSYNCED);
+    assert(flight_feed_requests_today(&cold, FLIGHT_PROV_ADSB_LOL) == FLIGHT_ADSB_LOL_DAILY_CAP);
+    assert(flight_feed_poll(&cold, 5000, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic) ==
+           FLIGHT_FEED_WAIT);
+    assert(http.calls == 0);
+}
+
+static void test_fix_snapshot_interleaving(void)
+{
+    flight_feed_fix slot;
+    flight_feed_fix captured;
+    flight_feed_fix latest;
+    flight_feed feed;
+    flight_feed_plan plan;
+    memset(&slot, 0, sizeof slot);
+    flight_feed_fix_publish(&slot, 33448400, -112074000, 1, 25, true, true);
+    flight_feed_fix_read(&slot, &captured);
+    assert(captured.identity == 1);
+    /* Relocation lands while a request captured the previous home is in flight. */
+    flight_feed_fix_publish(&slot, 40639160, -73763940, 2, 50, true, true);
+    flight_feed_fix_read(&slot, &latest);
+    assert(latest.identity == 2);
+    assert(!flight_feed_fix_same(&captured, &latest));
+    assert(captured.lat_e6 != latest.lat_e6);
+    assert(captured.generation != latest.generation);
+    assert(captured.range_nm != latest.range_nm);
+    flight_feed_init(&feed);
+    flight_feed_begin(&feed, 0, DEVICE_NOW, captured.lat_e6 / 1e6, captured.lon_e6 / 1e6,
+                      captured.range_nm, &plan);
+    assert(strstr(plan.url, "33.44840"));
+    assert(strstr(plan.url, "-112.07400"));
+    assert(strstr(plan.url, "/dist/25"));
+    assert(!strstr(plan.url, "40.63916"));
+    /* Publishing the same home again does not mint a new identity. */
+    flight_feed_fix_publish(&slot, 40639160, -73763940, 2, 50, true, true);
+    assert(flight_feed_fix_same(&latest, &slot));
+}
+
 static void test_empty_sky_is_success(void)
 {
     flight_feed feed;
@@ -409,6 +495,9 @@ int main(void)
     test_nearest_and_stale();
     test_cadence_is_provider_poll();
     test_quota_backoff_failover();
+    test_retry_after_starts_at_completion();
+    test_reboot_keeps_quota_and_cooldown();
+    test_fix_snapshot_interleaving();
     test_empty_sky_is_success();
     puts("Aircraft pipeline cadence, staleness, nearest-first, quota and squawk tests passed");
     return 0;
