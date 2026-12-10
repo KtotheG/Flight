@@ -199,8 +199,7 @@ static bool phone_submit(flight_ui_action action, unsigned value, const char *te
 static void save_settings(void)
 {
     if (!settings_open ||
-        nvs_set_u16(settings, "range", range_tenths_nm) != ESP_OK ||
-        nvs_set_u8(settings, "range_v", 1) != ESP_OK ||
+        nvs_set_u16(settings, "range_t10", range_tenths_nm) != ESP_OK ||
         nvs_set_u8(settings, "theme", theme) != ESP_OK ||
         nvs_set_u8(settings, "ring_color", ring_color) != ESP_OK ||
         nvs_set_u8(settings, "photo", photo) != ESP_OK ||
@@ -560,10 +559,9 @@ void app_main(void)
             uint16_t saved_range = 0;
             uint8_t saved_theme = 0, saved_photo = 0;
             uint8_t saved_ring_color = FLIGHT_RING_WHITE;
-            uint8_t range_version = 0;
+
             size_t size = sizeof station;
-            nvs_get_u16(settings, "range", &saved_range);
-            nvs_get_u8(settings, "range_v", &range_version);
+            esp_err_t range_status = nvs_get_u16(settings, "range_t10", &saved_range);
             nvs_get_u8(settings, "theme", &saved_theme);
             nvs_get_u8(settings, "photo", &saved_photo);
             nvs_get_u8(settings, "ring_color", &saved_ring_color);
@@ -575,11 +573,12 @@ void app_main(void)
                     if (!flight_icao_parse(favorites[i], favorites[i])) favorites[i][0] = 0;
                 }
             }
-            if (range_version == 0) {
-                /* Migrate former whole-NM settings before interpreting overlapping values. */
-                if (saved_range == 10 || saved_range == 25 || saved_range == 50 || saved_range == 100)
+            if (range_status == ESP_ERR_NVS_NOT_FOUND) {
+                /* Legacy key is never overwritten: interrupted upgrades cannot mix units. */
+                if (nvs_get_u16(settings, "range", &saved_range) == ESP_OK &&
+                    (saved_range == 10 || saved_range == 25 || saved_range == 50 || saved_range == 100))
                     range_tenths_nm = (unsigned)saved_range * 10;
-            } else {
+            } else if (range_status == ESP_OK) {
                 static const unsigned supported[] = {10,25,50,100,250,300,400,500,1000};
                 for (size_t i = 0; i < sizeof supported / sizeof supported[0]; ++i)
                     if (saved_range == supported[i]) range_tenths_nm = saved_range;
