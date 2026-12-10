@@ -100,6 +100,14 @@ int main(void)
     flight_map map;
     char day_url[512], lights_url[512], key[64];
     float x, y;
+    /* The bound must cover the wider-than-tall viewport as well as the ring. */
+    assert(flight_map_init(&map, 0, 0, 1000));
+    assert(flight_map_traffic_radius_nm(&map) == 198);
+    assert(flight_map_init(&map, 84000000, 179900000, 1000));
+    unsigned polar_radius = flight_map_traffic_radius_nm(&map);
+    assert(polar_radius > 200 && polar_radius < 250);
+    assert(flight_map_init(&map, -84000000, -179900000, 1000));
+    assert(flight_map_traffic_radius_nm(&map) == polar_radius);
     assert(flight_map_init(&map, 40639160, -73763940, 250));
     assert(flight_map_project(&map, 40.63916, -73.76394, &x, &y) && fabsf(x) < 1e-6f &&
            fabsf(y) < 1e-6f);

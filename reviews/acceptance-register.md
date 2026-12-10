@@ -10,8 +10,7 @@ Working branch: codex/integration. Main is release target, not a parallel develo
 | Reliability | Additional ChatGPT / Codex, distinct claims | Component tests reported | Integrated restart, interrupted storage, network loss, memory and sustained operation |
 | Packaging | Chief engineer | PR #6 pending verification | Independent review, CI, reproducible installer and verified BOM |
 | Physical acceptance | Chief engineer | Not tested | Exact hardware, thermal and sustained operation; separate from virtual acceptance |
-
-| Range migration and geometry | Chief engineer | PR8 boot fixture correction 7f21a69; CI pending | Legacy/new key precedence, invalid values, interrupted writes, full visible range coverage |
+| Range migration and geometry | Codex (D6), Grok (acceptance) | PR #8 fixture base `7f21a69`; D6 follow-up adds conservative viewport query and rev3 emulator CI | Exact-head CI and independent review; verify legacy/new key precedence, invalid values and interrupted writes; Mercator ring distance varies with latitude and bearing |
 | Radar and imagery cache | Chief engineer | HOLD, Grok 7577478681 | Coverage/time/attribution, validated bounded cache, night rendering |
 | Routes, alerts, search and photos | Chief engineer | HOLD, Grok 7579391925 | Lawful data, explicit scheduled route label, fresh positioned alerts, search/follow/history, photo attribution and decoder |
 

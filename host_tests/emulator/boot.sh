@@ -80,13 +80,13 @@ for ((boot = 1; boot <= boots; boot++)); do
         --i2c-dev 1:0x5d,width=2,fill=0,reg=0x8140=0x39,reg=0x8141=0x31,reg=0x8142=0x31 \
         >"$scratch/boot.log" 2>&1 || { cat "$scratch/boot.log" >>"$logs"; exit 1; }
     cat "$scratch/boot.log" >>"$logs"
-    rg -F 'Display initialized' "$scratch/boot.log"
-    rg -F 'TouchPad_ID:0x39,0x31,0x31' "$scratch/boot.log"
-    rg -F "UI ready, home=$expected, SD=$sd_state" "$scratch/boot.log"
+    grep -F 'Display initialized' "$scratch/boot.log"
+    grep -F 'TouchPad_ID:0x39,0x31,0x31' "$scratch/boot.log"
+    grep -F "UI ready, home=$expected, SD=$sd_state" "$scratch/boot.log"
     if [[ -n "$display" ]]; then
-        rg -F "Display settings: $display" "$scratch/boot.log"
+        grep -F "Display settings: $display" "$scratch/boot.log"
     fi
-    if rg -e 'Firmware abort|Guru Meditation|ESP_ERROR_CHECK failed' "$scratch/boot.log"; then
+    if grep -E 'Firmware abort|Guru Meditation|ESP_ERROR_CHECK failed' "$scratch/boot.log"; then
         exit 1
     fi
 done

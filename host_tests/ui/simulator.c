@@ -51,10 +51,19 @@ static void dispatch(flight_ui_action action, unsigned value, const char *text, 
     flight_ui_render(sim->ui, &sim->view);
 }
 
+static uint32_t test_tick;
+static bool deterministic_clock;
+
+static uint32_t test_clock(void)
+{
+    return test_tick;
+}
+
 static void pump(void)
 {
     for (int i = 0; i < 4; ++i) {
-        SDL_Delay(12);
+        if (deterministic_clock) test_tick += 12;
+        else SDL_Delay(12);
         lv_timer_handler();
     }
 }
@@ -340,7 +349,13 @@ static void test(simulation *sim)
 int main(int argc, char **argv)
 {
     lv_init();
+    bool testing = argc == 2 && strcmp(argv[1], "--test") == 0;
     lv_sdl_window_create(FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    if (testing) {
+        deterministic_clock = true;
+        test_tick = lv_tick_get();
+        lv_tick_set_cb(test_clock);
+    }
     lv_sdl_mouse_create();
     simulation sim = {.tracks = {{"abcdef", "SIM100", 0, 0}, {"bcdef0", "SIM204", 0, 0}}, .view = {
         .status = "Simulator fixture",
@@ -357,7 +372,7 @@ int main(int argc, char **argv)
     flight_ui_restore(sim.ui, 250, false, 0);
     flight_ui_render(sim.ui, &sim.view);
     pump();
-    if (argc == 2 && strcmp(argv[1], "--test") == 0) {
+    if (testing) {
         test(&sim);
         flight_ui_destroy(sim.ui);
         lv_deinit();

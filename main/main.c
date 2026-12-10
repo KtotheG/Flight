@@ -294,8 +294,7 @@ static void refresh_traffic(const flight_map *map, uint32_t generation,
     if (monotonic < next_aircraft) return;
     next_aircraft = monotonic + TRAFFIC_INTERVAL;
     char url[128];
-    /* adsb.lol requires an integer radius; round outward so no selected-range area is omitted. */
-    unsigned traffic_radius_nm = (range_tenths_nm + 9) / 10;
+    unsigned traffic_radius_nm = flight_map_traffic_radius_nm(map);
     snprintf(url, sizeof url, "https://api.adsb.lol/v2/point/%.6f/%.6f/%u",
              map->latitude_e6 / 1e6, map->longitude_e6 / 1e6, traffic_radius_nm);
     char *body;
