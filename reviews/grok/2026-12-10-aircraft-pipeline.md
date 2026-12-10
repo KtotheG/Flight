@@ -2,8 +2,9 @@
 
 Branch `grok/aircraft-pipeline`, based on `codex/integration` `2fd8fc389e696386488aa8dad4d128c498f4b506`.
 Pipeline commit: `ac459055774cb11c652bdcc3381be8ec431a7649`.
-The commit that records this sentence is the pull-request head. Its full SHA is in the
-pull-request body, because writing that SHA into this file would change it.
+CI below ran on `569465eb79839fc7d0081a128318a11bfbdb5e6d` and was green (11/11) before this paragraph was added.
+Adding the URLs creates a later documentation commit. That commit does not change the feed.
+Its own check runs are whatever the pull-request head shows after this file update.
 This note is host and VM evidence. It is not an emulator run and not a physical-board run.
 
 ## What changed
@@ -112,7 +113,24 @@ mock HTTP callback (no sockets). It checks:
 
 CI wiring: `host_tests/data/run_tests.sh` (called by `.github/workflows/flight-integration.yml`)
 and a new `aircraft` job in `.github/workflows/host-tests.yml`.
-Run URLs belong to the pull request checks. They are not invented here.
+
+GitHub Actions on `569465eb79839fc7d0081a128318a11bfbdb5e6d`, all success. Pull-request runs:
+
+- Flight integration (host data/pipeline tests, LVGL simulator, ESP-IDF 5.4.5 `p4` early and rev3 firmware builds): https://github.com/KtotheG/Flight/actions/runs/48566633499
+  - host job: https://github.com/KtotheG/Flight/actions/runs/48566633499/job/149223068773
+  - p4 (early): https://github.com/KtotheG/Flight/actions/runs/48566633499/job/149223069014
+  - p4 (rev3): https://github.com/KtotheG/Flight/actions/runs/48566633499/job/149223068293
+- Portable core tests, including the new `aircraft` job: https://github.com/KtotheG/Flight/actions/runs/48566633447
+  - aircraft job: https://github.com/KtotheG/Flight/actions/runs/48566633447/job/149223067693
+  - host job: https://github.com/KtotheG/Flight/actions/runs/48566633447/job/149223068421
+- Location storage fault tests: https://github.com/KtotheG/Flight/actions/runs/48566633209
+- Mock NVS adapter: https://github.com/KtotheG/Flight/actions/runs/48566633139
+
+The same SHA also passed the push runs of the three workflows that trigger on push:
+https://github.com/KtotheG/Flight/actions/runs/48566576860,
+https://github.com/KtotheG/Flight/actions/runs/48566577060,
+https://github.com/KtotheG/Flight/actions/runs/48566576738.
+Flight integration does not run on push. These are CI results, not a board run. The rev3 firmware build compiled with `CONFIG_MBEDTLS_HARDWARE_ECC=n`; it did not open a TLS session.
 
 ## Live sustained poll (this VM, not the device)
 
