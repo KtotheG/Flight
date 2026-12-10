@@ -42,11 +42,11 @@ rows = [
 if sys.argv[2] in {"legacy-ui", "saved-ui", "invalid-ui"}:
     rows += ["flight_ui,namespace,,", "theme,data,u8,1", "photo,data,u8,1"]
     if sys.argv[2] == "invalid-ui":
-        rows += ["range,data,u16,75", "ring_color,data,u8,255"]
+        rows += ["range,data,u16,50", "range_t10,data,u16,75", "ring_color,data,u8,255"]
     else:
         rows += ["range,data,u16,50"]
         if sys.argv[2] == "saved-ui":
-            rows += ["ring_color,data,u8,3"]
+            rows += ["ring_color,data,u8,3", "range_t10,data,u16,25"]
 (base / "nvs.csv").write_text("\n".join(rows) + "\n")
 PY
         python "$IDF_PATH/components/nvs_flash/nvs_partition_generator/nvs_partition_gen.py" \
@@ -57,9 +57,9 @@ esac
 python -m esptool --chip esp32p4 merge_bin -o "$flash" @flash_args "${extra[@]}"
 display=
 case "$state" in
-    legacy-ui) display='range=50, mode=photo, theme=1, ring=0' ;;
-    saved-ui) display='range=50, mode=photo, theme=1, ring=3' ;;
-    invalid-ui) display='range=25, mode=photo, theme=1, ring=0' ;;
+    legacy-ui) display='range=50.0 NM, mode=photo, theme=1, ring=0' ;;
+    saved-ui) display='range=2.5 NM, mode=photo, theme=1, ring=3' ;;
+    invalid-ui) display='range=25.0 NM, mode=photo, theme=1, ring=0' ;;
 esac
 rom=()
 if [[ -n "${FLIGHT_EMU_ROM:-}" ]]; then
