@@ -1,6 +1,9 @@
 # Aircraft pipeline evidence — 2026-12-10
 
 Branch `grok/aircraft-pipeline`, based on `codex/integration` `2fd8fc389e696386488aa8dad4d128c498f4b506`.
+Pipeline commit: `ac459055774cb11c652bdcc3381be8ec431a7649`.
+The commit that records this sentence is the pull-request head. Its full SHA is in the
+pull-request body, because writing that SHA into this file would change it.
 This note is host and VM evidence. It is not an emulator run and not a physical-board run.
 
 ## What changed
