@@ -1,3 +1,9 @@
 CONFIG_ESP32P4_SELECTS_REV_LESS_V3=n
 CONFIG_ESP32P4_REV_MIN_300=y
 CONFIG_SPIRAM_SPEED_250M=y
+# Work around IDF 5.4.5 P4 rev3 ECC defect; TLS verification remains enabled.
+# Same one-line change as PR #7 (codex/connectivity-guard @ f08fef56). adsb.fi's
+# leaf certificate is P-256, so the rev3 profile cannot complete that handshake
+# while hardware ECC is on. This branch carries the setting because PR #7 is not
+# merged into codex/integration.
+CONFIG_MBEDTLS_HARDWARE_ECC=n

@@ -5,10 +5,12 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "flight_data.h"
+#include "flight_feed.h"
 #include "flight_map.h"
 #include "flight_ui.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "network.h"
 #include "phone.h"
 #include "nvs_flash.h"
@@ -28,9 +30,10 @@ _Static_assert(FLIGHT_MAP_WIDTH == FLIGHT_UI_WIDTH && FLIGHT_MAP_HEIGHT == FLIGH
                "Map imagery and the display must have the same dimensions");
 _Static_assert(BSP_LCD_H_RES == FLIGHT_UI_WIDTH && BSP_LCD_V_RES == FLIGHT_UI_HEIGHT,
                "Wrong display BSP");
+_Static_assert(FLIGHT_AIRCRAFT_LIMIT == FLIGHT_UI_TRACKS,
+               "Aircraft cap and marker cap differ");
 
 #define CACHE_DIR BSP_SD_MOUNT_POINT "/flight"
-#define TRAFFIC_INTERVAL 180
 #define WX_INTERVAL 300
 #define IMG_RETRY_INTERVAL 300
 
@@ -60,14 +63,25 @@ static int64_t next_nearest, phone_expires;
 static char phone_url[64];
 static char selected[7];
 static flight_report_type weather_type;
-static flight_traffic traffic;
 static flight_weather reports[FLIGHT_REPORT_TYPES];
 static char catalog_station[5];
 static flight_report_type catalog_type = FLIGHT_REPORT_TYPES;
-static int64_t next_aircraft, next_weather[FLIGHT_REPORT_TYPES], next_map;
+static int64_t next_weather[FLIGHT_REPORT_TYPES], next_map;
 static int64_t next_catalog, catalog_expires, relay_backoff;
-static uint32_t traffic_generation;
-static unsigned traffic_range;
+static SemaphoreHandle_t traffic_lock;
+static flight_traffic traffic_published;
+static uint32_t traffic_published_generation;
+static unsigned traffic_published_range;
+static flight_feed_quota traffic_quota;
+static atomic_bool traffic_quota_ready;
+static atomic_bool traffic_quota_dirty;
+static atomic_bool traffic_located;
+static atomic_bool traffic_online;
+static atomic_bool traffic_expedite;
+static atomic_int traffic_lat_e6;
+static atomic_int traffic_lon_e6;
+static atomic_uint traffic_generation_in;
+static atomic_uint traffic_range_in;
 static char image_sources[2][128];
 static char notice[64];
 static const char *const report_names[] = {"METAR", "TAF", "ATIS", "ASOS", "AWOS"};
@@ -214,6 +228,7 @@ static void handle_command(const command *cmd)
     case FLIGHT_UI_RANGE:
         range_nm = cmd->value;
         next_map = 0;
+        atomic_store(&traffic_expedite, true);
         save_settings();
         break;
     case FLIGHT_UI_MODE:
@@ -273,6 +288,7 @@ static void handle_command(const command *cmd)
         if (result == CORE_FIX_SETUP_DONE || result == CORE_FIX_RELOCATED) {
             next_map = next_nearest = 0;
             nearest[0] = 0;
+            atomic_store(&traffic_expedite, true);
         }
         if (home.needs_reload) core_loc_reload(&home);
         snprintf(notice, sizeof notice, "Home: %s", core_fix_result_name(result));
@@ -287,25 +303,100 @@ static void handle_command(const command *cmd)
     }
 }
 
-static void refresh_traffic(const flight_map *map, uint32_t generation,
-                            int64_t monotonic, int64_t now)
+static int device_http(const flight_http_request *request, flight_http_response *response, void *context)
 {
-    if (monotonic < next_aircraft) return;
-    next_aircraft = monotonic + TRAFFIC_INTERVAL;
-    char url[128];
-    snprintf(url, sizeof url, "https://api.adsb.lol/v2/point/%.6f/%.6f/%u",
-             map->latitude_e6 / 1e6, map->longitude_e6 / 1e6, range_nm);
-    char *body;
-    size_t length;
-    int status = flight_https_text(url, NULL, &body, &length);
-    if (status == 429) next_aircraft = monotonic + 900;
-    if (status != 200 || flight_traffic_parse(&traffic, body, length, now) == FLIGHT_PARSE_INVALID)
-        traffic.refresh_failed = true;
-    else {
-        traffic_generation = generation;
-        traffic_range = range_nm;
+    flight_http_result info = {.retry_after_s = -1};
+    char *body = NULL;
+    size_t length = 0;
+    int status;
+    (void)context;
+    status = flight_https_exchange(request->url, NULL, request->timeout_ms, &body, &length, &info);
+    response->status = status;
+    response->timed_out = info.timed_out;
+    response->retry_after_s = info.retry_after_s;
+    response->body = body;
+    response->length = length;
+    response->owns_body = body != NULL;
+    return 0;
+}
+
+/* Blocking HTTPS stays on this task. The UI task only copies the snapshot. */
+static void traffic_task(void *arg)
+{
+    flight_feed feed;
+    static flight_traffic parsed;
+    uint32_t seen_generation = 0;
+    unsigned seen_range = 0;
+    (void)arg;
+    flight_feed_init(&feed);
+    flight_feed_seed(&feed, (uint32_t)esp_timer_get_time() | 1u);
+    if (atomic_load(&traffic_quota_ready))
+        flight_feed_import_quota(&feed, &traffic_quota, time(NULL));
+    for (;;) {
+        int64_t mono_ms = esp_timer_get_time() / 1000;
+        int lat_e6, lon_e6;
+        unsigned range;
+        uint32_t generation;
+        flight_feed_plan plan;
+        flight_feed_class result;
+        bool same_view;
+        if (!atomic_load(&traffic_located) || !atomic_load(&traffic_online)) {
+            vTaskDelay(pdMS_TO_TICKS(200));
+            continue;
+        }
+        lat_e6 = atomic_load(&traffic_lat_e6);
+        lon_e6 = atomic_load(&traffic_lon_e6);
+        range = (unsigned)atomic_load(&traffic_range_in);
+        generation = atomic_load(&traffic_generation_in);
+        if (generation != seen_generation || range != seen_range ||
+            atomic_exchange(&traffic_expedite, false))
+            flight_feed_expedite(&feed);
+        seen_generation = generation;
+        seen_range = range;
+        result = flight_feed_poll(&feed, mono_ms, time(NULL), lat_e6 / 1e6, lon_e6 / 1e6, range,
+                                  device_http, NULL, &plan, &parsed);
+        if (result == FLIGHT_FEED_WAIT) {
+            int64_t wait_ms = plan.ready_at_ms - mono_ms;
+            if (wait_ms < 100) wait_ms = 100;
+            if (wait_ms > 400) wait_ms = 400;
+            vTaskDelay(pdMS_TO_TICKS((int)wait_ms));
+            continue;
+        }
+        same_view = atomic_load(&traffic_generation_in) == generation &&
+                    (unsigned)atomic_load(&traffic_range_in) == range;
+        if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
+            if (result == FLIGHT_FEED_OK && same_view) {
+                flight_traffic_expire(&parsed, time(NULL), FLIGHT_POSITION_STALE_S);
+                traffic_published = parsed;
+                traffic_published.refresh_failed = false;
+                traffic_published_generation = generation;
+                traffic_published_range = range;
+            } else if (result != FLIGHT_FEED_OK) {
+                traffic_published.refresh_failed = true;
+                ESP_LOGW("flight", "aircraft provider %s failed http=%d class=%d",
+                         flight_provider_name(plan.provider), feed.last_status, (int)result);
+            }
+            if (plan.provider == FLIGHT_PROV_ADSB_LOL) {
+                flight_feed_export_quota(&feed, &traffic_quota);
+                atomic_store(&traffic_quota_dirty, true);
+            }
+            xSemaphoreGive(traffic_lock);
+        }
     }
-    free(body);
+}
+
+static const char *emergency_label(flight_emergency emergency)
+{
+    switch (emergency) {
+    case FLIGHT_EMERGENCY_GENERAL: return "general";
+    case FLIGHT_EMERGENCY_LIFEGUARD: return "lifeguard";
+    case FLIGHT_EMERGENCY_MINFUEL: return "minfuel";
+    case FLIGHT_EMERGENCY_NORDO: return "nordo";
+    case FLIGHT_EMERGENCY_UNLAWFUL: return "unlawful";
+    case FLIGHT_EMERGENCY_DOWNED: return "downed";
+    case FLIGHT_EMERGENCY_RESERVED: return "reserved";
+    default: return NULL;
+    }
 }
 
 static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
@@ -448,7 +539,11 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
 {
     static flight_ui_track tracks[FLIGHT_UI_TRACKS];
     static char weather[FLIGHT_REPORT_CAPACITY + 240];
-    char location[80], aircraft_status[128];
+    static flight_traffic shown;
+    static uint32_t shown_generation;
+    static unsigned shown_range;
+    static bool shown_valid;
+    char location[80], aircraft_status[320];
     char status[100];
     bool online = flight_wifi_online();
     if (map)
@@ -461,16 +556,36 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
              notice[0] ? " | " : "", notice);
 
     unsigned count = 0;
-    flight_availability traffic_state = flight_traffic_status(&traffic, now);
-    if (map && traffic_state != FLIGHT_UNAVAILABLE && traffic_generation == generation) {
-        int64_t age = now >= traffic.fetched_at ? now - traffic.fetched_at : 0;
-        snprintf(aircraft_status, sizeof aircraft_status,
-                 "adsb.lol | %" PRId64 "s ago%s%s\n%zu positions%s", age,
-                 traffic_state == FLIGHT_STALE || !online || traffic_range != range_nm ? " | stale" : "",
-                 traffic.truncated ? " | capped" : "", traffic.count,
-                 traffic_range != range_nm ? " (previous range)" : "");
-        for (size_t i = 0; i < traffic.count && count < FLIGHT_UI_TRACKS; ++i) {
-            const flight_aircraft *a = &traffic.aircraft[i];
+    if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
+        shown = traffic_published;
+        shown_generation = traffic_published_generation;
+        shown_range = traffic_published_range;
+        shown_valid = true;
+        xSemaphoreGive(traffic_lock);
+    }
+    flight_traffic_expire(&shown, now, FLIGHT_POSITION_STALE_S);
+    flight_availability traffic_state = flight_traffic_status(&shown, now);
+    if (map && shown_valid && traffic_state != FLIGHT_UNAVAILABLE && shown_generation == generation) {
+        double oldest = 0;
+        const char *credit = flight_provider_credit_url(shown.provider);
+        const char *provider = shown.provider[0] ? shown.provider : "aircraft feed";
+        bool stale = traffic_state == FLIGHT_STALE || !online || shown_range != range_nm;
+        for (size_t i = 0; i < shown.count; ++i) {
+            double age = flight_aircraft_position_age_s(&shown, &shown.aircraft[i], now);
+            if (age > oldest) oldest = age;
+        }
+        if (shown.count == 0)
+            snprintf(aircraft_status, sizeof aircraft_status, "%s | no fresh positions%s\n%s",
+                     provider, stale ? " | stale" : "", credit);
+        else
+            snprintf(aircraft_status, sizeof aircraft_status,
+                     "%s | oldest position %" PRId64 "s%s%s\n%zu positions%s\n%s",
+                     provider, (int64_t)ceil(oldest), stale ? " | stale" : "",
+                     shown.truncated ? " | capped" : "", shown.count,
+                     shown_range != range_nm ? " (previous range)" : "", credit);
+        for (size_t i = 0; i < shown.count && count < FLIGHT_UI_TRACKS; ++i) {
+            const flight_aircraft *a = &shown.aircraft[i];
+            const char *emergency = emergency_label(a->emergency);
             float east, north;
             if (!flight_map_project(map, a->latitude, a->longitude, &east, &north)) continue;
             tracks[count++] = (flight_ui_track){a->hex, a->callsign[0] ? a->callsign : a->hex, east, north};
@@ -483,6 +598,13 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
                     snprintf(aircraft_status + used, sizeof aircraft_status - used,
                              "\n%s | %s", tracks[count - 1].label,
                              a->on_ground ? "On ground" : "Altitude unavailable");
+                used = strlen(aircraft_status);
+                if (a->squawk[0] || emergency || a->military)
+                    snprintf(aircraft_status + used, sizeof aircraft_status - used,
+                             "%s%s%s%s%s",
+                             a->squawk[0] ? " | squawk " : "", a->squawk,
+                             emergency ? " | " : "", emergency ? emergency : "",
+                             a->military ? " | military" : "");
             }
         }
     } else {
@@ -571,6 +693,12 @@ void app_main(void)
             }
             if (saved_range == 10 || saved_range == 25 || saved_range == 50 || saved_range == 100)
                 range_nm = saved_range;
+            {
+                size_t quota_bytes = sizeof traffic_quota;
+                if (nvs_get_blob(settings, "ac_quota", &traffic_quota, &quota_bytes) == ESP_OK &&
+                    quota_bytes == sizeof traffic_quota)
+                    atomic_store(&traffic_quota_ready, true);
+            }
             theme = !!saved_theme;
             if (saved_ring_color < FLIGHT_RING_COLOR_COUNT) ring_color = saved_ring_color;
             photo = !!saved_photo;
@@ -598,6 +726,10 @@ void app_main(void)
              range_nm, photo ? "photo" : "radar", theme, ring_color);
     if (xTaskCreate(start_wifi, "flight_wifi", 6144, NULL, 4, NULL) != pdPASS)
         ESP_LOGW("flight", "Could not start Wi-Fi task");
+    traffic_lock = xSemaphoreCreateMutex();
+    if (!traffic_lock ||
+        xTaskCreate(traffic_task, "flight_traffic", 20480, NULL, 3, NULL) != pdPASS)
+        ESP_LOGW("flight", "Could not start aircraft feed");
 
     uint32_t last_generation = 0;
     unsigned last_range = 0;
@@ -623,12 +755,27 @@ void app_main(void)
             last_range = range_nm;
         }
         draw(located ? &map : NULL, generation, now);
+        atomic_store(&traffic_located, located);
+        atomic_store(&traffic_online, online);
+        if (located) {
+            atomic_store(&traffic_lat_e6, home.home.lat_e6);
+            atomic_store(&traffic_lon_e6, home.home.lon_e6);
+            atomic_store(&traffic_generation_in, generation);
+            atomic_store(&traffic_range_in, range_nm);
+        }
+        if (atomic_load(&traffic_quota_dirty) && traffic_lock &&
+            xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
+            flight_feed_quota quota_copy = traffic_quota;
+            atomic_store(&traffic_quota_dirty, false);
+            xSemaphoreGive(traffic_lock);
+            if (settings_open &&
+                (nvs_set_blob(settings, "ac_quota", &quota_copy, sizeof quota_copy) != ESP_OK ||
+                 nvs_commit(settings) != ESP_OK))
+                atomic_store(&traffic_quota_dirty, true);
+        }
         if (located) refresh_map(&map, monotonic, online);
         if (online) {
-            if (located) {
-                refresh_traffic(&map, generation, monotonic, now);
-                refresh_nearest(saved, monotonic, now);
-            }
+            if (located) refresh_nearest(saved, monotonic, now);
             refresh_weather(monotonic, now);
         }
     }

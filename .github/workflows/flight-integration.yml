@@ -24,7 +24,8 @@ jobs:
       - run: git clone --depth 1 --branch v9.3.0 https://github.com/lvgl/lvgl.git "$RUNNER_TEMP/lvgl"
       - run: git clone --depth 1 --branch v1.7.19 https://github.com/DaveGamble/cJSON.git "$RUNNER_TEMP/cjson"
       - run: bash host_tests/core/run_tests.sh
-      - run: CJSON_DIR="$RUNNER_TEMP/cjson" bash host_tests/data/run_tests.sh
+      - name: Host data, map, and aircraft pipeline tests
+        run: CJSON_DIR="$RUNNER_TEMP/cjson" bash host_tests/data/run_tests.sh
       - run: CJSON_DIR="$RUNNER_TEMP/cjson" bash host_tests/phone/run_tests.sh
       - run: cmake -S host_tests/ui -B build/simulator -DLVGL_DIR="$RUNNER_TEMP/lvgl"
       - run: cmake --build build/simulator --parallel

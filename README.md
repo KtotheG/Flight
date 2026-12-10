@@ -34,9 +34,23 @@ ctest --test-dir build/sim --output-on-failure
 python3 hardware/thermal.py
 ```
 
-The aircraft provider is adsb.lol, at a nominal three-minute polling interval
-to stay within the published 500 requests/day/IP allowance for a single device.
-The device backs off on HTTP 429 and displays age and stale status. Airport
+Aircraft positions come from [adsb.fi](https://adsb.fi) open data
+([terms](https://github.com/adsbfi/opendata/blob/main/README.md): personal,
+non-commercial, cite adsb.fi, public endpoints limited to 1 request/second).
+The feed asks `https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{nm}`
+every 4 seconds from a worker task, so the touch UI does not wait on the
+request. Each aircraft's age is readsb `seen_pos` measured from the provider's
+`now`, plus time since that snapshot arrived. Positions older than 60 seconds
+are removed. When more than 64 aircraft are in view, the nearest 64 to the
+saved home are kept. If adsb.fi fails, the same task falls back to
+[adsb.lol](https://www.adsb.lol) keyless access
+([500 requests/day/IP](https://www.adsb.lol/docs/open-data/free-adsb-api),
+ODbL 1.0, `Retry-After` on HTTP 429) and stops for the rest of that UTC day
+at the cap. The daily counter is stored in NVS. adsb.fi is used again as soon
+as its backoff ends. Squawk, emergency status and the readsb `dbFlags`
+military bit are parsed for a later alert; a record is alert-eligible only
+while it has a position younger than 30 seconds. `ownOp` is not shown: on
+adsb.fi it is the registered owner, not the operator. Airport
 METAR and TAF come from AviationWeather.gov. D-ATIS uses ATIS Relay's public MCP allowance. The app labels its capture
 time as provider-observed and displays FAA SWIM's operational-use notice.
 ASOS and AWOS use IEM's NOAA MADIS high-frequency feed only after a station
