@@ -347,7 +347,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     if (!ui) return NULL;
     ui->dispatch = dispatch;
     ui->context = context;
-    ui->range_index = 1;
+    ui->range_index = 4;
     ui->root = panel(screen, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
     lv_obj_set_style_bg_color(ui->root, lv_color_hex(0xe8eef0), 0);
 
