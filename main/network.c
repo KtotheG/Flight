@@ -1,4 +1,6 @@
 #include "network.h"
+#include "flight_cache.h"
+#include <errno.h>
 
 #include "esp_crt_bundle.h"
 #include "esp_event.h"
@@ -14,7 +16,6 @@
 #include <unistd.h>
 
 #define MAX_TEXT (256U * 1024U)
-#define MAX_IMAGE (2U * 1024U * 1024U)
 
 static atomic_bool online;
 static atomic_bool configured;
@@ -143,23 +144,23 @@ bool flight_https_image(const char *url, const char *path, bool png)
     FILE *file = status == 200 ? fopen(temp, "wb") : NULL;
     if (file) {
         unsigned char buffer[2048];
-        unsigned char signature[8];
         int count;
         size_t bytes = 0;
         while ((count = esp_http_client_read(client, (char *)buffer, sizeof buffer)) > 0) {
-            for (int i = 0; i < count && bytes + i < sizeof signature; ++i)
-                signature[bytes + i] = buffer[i];
             bytes += count;
-            if (bytes > MAX_IMAGE || fwrite(buffer, 1, count, file) != count) break;
+            if (bytes > FLIGHT_IMAGE_LIMIT || fwrite(buffer, 1, count, file) != count) break;
         }
-        static const unsigned char png_signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
-        ok = count == 0 && bytes > sizeof signature && bytes <= MAX_IMAGE &&
-             esp_http_client_is_complete_data_received(client) &&
-             (png ? memcmp(signature, png_signature, sizeof signature) == 0 :
-                    signature[0] == 0xff && signature[1] == 0xd8 && signature[2] == 0xff);
+        ok = count == 0 && bytes > 0 && bytes <= FLIGHT_IMAGE_LIMIT &&
+             esp_http_client_is_complete_data_received(client);
         bool durable = fflush(file) == 0 && fsync(fileno(file)) == 0;
         if (fclose(file) != 0 || !durable) ok = false;
-        ok = ok && rename(temp, path) == 0;
+        ok = ok && flight_cache_inspect(temp, png) == FLIGHT_CACHE_FRAMED;
+        if (ok && rename(temp, path) != 0) {
+            /* FatFS does not replace an existing destination. Only discard
+             * known bad cache data after the replacement is durable. */
+            ok = errno == EEXIST && flight_cache_inspect(path, png) == FLIGHT_CACHE_INVALID &&
+                 unlink(path) == 0 && rename(temp, path) == 0;
+        }
         if (!ok) unlink(temp);
     }
     esp_http_client_cleanup(client);
