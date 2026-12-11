@@ -25,3 +25,29 @@ class Selector(unittest.TestCase):
     def test_separate_owner(self):
         row = record(body='FLIGHT/1 ASSIGN D8-A CHATGPT D8_CAPTURE')
         self.assertEqual(next(assignments([row]))['branch'], 'chatgpt/d8-capture')
+
+
+class Claims(unittest.TestCase):
+    def test_restart_and_relabel(self):
+        import tempfile
+        import sqlite3
+        from ledger import claim
+        with tempfile.TemporaryDirectory() as directory:
+            path = directory + '/ledger.db'
+            for first in (True, False):
+                db = sqlite3.connect(path)
+                try:
+                    self.assertEqual(bool(claim(db, [record()], 'CODEX',
+                                                'codex/p0-flight-queue', 'P0-A')), first)
+                    alias = record(id=4, body='FLIGHT/1 ASSIGN P0-X CODEX QUEUE_SELECT')
+                    self.assertIsNone(claim(db, [alias], 'CODEX', 'codex/p0-flight-queue', 'P0-X'))
+                finally:
+                    db.close()
+
+    def test_branch_and_role(self):
+        import sqlite3
+        from ledger import claim
+        db = sqlite3.connect(':memory:')
+        self.assertIsNone(claim(db, [record()], 'CODEX', 'main', 'P0-A'))
+        self.assertIsNone(claim(db, [record()], 'CHATGPT', 'codex/p0-flight-queue', 'P0-A'))
+        db.close()
