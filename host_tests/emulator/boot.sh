@@ -75,10 +75,10 @@ fi
 : >"$logs"
 for ((boot = 1; boot <= boots; boot++)); do
     printf 'Boot %s/%s, fixture %s\n' "$boot" "$boots" "$state" | tee -a "$logs"
-    # Allow for runner contention while keeping the same ESP-EMU run
-    # duration and all device assertions. Bound hangs even if TERM is ignored.
+    # Use the same explicit user backend as the hosted C6 test. Check
+    # emulator timers more frequently without changing the 8s device run.
     started=$SECONDS
-    timeout --verbose --kill-after=5s 90s "$ESP_EMU" --chip esp32p4 --firmware "$flash" --elf airspace_personal.elf \
+    timeout --verbose --kill-after=5s 25s "$ESP_EMU" --net user --batch-size 5000 --chip esp32p4 --firmware "$flash" --elf airspace_personal.elf \
         "${rom[@]}" "${sd[@]}" --timeout 8s \
         --i2c-dev 1:0x5d,width=2,fill=0,reg=0x8140=0x39,reg=0x8141=0x31,reg=0x8142=0x31 \
         >"$scratch/boot.log" 2>&1 || {
