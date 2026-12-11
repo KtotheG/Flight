@@ -1,5 +1,4 @@
 """Independent process contention and crash-boundary tests for the queue ledger."""
-import json
 import multiprocessing as mp
 import os
 import sqlite3
@@ -32,15 +31,24 @@ def worker(path, row, ticket, gate, results, operation):
         results.put(('error', repr(exc)))
 
 
+class CrashAfterInsert(sqlite3.Connection):
+    """Interrupt the actual claim INSERT, before its context can commit."""
+
+    def execute(self, sql, parameters=()):
+        cursor = super().execute(sql, parameters)
+        if sql.lstrip().upper().startswith('INSERT OR IGNORE INTO CLAIMS'):
+            os._exit(73 if cursor.rowcount == 1 and self.in_transaction else 74)
+        return cursor
+
+
 def crash_worker(path, committed):
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, factory=sqlite3.Connection if committed
+                         else CrashAfterInsert)
     if committed:
         job = claim(db, [event()], 'CODEX', BRANCH, 'P0-A')
         os._exit(71 if job else 72)
-    db.execute('BEGIN IMMEDIATE')
-    db.execute('INSERT INTO claims VALUES (?, ?, ?, ?)',
-               ('P0-A', 1, 'QUEUE_SELECT', json.dumps({'ticket': 'P0-A'})))
-    os._exit(73)
+    claim(db, [event()], 'CODEX', BRANCH, 'P0-A')
+    os._exit(75)  # The expected interruption was not reached.
 
 
 class Contention(unittest.TestCase):
@@ -91,6 +99,13 @@ class Contention(unittest.TestCase):
         self.assertEqual(len(winners), 1)
         job = winners[0]
         self.assertEqual(self.rows(), [(job['ticket'], job['comment'], job['package'])])
+        with sqlite3.connect(self.path) as db:
+            self.assertTrue(complete(db, 'CODEX', BRANCH, job['ticket'], 'a' * 40))
+        with sqlite3.connect(self.path) as db:
+            self.assertIsNone(claim(db, [event('P0-Z', ident=99)],
+                                    'CODEX', BRANCH, 'P0-Z'))
+            self.assertIsNotNone(claim(db, [event('P0-Y', 'QUEUE_CLAIM', 100)],
+                                       'CODEX', BRANCH, 'P0-Y'))
 
     def run_crash(self, committed, expected):
         process = self.ctx.Process(target=crash_worker, args=(self.path, committed))
@@ -112,10 +127,8 @@ class Contention(unittest.TestCase):
 
     def test_crash_before_commit_rolls_back(self):
         with sqlite3.connect(self.path) as db:
-            self.assertIsNone(claim(db, [], 'CODEX', BRANCH, 'P0-A'))
-            db.execute('CREATE TABLE claims (ticket TEXT PRIMARY KEY, '
-                       'comment INTEGER UNIQUE NOT NULL, package TEXT UNIQUE NOT NULL, '
-                       'payload TEXT NOT NULL)')
+            from ledger import prepare
+            prepare(db)
         self.run_crash(False, 73)
         self.assertEqual(self.rows(), [])
         with sqlite3.connect(self.path) as db:
