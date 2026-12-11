@@ -1,0 +1,27 @@
+import unittest
+from selector import ISSUE, OWNER_ID, assignments
+
+
+def record(**changes):
+    return dict(dict(id=1, issue_url=ISSUE, user={'id': OWNER_ID}, created_at='t',
+                     updated_at='t', body='FLIGHT/1 ASSIGN P0-A CODEX QUEUE_SELECT'), **changes)
+
+
+class Selector(unittest.TestCase):
+    def test_first_valid_wins_across_pages(self):
+        jobs = list(assignments([record(id=3), record(), record(id=2)]))
+        self.assertEqual([job['comment'] for job in jobs], [1])
+        self.assertEqual(jobs[0]['branch'], 'codex/p0-flight-queue')
+
+    def test_source(self):
+        for row in [record(user={'id': 2}), record(issue_url=ISSUE+'0'), record(updated_at='u')]:
+            self.assertFalse(list(assignments([row])))
+
+    def test_fields(self):
+        for value in ['P0-A CODEX QUEUE_SELECT\nls', '../x CODEX QUEUE_SELECT',
+                      'P0-A CHATGPT QUEUE_SELECT', 'A-B CODEX MAIN', 'A-B CODEX QUEUE_SELECT;']:
+            self.assertFalse(list(assignments([record(body='FLIGHT/1 ASSIGN '+value)])))
+
+    def test_separate_owner(self):
+        row = record(body='FLIGHT/1 ASSIGN D8-A CHATGPT D8_CAPTURE')
+        self.assertEqual(next(assignments([row]))['branch'], 'chatgpt/d8-capture')
