@@ -35,6 +35,7 @@ class PackageTests(unittest.TestCase):
             else:
                 header = bytearray(24)
                 header[0], header[1], header[3], header[12], header[23] = 233, 1, 95, 18, 1
+                struct.pack_into("<HH", header, 15, 1, 199)
                 segment = b"P\0\0\0" if dest == "bootloader.bin" else bytes.fromhex("3254cdab")
                 checksum = 0xef
                 for byte in segment:
@@ -43,9 +44,23 @@ class PackageTests(unittest.TestCase):
                 path.write_bytes(image + hashlib.sha256(image).digest())
         (self.build / "config").mkdir()
         (self.build / "config/sdkconfig.json").write_text(json.dumps({
+            "IDF_TARGET": "esp32p4", "ESP32P4_REV_MIN_FULL": 1, "ESP32P4_REV_MAX_FULL": 199,
             "BOOTLOADER_OFFSET_IN_FLASH": 8192, "PARTITION_TABLE_OFFSET": 32768,
             "PARTITION_TABLE_FILENAME": "partitions.csv", "ESPTOOLPY_FLASHSIZE": "32MB"}))
         self.write_flash()
+
+    def test_mixed_revision_with_valid_hash(self):
+        for offset in (0x2000, 0x10000):
+            with self.subTest(offset=offset):
+                path = self.build / FILES[offset][0]
+                good = path.read_bytes()
+                image = bytearray(good[:-32])
+                struct.pack_into("<HH", image, 15, 300, 399)
+                path.write_bytes(image + hashlib.sha256(image).digest())
+                with self.assertRaisesRegex(ValueError, "revision range"):
+                    package(self.build, self.output)
+                self.assertFalse(self.output.exists())
+                path.write_bytes(good)
 
     def test_corrupt_payloads(self):
         for source, dest in FILES.values():

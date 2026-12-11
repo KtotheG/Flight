@@ -31,3 +31,8 @@ No acceptance row closes from this rehearsal.
 | Connectivity | Host production callback with simulated disconnect and lost-IP inputs. Prior #25 probe only tested standalone networking. | Full application DHCP through live content, LAN controls and recovery |
 | Installation | Generated 32 MiB layout and checksummed images checked against expected table. See D12f evidence. | Clean rebuild comparison, independent validation and physical install |
 | Persistence | #12 legacy-ui rev3 CI timed out twice, last job 150368070627 | Resolve remote failure and verify combined migrations on both profiles |
+
+[Combined evidence and open boundaries](chatgpt/2026-12-11-combined-flight.md).
+Simulated full-app DHCP observed. Live HTTPS passed in the separate probe.
+Early clean builds matched locally with the reproducibility setting. Retain
+all independent review, CI, live application and physical acceptance holds.
