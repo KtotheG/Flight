@@ -58,7 +58,10 @@ typedef enum {
     FLIGHT_FEED_HTTP_OTHER,
     FLIGHT_FEED_TIMEOUT,
     FLIGHT_FEED_TRANSPORT,
-    FLIGHT_FEED_PARSE
+    FLIGHT_FEED_PARSE,
+    /* Durable quota or cooldown commit failed. No request was sent, or the
+       next request is held until a later commit succeeds. */
+    FLIGHT_FEED_COMMIT_FAILED
 } flight_feed_class;
 
 typedef enum {
@@ -80,6 +83,12 @@ typedef struct {
     int last_status;
     flight_feed_class last_class;
     flight_provider_id last_provider;
+    /* A cooldown or reservation was observed and is not on disk yet. */
+    bool durable_pending;
+    bool have_committed;
+    int committed_lol_requests;
+    int64_t committed_quota_day;
+    int64_t committed_cooldown_s[FLIGHT_PROV_COUNT];
 } flight_feed;
 
 typedef struct {
@@ -89,6 +98,8 @@ typedef struct {
     int64_t ready_at_ms;
     int64_t started_ms;
     int timeout_ms;
+    /* Set when the adsb.lol counter was incremented before HTTP. observe must not count it again. */
+    bool metered_reserved;
 } flight_feed_plan;
 
 typedef struct {
@@ -114,8 +125,11 @@ typedef struct {
     char *body;
     size_t length;
     bool owns_body;
-    /* Time the mocked or real transport took. Cooldowns start when this ends. */
+    /* Monotonic time the transport took. Scheduling uses this. */
     int64_t elapsed_ms;
+    /* Wall clock when the response completed. 0 if the caller does not know it.
+       Fetched timestamps use this value and do not round elapsed_ms up to the next second. */
+    int64_t completed_unix_s;
 } flight_http_response;
 
 typedef int (*flight_http_fn)(const flight_http_request *request, flight_http_response *response,
@@ -128,6 +142,10 @@ typedef struct {
     int32_t requests[FLIGHT_PROV_COUNT];
     int64_t cooldown_until_s[FLIGHT_PROV_COUNT];
 } flight_feed_quota;
+
+/* Persist the quota blob before a metered send or before another request is allowed.
+   Return false when the store did not commit. */
+typedef bool (*flight_feed_commit_fn)(const flight_feed_quota *blob, void *context);
 
 /* One home/range view. identity changes only when lat, lon, generation,
    range or located changes, so a reader cannot pair an old latitude with a
@@ -169,6 +187,19 @@ flight_feed_class flight_feed_poll(flight_feed *feed, int64_t mono_ms, int64_t d
                                    double latitude, double longitude, unsigned range_nm,
                                    flight_http_fn http, void *context, flight_feed_plan *plan,
                                    flight_traffic *out);
+/* Same as flight_feed_poll, but commits a metered adsb.lol reservation before HTTP
+   and commits an observed cooldown before a later request may start. A false commit
+   does not send, and holds the next request until a commit succeeds. */
+flight_feed_class flight_feed_poll_committed(flight_feed *feed, int64_t mono_ms, int64_t device_now_s,
+                                             double latitude, double longitude, unsigned range_nm,
+                                             flight_http_fn http, void *http_context,
+                                             flight_feed_commit_fn commit, void *commit_context,
+                                             flight_feed_plan *plan, flight_traffic *out);
+/* Increments the adsb.lol counter for a fallback fetch and writes the blob that
+   must be committed before the request is sent. False when plan is not that fetch. */
+bool flight_feed_reserve_metered(flight_feed *feed, flight_feed_plan *plan, flight_feed_quota *out);
+/* Undoes flight_feed_reserve_metered when the commit did not land. */
+void flight_feed_release_metered(flight_feed *feed, flight_feed_plan *plan);
 
 const char *flight_provider_name(flight_provider_id provider);
 const char *flight_provider_credit_url(const char *provider);

@@ -366,7 +366,7 @@ flight_feed_class flight_feed_observe(flight_feed *feed, const flight_feed_plan 
         return FLIGHT_FEED_TRANSPORT;
     provider = plan->provider;
     note_day(feed, response->device_now_s);
-    if (feed->requests_today[provider] < 1000000000)
+    if (!plan->metered_reserved && feed->requests_today[provider] < 1000000000)
         feed->requests_today[provider]++;
 
     if (response->timed_out)
@@ -420,32 +420,88 @@ flight_feed_class flight_feed_observe(flight_feed *feed, const flight_feed_plan 
     return class;
 }
 
-flight_feed_class flight_feed_poll(flight_feed *feed, int64_t mono_ms, int64_t device_now_s,
-                                   double latitude, double longitude, unsigned range_nm,
-                                   flight_http_fn http, void *context, flight_feed_plan *plan,
-                                   flight_traffic *out)
+static void remember_commit(flight_feed *feed, const flight_feed_quota *blob)
+{
+    feed->have_committed = true;
+    feed->durable_pending = false;
+    feed->committed_lol_requests = blob->requests[FLIGHT_PROV_ADSB_LOL];
+    feed->committed_quota_day = blob->quota_day;
+    feed->committed_cooldown_s[FLIGHT_PROV_ADSB_FI] = blob->cooldown_until_s[FLIGHT_PROV_ADSB_FI];
+    feed->committed_cooldown_s[FLIGHT_PROV_ADSB_LOL] = blob->cooldown_until_s[FLIGHT_PROV_ADSB_LOL];
+}
+
+static bool quota_commit_changed(const flight_feed *feed, const flight_feed_quota *blob)
+{
+    if (blob->requests[FLIGHT_PROV_ADSB_LOL] != feed->committed_lol_requests) return true;
+    if (blob->cooldown_until_s[FLIGHT_PROV_ADSB_FI] != feed->committed_cooldown_s[FLIGHT_PROV_ADSB_FI])
+        return true;
+    if (blob->cooldown_until_s[FLIGHT_PROV_ADSB_LOL] != feed->committed_cooldown_s[FLIGHT_PROV_ADSB_LOL])
+        return true;
+    return feed->have_committed && blob->quota_day != feed->committed_quota_day;
+}
+
+bool flight_feed_reserve_metered(flight_feed *feed, flight_feed_plan *plan, flight_feed_quota *out)
+{
+    if (!feed || !plan || !out || plan->action != FLIGHT_FEED_PLAN_FETCH ||
+        plan->provider != FLIGHT_PROV_ADSB_LOL)
+        return false;
+    if (feed->requests_today[FLIGHT_PROV_ADSB_LOL] < 1000000000)
+        feed->requests_today[FLIGHT_PROV_ADSB_LOL]++;
+    plan->metered_reserved = true;
+    flight_feed_export_quota(feed, out);
+    return true;
+}
+
+void flight_feed_release_metered(flight_feed *feed, flight_feed_plan *plan)
+{
+    if (!feed || !plan || !plan->metered_reserved) return;
+    if (feed->requests_today[FLIGHT_PROV_ADSB_LOL] > 0)
+        feed->requests_today[FLIGHT_PROV_ADSB_LOL]--;
+    plan->metered_reserved = false;
+}
+
+flight_feed_class flight_feed_poll_committed(flight_feed *feed, int64_t mono_ms, int64_t device_now_s,
+                                             double latitude, double longitude, unsigned range_nm,
+                                             flight_http_fn http, void *http_context,
+                                             flight_feed_commit_fn commit, void *commit_context,
+                                             flight_feed_plan *plan, flight_traffic *out)
 {
     flight_feed_plan local;
     flight_http_request request;
     flight_http_response response;
     flight_feed_response outcome;
+    flight_feed_quota blob;
     flight_feed_class class;
     if (!plan) plan = &local;
+    memset(plan, 0, sizeof *plan);
+    plan->ready_at_ms = mono_ms + 200;
+    if (commit && feed && feed->durable_pending) {
+        flight_feed_export_quota(feed, &blob);
+        if (!commit(&blob, commit_context)) return FLIGHT_FEED_COMMIT_FAILED;
+        remember_commit(feed, &blob);
+    }
     flight_feed_begin(feed, mono_ms, device_now_s, latitude, longitude, range_nm, plan);
     if (plan->action != FLIGHT_FEED_PLAN_FETCH) return FLIGHT_FEED_WAIT;
+    if (commit && flight_feed_reserve_metered(feed, plan, &blob)) {
+        if (!commit(&blob, commit_context)) {
+            flight_feed_release_metered(feed, plan);
+            return FLIGHT_FEED_COMMIT_FAILED;
+        }
+        remember_commit(feed, &blob);
+    }
     memset(&response, 0, sizeof response);
     response.retry_after_s = -1;
     request.url = plan->url;
     request.timeout_ms = plan->timeout_ms;
-    if (http) http(&request, &response, context);
+    if (http) http(&request, &response, http_context);
     {
         int64_t elapsed = response.elapsed_ms > 0 ? response.elapsed_ms : 0;
         int64_t finished_ms = mono_ms + elapsed;
-        int64_t finished_unix = device_now_s;
-        if (elapsed > 0 && device_now_s >= FLIGHT_FEED_MIN_TRUSTED_UTC) {
-            int64_t add = (elapsed + 999) / 1000;
-            if (finished_unix <= INT64_MAX - add) finished_unix += add;
-        }
+        /* Completion UTC is the clock sample after the response, not elapsed rounded up.
+           Rounding a 100 ms request up to 1 s stamps fetched_at in the future and the
+           UI treats the snapshot as stale in the same second. */
+        int64_t finished_unix = response.completed_unix_s >= FLIGHT_FEED_MIN_TRUSTED_UTC
+                                    ? response.completed_unix_s : device_now_s;
         outcome = (flight_feed_response){
             .status = response.status,
             .timed_out = response.timed_out,
@@ -459,5 +515,23 @@ flight_feed_class flight_feed_poll(flight_feed *feed, int64_t mono_ms, int64_t d
         class = flight_feed_observe(feed, plan, &outcome, finished_ms, out);
     }
     if (response.owns_body) free(response.body);
+    if (commit && feed) {
+        flight_feed_export_quota(feed, &blob);
+        if (quota_commit_changed(feed, &blob)) {
+            if (!commit(&blob, commit_context))
+                feed->durable_pending = true;
+            else
+                remember_commit(feed, &blob);
+        }
+    }
     return class;
+}
+
+flight_feed_class flight_feed_poll(flight_feed *feed, int64_t mono_ms, int64_t device_now_s,
+                                   double latitude, double longitude, unsigned range_nm,
+                                   flight_http_fn http, void *context, flight_feed_plan *plan,
+                                   flight_traffic *out)
+{
+    return flight_feed_poll_committed(feed, mono_ms, device_now_s, latitude, longitude, range_nm,
+                                      http, context, NULL, NULL, plan, out);
 }

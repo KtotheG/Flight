@@ -77,7 +77,6 @@ static unsigned traffic_published_range;
 static flight_feed_fix traffic_fix;
 static flight_feed_quota traffic_quota;
 static bool traffic_quota_ready;
-static bool traffic_quota_dirty;
 static bool traffic_expedite_pending;
 static char image_sources[2][128];
 static char notice[64];
@@ -317,15 +316,21 @@ static int device_http(const flight_http_request *request, flight_http_response 
     response->owns_body = body != NULL;
     response->elapsed_ms = (esp_timer_get_time() - started) / 1000;
     if (response->elapsed_ms < 0) response->elapsed_ms = 0;
+    response->completed_unix_s = time(NULL);
     return 0;
 }
 
-static bool quota_needs_save(const flight_feed_quota *next)
+static bool commit_aircraft_quota(const flight_feed_quota *blob, void *context)
 {
-    return next->requests[FLIGHT_PROV_ADSB_LOL] != traffic_quota.requests[FLIGHT_PROV_ADSB_LOL] ||
-           next->quota_day != traffic_quota.quota_day ||
-           next->cooldown_until_s[FLIGHT_PROV_ADSB_FI] != traffic_quota.cooldown_until_s[FLIGHT_PROV_ADSB_FI] ||
-           next->cooldown_until_s[FLIGHT_PROV_ADSB_LOL] != traffic_quota.cooldown_until_s[FLIGHT_PROV_ADSB_LOL];
+    (void)context;
+    if (!settings_open || !blob) return false;
+    if (nvs_set_blob(settings, "ac_quota", blob, sizeof *blob) != ESP_OK) return false;
+    if (nvs_commit(settings) != ESP_OK) return false;
+    if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
+        traffic_quota = *blob;
+        xSemaphoreGive(traffic_lock);
+    }
+    return true;
 }
 
 /* Blocking HTTPS stays on this task. The UI task only copies the snapshot. */
@@ -374,9 +379,10 @@ static void traffic_task(void *arg)
             flight_feed_expedite(&feed);
         seen_generation = req.generation;
         seen_range = req.range_nm;
-        result = flight_feed_poll(&feed, mono_ms, now, req.lat_e6 / 1e6, req.lon_e6 / 1e6,
-                                  req.range_nm, device_http, NULL, &plan, &parsed);
-        if (result == FLIGHT_FEED_WAIT) {
+        result = flight_feed_poll_committed(&feed, mono_ms, now, req.lat_e6 / 1e6, req.lon_e6 / 1e6,
+                                            req.range_nm, device_http, NULL, commit_aircraft_quota, NULL,
+                                            &plan, &parsed);
+        if (result == FLIGHT_FEED_WAIT || result == FLIGHT_FEED_COMMIT_FAILED) {
             int64_t wait_ms = plan.ready_at_ms - mono_ms;
             if (wait_ms < 100) wait_ms = 100;
             if (wait_ms > 400) wait_ms = 400;
@@ -385,7 +391,6 @@ static void traffic_task(void *arg)
         }
         if (xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
             flight_feed_fix current = traffic_fix;
-            flight_feed_quota exported;
             /* Identity, not a second read of the separate fields, decides publication. */
             if (result == FLIGHT_FEED_OK && flight_feed_fix_same(&req, &current)) {
                 flight_traffic_expire(&parsed, time(NULL), FLIGHT_POSITION_STALE_S);
@@ -397,11 +402,6 @@ static void traffic_task(void *arg)
                 traffic_published.refresh_failed = true;
                 ESP_LOGW("flight", "aircraft provider %s failed http=%d class=%d",
                          flight_provider_name(plan.provider), feed.last_status, (int)result);
-            }
-            flight_feed_export_quota(&feed, &exported);
-            if (quota_needs_save(&exported)) {
-                traffic_quota = exported;
-                traffic_quota_dirty = true;
             }
             xSemaphoreGive(traffic_lock);
         }
@@ -785,23 +785,11 @@ void app_main(void)
         draw(located ? &map : NULL, generation, now);
         if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
             bool expedite = traffic_expedite_pending || traffic_fix.expedite;
-            flight_feed_quota quota_copy;
-            bool save_quota;
             traffic_expedite_pending = false;
             flight_feed_fix_publish(&traffic_fix, home.home.lat_e6, home.home.lon_e6, generation,
                                     range_nm, located, online);
             if (expedite) traffic_fix.expedite = true;
-            save_quota = traffic_quota_dirty;
-            quota_copy = traffic_quota;
-            if (save_quota) traffic_quota_dirty = false;
             xSemaphoreGive(traffic_lock);
-            if (save_quota && settings_open &&
-                (nvs_set_blob(settings, "ac_quota", &quota_copy, sizeof quota_copy) != ESP_OK ||
-                 nvs_commit(settings) != ESP_OK) &&
-                xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
-                traffic_quota_dirty = true;
-                xSemaphoreGive(traffic_lock);
-            }
         }
         if (located) refresh_map(&map, monotonic, online);
         if (online) {

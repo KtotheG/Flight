@@ -36,6 +36,7 @@ typedef struct {
     int retry_after_s;
     bool timed_out;
     int64_t elapsed_ms;
+    int64_t completed_unix_s;
     const char *body;
 } split_http;
 
@@ -59,6 +60,7 @@ static int split_get(const flight_http_request *request, flight_http_response *r
         response->length = 0;
     }
     response->elapsed_ms = http->elapsed_ms;
+    response->completed_unix_s = http->completed_unix_s;
     assert(request->timeout_ms == FLIGHT_FEED_HTTP_TIMEOUT_MS);
     return 0;
 }
@@ -397,7 +399,7 @@ static void test_retry_after_starts_at_completion(void)
     flight_feed_plan plan;
     flight_feed_quota saved;
     split_http http = {.fi_status = 429, .lol_status = 200, .retry_after_s = 10,
-                       .elapsed_ms = 4000, .body = fixture_body};
+                       .elapsed_ms = 4000, .completed_unix_s = DEVICE_NOW + 4, .body = fixture_body};
     flight_feed_init(&feed);
     saved = (flight_feed_quota){
         .magic = FLIGHT_FEED_QUOTA_MAGIC, .version = FLIGHT_FEED_QUOTA_VERSION,
@@ -563,6 +565,98 @@ static void test_response_retry_after_and_v1_blob(void)
     assert(decoded.cooldown_until_s[FLIGHT_PROV_ADSB_FI] == 0);
 }
 
+typedef struct {
+    flight_feed_quota saved;
+    int commits;
+    bool fail;
+    bool have;
+} durable_store;
+
+static bool durable_commit(const flight_feed_quota *blob, void *context)
+{
+    durable_store *store = context;
+    store->commits++;
+    if (store->fail) return false;
+    store->saved = *blob;
+    store->have = true;
+    return true;
+}
+
+static void test_same_second_fetch_is_current(void)
+{
+    flight_feed feed;
+    flight_traffic traffic;
+    flight_feed_plan plan;
+    split_http http = {.fi_status = 200, .lol_status = 200, .retry_after_s = -1,
+                       .elapsed_ms = 100, .completed_unix_s = DEVICE_NOW, .body = fixture_body};
+    flight_feed_init(&feed);
+    assert(flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic) ==
+           FLIGHT_FEED_OK);
+    assert(traffic.fetched_at == DEVICE_NOW);
+    assert(flight_traffic_status(&traffic, DEVICE_NOW) == FLIGHT_CURRENT);
+    /* Scheduling stays on the monotonic clock: 100 ms does not move the next 4 s slot. */
+    assert(flight_feed_not_before_ms(&feed, FLIGHT_PROV_ADSB_FI) == FLIGHT_FEED_INTERVAL_MS);
+}
+
+static void test_metered_reserve_and_commit_faults(void)
+{
+    flight_feed feed;
+    flight_feed cold;
+    flight_traffic traffic;
+    flight_feed_plan plan;
+    flight_feed_quota blob;
+    durable_store store = {.fail = true};
+    split_http http = {.fi_status = 429, .lol_status = 200, .retry_after_s = 30,
+                       .completed_unix_s = DEVICE_NOW, .body = fixture_body};
+    flight_feed_init(&feed);
+    assert(flight_feed_poll_committed(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http,
+                                      durable_commit, &store, &plan, &traffic) == FLIGHT_FEED_HTTP_429);
+    assert(http.calls == 1);
+    assert(!store.have);
+    assert(feed.durable_pending);
+    /* Cooldown is not durable yet, so another provider must not be contacted. */
+    assert(flight_feed_poll_committed(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http,
+                                      durable_commit, &store, &plan, &traffic) == FLIGHT_FEED_COMMIT_FAILED);
+    assert(http.calls == 1 && http.lol_calls == 0);
+    store.fail = false;
+    assert(flight_feed_poll_committed(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http,
+                                      durable_commit, &store, &plan, &traffic) == FLIGHT_FEED_OK);
+    assert(http.lol_calls == 1);
+    assert(store.have);
+    assert(store.saved.requests[FLIGHT_PROV_ADSB_LOL] == 1);
+    assert(store.saved.cooldown_until_s[FLIGHT_PROV_ADSB_FI] > DEVICE_NOW);
+
+    /* NVS rejects the reservation: the fallback request is not sent and the count is unchanged. */
+    flight_feed_init(&feed);
+    store = (durable_store){.fail = true};
+    http.calls = 0;
+    http.lol_calls = 0;
+    http.fi_calls = 0;
+    blob = (flight_feed_quota){
+        .magic = FLIGHT_FEED_QUOTA_MAGIC, .version = FLIGHT_FEED_QUOTA_VERSION,
+        .quota_day = (int32_t)(DEVICE_NOW / 86400),
+        .cooldown_until_s = {DEVICE_NOW + 60, 0}
+    };
+    assert(flight_feed_import_quota(&feed, &blob, DEVICE_NOW, 0) == FLIGHT_FEED_QUOTA_APPLIED);
+    assert(flight_feed_poll_committed(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http,
+                                      durable_commit, &store, &plan, &traffic) == FLIGHT_FEED_COMMIT_FAILED);
+    assert(http.calls == 0);
+    assert(flight_feed_requests_today(&feed, FLIGHT_PROV_ADSB_LOL) == 0);
+
+    /* Commit lands, then the device resets before HTTP. The saved count is already consumed. */
+    flight_feed_init(&feed);
+    assert(flight_feed_import_quota(&feed, &blob, DEVICE_NOW, 0) == FLIGHT_FEED_QUOTA_APPLIED);
+    flight_feed_begin(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, &plan);
+    assert(plan.action == FLIGHT_FEED_PLAN_FETCH);
+    assert(plan.provider == FLIGHT_PROV_ADSB_LOL);
+    assert(flight_feed_reserve_metered(&feed, &plan, &blob));
+    assert(blob.requests[FLIGHT_PROV_ADSB_LOL] == 1);
+    flight_feed_init(&cold);
+    assert(flight_feed_import_quota(&cold, &blob, DEVICE_NOW, 0) == FLIGHT_FEED_QUOTA_APPLIED);
+    assert(flight_feed_requests_today(&cold, FLIGHT_PROV_ADSB_LOL) == 1);
+    assert(http.calls == 0);
+}
+
 static void test_empty_sky_is_success(void)
 {
     flight_feed feed;
@@ -589,6 +683,8 @@ int main(void)
     test_reboot_keeps_quota_and_cooldown();
     test_fix_snapshot_interleaving();
     test_response_retry_after_and_v1_blob();
+    test_same_second_fetch_is_current();
+    test_metered_reserve_and_commit_faults();
     test_empty_sky_is_success();
     puts("Aircraft pipeline cadence, staleness, nearest-first, quota and squawk tests passed");
     return 0;
