@@ -181,6 +181,15 @@ Additional hold on `0e2d884` (https://github.com/KtotheG/Flight/pull/10#pullrequ
 
 Codex review of `acfcd202` (https://github.com/KtotheG/Flight/pull/10#issuecomment-7638010306): the raw selection stays on the snapshot for generation, stale, and previous-range checks. The provider URL uses `flight_map_traffic_radius_nm`, then clamps to 1..250 NM. A 50 NM viewport is 100 NM on the wire, not 500. A 2.5 NM fractional half-height is 5 NM. A viewport bound of 855 NM is requested as 250 NM. Host tests cover those three.
 
+Those tests ran in CI on `f8a99bb09e1938fe823eb72b6cc7161d86e007bc` (7/7 green):
+
+- Flight integration: https://github.com/KtotheG/Flight/actions/runs/48894894771
+- Portable core tests: https://github.com/KtotheG/Flight/actions/runs/48894894642
+- Location storage: https://github.com/KtotheG/Flight/actions/runs/48894894631
+- Mock NVS: https://github.com/KtotheG/Flight/actions/runs/48894894723
+
+This paragraph was added after that run. The commit that contains it is documentation only.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.
