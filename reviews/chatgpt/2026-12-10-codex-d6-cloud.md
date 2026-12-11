@@ -27,3 +27,20 @@ latitude. Exact-head GitHub CI and independent review are required for
 merge. The NVS fixtures exercise boot-time resolution of seeded values.
 Interrupted writes, physical display/touch, Wi-Fi, and on-board flashing
 were outside this run.
+
+## GitHub rev3 emulator timeout
+
+At `9288b931431b18e6da0a419c08aa0e89cfb5d4d4`, the firmware built,
+then the rev3 job stalled after printing `Boot 1/1, fixture legacy-ui`.
+GitHub canceled the action after six hours. The log contains no billing
+error and does not identify where ESP-EMU stalled.
+[GitHub job log](https://github.com/KtotheG/Flight/actions/runs/48643385400/job/149498770980)
+
+The host runner now sends SIGKILL five seconds after its existing 25-second
+SIGTERM deadline and retains the emulator output and signal diagnostics. A mock
+that ignored SIGTERM reproduced the hang with the original timeout behavior.
+With the updated runner, the same mock exited in 30 seconds and the saved log
+included both signals and status 137. Two consecutive simulated successful
+boots and a mock exit with status 9 also passed.
+`bash -n host_tests/emulator/boot.sh` and `git diff --check` passed.
+The runner change still needs an exact-head GitHub firmware and emulator run.
