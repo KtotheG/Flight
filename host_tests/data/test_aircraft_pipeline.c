@@ -137,11 +137,22 @@ static void test_contract_fields(void)
     assert(find_hex(&traffic, "01d905"));
     assert(!find_hex(&traffic, "a0e501"));
     assert(!strcmp(traffic.aircraft[0].hex, "a1b2c3"));
+    char detail[170];
+    assert(flight_aircraft_detail(detail, sizeof detail, &traffic, traffic.aircraft, DEVICE_NOW + 2));
+    assert(strstr(detail, "UAL1518 | 2900 ft") && strstr(detail, "Position 6s old"));
+    assert(strstr(detail, "Distance unavailable") && strstr(detail, "Squawk 7700"));
+    assert(!flight_aircraft_detail(detail, 4, &traffic, traffic.aircraft, DEVICE_NOW));
+    assert(!detail[0]);
+    assert(!flight_aircraft_detail(detail, sizeof detail, &traffic, traffic.aircraft,
+                                   DEVICE_NOW + 1 + FLIGHT_POSITION_STALE_S));
+    assert(!detail[0]);
 
     {
         const char *seconds = "{\"now\":1796911490,\"ac\":[{\"hex\":\"abc123\",\"lat\":33.45,"
                               "\"lon\":-112.07,\"seen_pos\":3.25}]}";
         assert(flight_traffic_parse_near(&traffic, seconds, strlen(seconds), &query) == FLIGHT_PARSE_OK);
+        assert(flight_aircraft_detail(detail, sizeof detail, &traffic, traffic.aircraft, DEVICE_NOW));
+        assert(strstr(detail, "abc123 | Altitude unavailable") && strstr(detail, "NM from home"));
         assert(traffic.provider_now_ms == 1796911490000LL);
         assert(traffic.aircraft[0].position_time_ms == 1796911490000LL - 3250);
     }

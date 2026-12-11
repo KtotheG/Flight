@@ -1,6 +1,7 @@
 #include "flight_data.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "cJSON.h"
@@ -355,6 +356,47 @@ double flight_aircraft_position_age_s(const flight_traffic *traffic, const fligh
     if (!isfinite(aircraft->position_age_s) || aircraft->position_age_s < 0)
         return INFINITY;
     return aircraft->position_age_s + elapsed;
+}
+
+static const char *emergency_label(flight_emergency emergency)
+{
+    switch (emergency) {
+    case FLIGHT_EMERGENCY_GENERAL: return "general";
+    case FLIGHT_EMERGENCY_LIFEGUARD: return "lifeguard";
+    case FLIGHT_EMERGENCY_MINFUEL: return "minfuel";
+    case FLIGHT_EMERGENCY_NORDO: return "nordo";
+    case FLIGHT_EMERGENCY_UNLAWFUL: return "unlawful";
+    case FLIGHT_EMERGENCY_DOWNED: return "downed";
+    case FLIGHT_EMERGENCY_RESERVED: return "reserved";
+    default: return NULL;
+    }
+}
+
+bool flight_aircraft_detail(char *out, size_t capacity, const flight_traffic *traffic,
+                            const flight_aircraft *aircraft, int64_t now)
+{
+    if (!out || !capacity) return false;
+    out[0] = 0;
+    double age = flight_aircraft_position_age_s(traffic, aircraft, now);
+    if (!isfinite(age) || age < 0 || age > FLIGHT_POSITION_STALE_S) return false;
+    char altitude[32], distance[32];
+    if (aircraft->altitude_known)
+        snprintf(altitude, sizeof altitude, "%d ft", aircraft->altitude_ft);
+    else
+        snprintf(altitude, sizeof altitude, "%s", aircraft->on_ground ? "On ground" : "Altitude unavailable");
+    if (isfinite(aircraft->distance_nm) && aircraft->distance_nm >= 0)
+        snprintf(distance, sizeof distance, "%.1f NM from home", aircraft->distance_nm);
+    else
+        snprintf(distance, sizeof distance, "Distance unavailable");
+    const char *emergency = emergency_label(aircraft->emergency);
+    int n = snprintf(out, capacity, "%s | %s\nPosition %us old\n%s%s%s%s%s%s",
+                     aircraft->callsign[0] ? aircraft->callsign : aircraft->hex, altitude,
+                     (unsigned)ceil(age), distance, aircraft->squawk[0] ? "\nSquawk " : "",
+                     aircraft->squawk, emergency ? " | " : "", emergency ? emergency : "",
+                     aircraft->military ? " | military" : "");
+    if (n >= 0 && (size_t)n < capacity) return true;
+    out[0] = 0;
+    return false;
 }
 
 bool flight_aircraft_alert_eligible(const flight_traffic *traffic, const flight_aircraft *aircraft,

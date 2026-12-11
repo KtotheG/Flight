@@ -334,6 +334,7 @@ static void track_clicked(lv_event_t *event)
     for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
         if (ui->track[i].button == target) {
             show_controls(ui, true);
+            lv_obj_scroll_to_y(lv_obj_get_parent(ui->traffic), 0, LV_ANIM_OFF);
             emit(ui, FLIGHT_UI_TRACK, 0, ui->track[i].id);
             return;
         }
@@ -407,7 +408,12 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_t *sidebar = panel(ui->root, 620, 52, 388, 484);
     ui->weather_panel = sidebar;
     lv_obj_set_style_bg_opa(sidebar, LV_OPA_80, 0);
-    ui->traffic = label(sidebar, 12, 14, 260, "Traffic unavailable");
+    lv_obj_t *traffic_panel = panel(sidebar, 12, 8, 230, 64);
+    lv_obj_set_style_bg_opa(traffic_panel, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(traffic_panel, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(traffic_panel, LV_DIR_VER);
+    lv_obj_remove_flag(traffic_panel, LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
+    ui->traffic = label(traffic_panel, 0, 0, 220, "Traffic unavailable");
     label(sidebar, 12, 82, 220, "Airport weather");
     button(sidebar, 278, 15, 98, "Phone", phone_clicked, ui);
     button(sidebar, 248, 61, 128, "Saved airports", favorite_clicked, ui);
@@ -514,7 +520,12 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
 {
     lv_label_set_text(ui->status, view->status ? view->status : "Offline");
     lv_label_set_text(ui->location, view->location ? view->location : "Home location required");
-    lv_label_set_text(ui->traffic, view->traffic ? view->traffic : "Traffic unavailable");
+    const char *traffic = view->traffic ? view->traffic : "Traffic unavailable";
+    if (strcmp(lv_label_get_text(ui->traffic), traffic) != 0) {
+        lv_label_set_text(ui->traffic, traffic);
+        lv_obj_update_layout(ui->traffic);
+        lv_obj_readjust_scroll(lv_obj_get_parent(ui->traffic), LV_ANIM_OFF);
+    }
     const char *report = view->weather ? view->weather : "Weather unavailable";
     if (strcmp(lv_label_get_text(ui->weather), report) != 0) {
         lv_label_set_text(ui->weather, report);

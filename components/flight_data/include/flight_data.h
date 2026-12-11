@@ -142,6 +142,9 @@ flight_parse_result flight_traffic_parse_near(flight_traffic *out, const char *j
 /* Provider-derived age: seen_pos plus elapsed time since receipt. */
 double flight_aircraft_position_age_s(const flight_traffic *traffic, const flight_aircraft *aircraft,
                                      int64_t device_now_s);
+/* Selected position summary. Never return a partial or expired record. */
+bool flight_aircraft_detail(char *out, size_t capacity, const flight_traffic *traffic,
+                            const flight_aircraft *aircraft, int64_t now);
 /* True only when the record is positioned and its position age is fresh. */
 bool flight_aircraft_alert_eligible(const flight_traffic *traffic, const flight_aircraft *aircraft,
                                    int64_t device_now_s);

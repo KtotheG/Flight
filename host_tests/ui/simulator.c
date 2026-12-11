@@ -104,17 +104,17 @@ static void click(int x, int y)
     pump();
 }
 
-static void scroll_report(void)
+static void scroll_up(int start, int end)
 {
     SDL_Event event = {0};
     event.button.windowID = SDL_GetWindowID(sim_window());
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = 810;
-    event.button.y = 515;
+    event.button.y = start;
     event.type = SDL_MOUSEBUTTONDOWN;
     SDL_PushEvent(&event);
     pump();
-    for (int y = 490; y >= 365; y -= 25) {
+    for (int y = start - 25; y >= end; y -= 25) {
         event = (SDL_Event){0};
         event.type = SDL_MOUSEMOTION;
         event.motion.windowID = SDL_GetWindowID(sim_window());
@@ -129,7 +129,7 @@ static void scroll_report(void)
     event.button.windowID = SDL_GetWindowID(sim_window());
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = 810;
-    event.button.y = 365;
+    event.button.y = end;
     SDL_PushEvent(&event);
     pump();
 }
@@ -197,6 +197,25 @@ static void test(simulation *sim)
     expect(sim, FLIGHT_UI_THEME, 1, "", 3);
     click(512, 300);
     expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", 4);
+    lv_obj_t *traffic_panel = lv_obj_get_child(lv_obj_get_child(root, 4), 0);
+    sim->view.traffic = "SIM100 | 5200 ft\nPosition 6s old\n4.1 NM from home\n"
+                        "Squawk 1200\nFixture provider\n2 positions\nFixture attribution";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    const char *detail_capture = getenv("FLIGHT_SIM_DETAIL");
+    if (detail_capture) capture(detail_capture);
+    scroll_up(118, 68);
+    if (lv_obj_get_scroll_y(traffic_panel) <= 0 || lv_obj_get_height(traffic_panel) > 64) {
+        fputs("Aircraft details must scroll above the weather controls\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    sim->view.traffic = "Aircraft data unavailable";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_get_scroll_y(traffic_panel) != 0) {
+        fputs("Expired selection left the status offscreen\n", stderr);
+        exit(EXIT_FAILURE);
+    }
     for (unsigned i = 0; i < 5; ++i) {
         click(670 + 72 * i, 236);
         expect(sim, FLIGHT_UI_WEATHER, i, "", 5 + i);
@@ -207,7 +226,7 @@ static void test(simulation *sim)
     sim->view.weather = long_report;
     flight_ui_render(sim->ui, &sim->view);
     pump();
-    scroll_report();
+    scroll_up(515, 365);
     lv_area_t viewport;
     lv_obj_get_coords(map, &viewport);
     if (viewport.x1 != 0 || viewport.y1 != 0 ||

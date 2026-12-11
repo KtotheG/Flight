@@ -36,3 +36,8 @@ No acceptance row closes from this rehearsal.
 Simulated full-app DHCP observed. Live HTTPS passed in the separate probe.
 Early clean builds matched locally with the reproducibility setting. Retain
 all independent review, CI, live application and physical acceptance holds.
+
+[Selection, migration and desk review](chatgpt/2026-12-11-boot-and-selection.md).
+Both combined ESP-EMU builds passed legacy, saved and invalid UI migration
+under a controlling PTY. The selected-aircraft panel passed a synthetic
+pointer scroll and expiry test. Independent review and live data required.
