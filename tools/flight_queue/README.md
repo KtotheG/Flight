@@ -24,3 +24,10 @@ Publish commits, tests and handoff in issue 1 and require independent review
 of the exact SHA. This utility does not launch a model or provide credentials.
 
 Run `python3 -B -m unittest -v` here.
+
+Active claims exclude all packages sharing a branch. Once tests and the
+published handoff are verified, the trusted executor may record completion
+with the same arguments followed by `--complete FULL_COMMIT_SHA`. This
+checks SHA syntax only. Verify the remote head separately. A completed
+reservation still blocks ticket and package replay. Old claims remain
+active until individually reconciled. Completion records are not approvals.

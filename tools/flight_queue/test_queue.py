@@ -51,3 +51,27 @@ class Claims(unittest.TestCase):
         self.assertIsNone(claim(db, [record()], 'CODEX', 'main', 'P0-A'))
         self.assertIsNone(claim(db, [record()], 'CHATGPT', 'codex/p0-flight-queue', 'P0-A'))
         db.close()
+
+
+class Lifecycle(unittest.TestCase):
+    def test_invalid_rows_do_not_poison_stream(self):
+        bad = [None, {}, record(id=[]), record(body=None), record(user=None),
+               record(id=2**63), record(created_at=[], updated_at=[])]
+        self.assertEqual(list(assignments(bad + [record()])), list(assignments([record()])))
+
+    def test_branch_release_and_replay(self):
+        import sqlite3
+        from ledger import claim, complete
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        branch = 'codex/p0-flight-queue'
+        rows = [record(), record(id=2, body='FLIGHT/1 ASSIGN P0-B CODEX QUEUE_CLAIM')]
+        self.assertTrue(claim(db, rows, 'CODEX', branch, 'P0-A'))
+        self.assertIsNone(claim(db, rows, 'CODEX', branch, 'P0-B'))
+        for role, ref, sha in [('CHATGPT', branch, 'a'*40), ('CODEX', 'main', 'a'*40),
+                               ('CODEX', branch, 'bad')]:
+            self.assertFalse(complete(db, role, ref, 'P0-A', sha))
+        self.assertTrue(complete(db, 'CODEX', branch, 'P0-A', 'a'*40))
+        self.assertFalse(complete(db, 'CODEX', branch, 'P0-A', 'b'*40))
+        self.assertIsNone(claim(db, rows, 'CODEX', branch, 'P0-A'))
+        self.assertTrue(claim(db, rows, 'CODEX', branch, 'P0-B'))

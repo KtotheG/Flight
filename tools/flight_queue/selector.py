@@ -1,6 +1,7 @@
 """Read-only issue #1 decoder. No comment supplies a path, command or prompt."""
 import json
 import sys
+import re
 
 ISSUE = 'https://api.github.com/repos/KtotheG/Flight/issues/1'
 OWNER_ID = 10766970
@@ -14,7 +15,11 @@ PACKAGES = {
 
 def assignments(rows):
     seen = set()
-    for row in sorted(rows, key=lambda item: item['id']):
+    valid = (r for r in rows if isinstance(r, dict)
+             and type(r.get('id')) is int and 0 < r['id'] < 2**63
+             and isinstance(r.get('body'), str) and isinstance(r.get('user'), dict)
+             and isinstance(r.get('created_at'), str))
+    for row in sorted(valid, key=lambda item: item['id']):
         if (row.get('issue_url') != ISSUE or
                 row.get('user', {}).get('id') != OWNER_ID or
                 not row.get('created_at') or row['created_at'] != row.get('updated_at')):
@@ -32,7 +37,6 @@ def assignments(rows):
 
 
 def valid_ticket(ticket):
-    import re
     return re.fullmatch(r'[A-Z][A-Z0-9]{0,11}-[A-Z0-9]{1,12}', ticket)
 
 
