@@ -1,0 +1,132 @@
+"""Independent process contention and crash-boundary tests for the queue ledger."""
+import json
+import multiprocessing as mp
+import os
+import sqlite3
+import tempfile
+import unittest
+
+from ledger import claim
+from selector import ISSUE, OWNER_ID
+
+BRANCH = 'codex/p0-flight-queue'
+
+
+def event(ticket='P0-A', package='QUEUE_SELECT', ident=1):
+    return dict(id=ident, issue_url=ISSUE, user={'id': OWNER_ID},
+                created_at='2026-12-11T00:00:00Z',
+                updated_at='2026-12-11T00:00:00Z',
+                body=f'FLIGHT/1 ASSIGN {ticket} CODEX {package}')
+
+
+def worker(path, row, ticket, gate, results):
+    try:
+        with sqlite3.connect(path, timeout=15) as db:
+            if not gate.wait(15):
+                raise TimeoutError('start gate')
+            job = claim(db, [row], 'CODEX', BRANCH, ticket)
+        results.put(('ok', job))
+    except Exception as exc:
+        results.put(('error', repr(exc)))
+
+
+def crash_worker(path, committed):
+    db = sqlite3.connect(path)
+    if committed:
+        job = claim(db, [event()], 'CODEX', BRANCH, 'P0-A')
+        os._exit(71 if job else 72)
+    db.execute('BEGIN IMMEDIATE')
+    db.execute('INSERT INTO claims VALUES (?, ?, ?, ?)',
+               ('P0-A', 1, 'QUEUE_SELECT', json.dumps({'ticket': 'P0-A'})))
+    os._exit(73)
+
+
+class Contention(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = os.path.join(self.tmp.name, 'claims.db')
+        self.ctx = mp.get_context('spawn')
+
+    def rows(self):
+        with sqlite3.connect(self.path) as db:
+            return db.execute('SELECT ticket, comment, package FROM claims').fetchall()
+
+    def race(self, jobs):
+        gate = self.ctx.Event()
+        results = self.ctx.Queue()
+        processes = [self.ctx.Process(target=worker,
+                     args=(self.path, row, ticket, gate, results))
+                     for row, ticket in jobs]
+        try:
+            for process in processes:
+                process.start()
+            gate.set()
+            replies = [results.get(timeout=30) for _ in processes]
+            for process in processes:
+                process.join(10)
+                self.assertEqual(process.exitcode, 0)
+            self.assertTrue(all(status == 'ok' for status, _ in replies), replies)
+            return [job for _, job in replies if job is not None]
+        finally:
+            for process in processes:
+                if process.pid is not None:
+                    if process.is_alive():
+                        process.terminate()
+                    process.join(5)
+                    process.close()
+            results.close()
+            results.join_thread()
+
+    def test_same_ticket_cold_database(self):
+        winners = self.race([(event(), 'P0-A')] * 8)
+        self.assertEqual(len(winners), 1)
+        self.assertEqual(self.rows(), [('P0-A', 1, 'QUEUE_SELECT')])
+
+    def test_distinct_tickets_same_package(self):
+        jobs = [(event(f'P0-{i}', ident=i+1), f'P0-{i}') for i in range(8)]
+        winners = self.race(jobs)
+        self.assertEqual(len(winners), 1)
+        job = winners[0]
+        self.assertEqual(self.rows(), [(job['ticket'], job['comment'], job['package'])])
+
+    def run_crash(self, committed, expected):
+        process = self.ctx.Process(target=crash_worker, args=(self.path, committed))
+        process.start()
+        try:
+            process.join(20)
+            self.assertEqual(process.exitcode, expected)
+        finally:
+            if process.is_alive():
+                process.terminate()
+            process.join(5)
+            process.close()
+
+    def test_crash_after_commit_preserves_reservation(self):
+        self.run_crash(True, 71)
+        with sqlite3.connect(self.path) as db:
+            self.assertIsNone(claim(db, [event()], 'CODEX', BRANCH, 'P0-A'))
+        self.assertEqual(self.rows(), [('P0-A', 1, 'QUEUE_SELECT')])
+
+    def test_crash_before_commit_rolls_back(self):
+        with sqlite3.connect(self.path) as db:
+            self.assertIsNone(claim(db, [], 'CODEX', BRANCH, 'P0-A'))
+            db.execute('CREATE TABLE claims (ticket TEXT PRIMARY KEY, '
+                       'comment INTEGER UNIQUE NOT NULL, package TEXT UNIQUE NOT NULL, '
+                       'payload TEXT NOT NULL)')
+        self.run_crash(False, 73)
+        self.assertEqual(self.rows(), [])
+        with sqlite3.connect(self.path) as db:
+            self.assertIsNotNone(claim(db, [event()], 'CODEX', BRANCH, 'P0-A'))
+        self.assertEqual(self.rows(), [('P0-A', 1, 'QUEUE_SELECT')])
+
+    @unittest.expectedFailure
+    def test_distinct_packages_same_branch_not_exclusive(self):
+        # Known gap: package uniqueness does not enforce branch ownership.
+        winners = self.race([(event(), 'P0-A'),
+                             (event('P0-B', 'QUEUE_CLAIM', 2), 'P0-B')])
+        self.assertEqual(len(winners), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()
