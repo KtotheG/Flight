@@ -1,5 +1,9 @@
 name: Portable core tests
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main, codex/integration]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
