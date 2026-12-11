@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 
 from package import FILES, package
 
@@ -40,6 +41,44 @@ class PackageTests(unittest.TestCase):
             for source, dest in FILES.values():
                 self.assertEqual(archive.read(dest), (self.build / source).read_bytes())
                 self.assertEqual(hashes[dest], hashlib.sha256(archive.read(dest)).hexdigest())
+
+    def test_repeatable_bytes(self):
+        package(self.build, self.output)
+        first = self.output.read_bytes()
+        with patch("zipfile.time.localtime", return_value=(2030, 1, 2, 3, 4, 6, 0, 0, 0)):
+            package(self.build, self.output)
+        self.assertEqual(hashlib.sha256(first).digest(),
+                         hashlib.sha256(self.output.read_bytes()).digest())
+
+    def test_duplicate_offsets(self):
+        manifest = self.build / "flasher_args.json"
+        original = manifest.read_text()
+        for key in ("0x2000", "0x02000"):
+            with self.subTest(key=key):
+                manifest.write_text(original.replace('"0x2000":',
+                    f'"{key}": "other.bin", "0x2000":'))
+                with self.assertRaises(ValueError):
+                    package(self.build, self.output)
+                self.assertFalse(self.output.exists())
+
+    def test_oversized_segments(self):
+        for offset, limit in [(0x2000, 0x6000), (0x8000, 0x1000), (0x10000, 8 * 1024**2)]:
+            with self.subTest(offset=offset):
+                path = self.build / FILES[offset][0]
+                original = path.read_bytes()
+                with path.open("ab") as stream:
+                    stream.truncate(limit + 1)
+                with self.assertRaises(ValueError):
+                    package(self.build, self.output)
+                self.assertFalse(self.output.exists())
+                path.write_bytes(original)
+
+    def test_failed_verification_preserves_last_archive(self):
+        self.output.write_bytes(b"previous")
+        with patch.object(zipfile.ZipFile, "testzip", return_value="bad.bin"):
+            with self.assertRaises(ValueError):
+                package(self.build, self.output)
+        self.assertEqual(self.output.read_bytes(), b"previous")
 
     def test_wrong_chip(self):
         self.flash["extra_esptool_args"]["chip"] = "esp32c6"

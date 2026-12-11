@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import zipfile
+from tempfile import TemporaryDirectory
 
 
 FILES = {
@@ -13,14 +14,33 @@ FILES = {
 }
 
 
+# End of bootloader, start of NVS, and end of factory app in partitions.csv.
+LIMITS = {0x2000: 0x8000 - 0x2000, 0x8000: 0x9000 - 0x8000, 0x10000: 8 * 1024**2}
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate flash manifest field")
+    return fields
+
+
 def package(build, output):
-    flash = json.loads((build / "flasher_args.json").read_text())
+    flash = json.loads((build / "flasher_args.json").read_text(), object_pairs_hook=unique_fields)
     entries = {int(offset, 16): path for offset, path in flash["flash_files"].items()}
+    if len(entries) != len(flash["flash_files"]):
+        raise ValueError("Duplicate numeric flash offset")
     if entries != {offset: source for offset, (source, _) in FILES.items()}:
         raise ValueError(f"Unexpected flash layout: {entries}")
     if flash["extra_esptool_args"]["chip"] != "esp32p4":
         raise ValueError("Expected ESP32-P4 build")
-    payload = {dest: (build / src).read_bytes() for src, dest in FILES.values()}
+    payload = {}
+    for offset, (src, dest) in FILES.items():
+        with (build / src).open("rb") as stream:
+            data = stream.read(LIMITS[offset] + 1)
+        if len(data) > LIMITS[offset]:
+            raise ValueError(f"{src} exceeds its flash region")
+        payload[dest] = data
     if any(not data or data[0] != 0xE9 for name, data in payload.items()
            if name != "partition-table.bin"):
         raise ValueError("Expected ESP app and bootloader image headers")
@@ -30,14 +50,21 @@ def package(build, output):
     hashes = "".join(
         f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in payload.items()
     )
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, data in payload.items():
-            archive.writestr(name, data)
-        archive.writestr("README.md", instructions)
-        archive.writestr("SHA256SUMS", hashes)
-    with zipfile.ZipFile(output) as archive:
-        if archive.testzip():
-            raise ValueError("ZIP verification failed")
+    payload["README.md"] = instructions
+    payload["SHA256SUMS"] = hashes.encode("ascii")
+    # Fixed metadata and stored entries eliminate clock, platform and zlib variance.
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        candidate = Path(tmp) / "candidate.zip"
+        with zipfile.ZipFile(candidate, "w") as archive:
+            for name, data in payload.items():
+                entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                entry.create_system = 3
+                entry.external_attr = 0o100644 << 16
+                archive.writestr(entry, data)
+        with zipfile.ZipFile(candidate) as archive:
+            if archive.testzip():
+                raise ValueError("ZIP verification failed")
+        candidate.replace(output)
 
 
 if __name__ == "__main__":
