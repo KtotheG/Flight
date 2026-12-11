@@ -4,6 +4,10 @@ import json
 MAX_LINE = 256 * 1024
 MAX_TOTAL = 8 * 1024 * 1024
 
+def _valid_id(value):
+    # Keep GitHub IDs representable as signed SQLite integers. Exclude bool.
+    return type(value) is int and 0 < value < 2**63
+
 def _pairs(pairs):
     result = {}
     for key, value in pairs:
@@ -40,11 +44,10 @@ def decode(stream, *, pagination_complete=False):
         if not isinstance(row, dict):
             raise ValueError("record must be object")
         ident = row.get("id")
-        if type(ident) is not int or ident <= 0 or ident in ids:
+        if not _valid_id(ident) or ident in ids:
             raise ValueError("invalid or duplicate comment id")
         user = row.get("user")
-        if (not isinstance(user, dict) or type(user.get("id")) is not int
-                or user["id"] <= 0
+        if (not isinstance(user, dict) or not _valid_id(user.get("id"))
                 or any(not isinstance(row.get(k), str) for k in
                        ("issue_url", "created_at", "updated_at", "body"))):
             raise ValueError("invalid comment fields")

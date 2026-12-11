@@ -4,8 +4,8 @@ import unittest
 from unittest.mock import patch
 from intake import decode
 
-def record(i=1):
-    return json.dumps(dict(id=i, user={"id": 2}, issue_url="issue",
+def record(i=1, actor=2):
+    return json.dumps(dict(id=i, user={"id": actor}, issue_url="issue",
                            created_at="t", updated_at="t", body="data")).encode()+b"\n"
 
 class IntakeTests(unittest.TestCase):
@@ -15,6 +15,18 @@ class IntakeTests(unittest.TestCase):
     def test_valid(self):
         self.assertEqual([r["id"] for r in self.read(record()+record(2))], [1,2])
         self.assertEqual(self.read(b""), [])
+
+    def test_signed_id_boundaries(self):
+        maximum = 2**63 - 1
+        rows = self.read(record(1, maximum) + record(maximum, 1))
+        self.assertEqual([(r["id"], r["user"]["id"]) for r in rows],
+                         [(1, maximum), (maximum, 1)])
+
+    def test_invalid_id_rejects_entire_batch(self):
+        for bad in (-1, 0, 2**63, 2**80, True, 1.0, "1", None):
+            for field, row in (("comment", record(bad)), ("actor", record(2, bad))):
+                with self.subTest(field=field, bad=bad), self.assertRaises(ValueError):
+                    self.read(record(3) + row + record(4))
 
     def test_pagination(self):
         for flag in (False, None, 1, "true"):
