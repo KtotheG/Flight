@@ -46,3 +46,22 @@ The internal complete function assumes its caller already verified the
 handoff. Keep the database local to the trusted worker. A lost database
 or isolated replicas cannot prevent duplicates. Reconcile with GitHub
 before resuming after any loss of state.
+
+## Cold recovery trial
+
+Run `python3 -B recovery.py` with Python 3.11+, Git and an authenticated
+GitHub CLI from a trusted checkout. The audit is read-only. It does not
+use a previous worktree or claims database. Only the pinned assignment
+IDs and body digests in JOBS are eligible. Each entry describes one
+direct commit on the specified parent with the exact changed paths.
+
+* PUBLISHED_REVIEW_REQUIRED means reuse that commit and inspect its PR,
+  checks and reviews. Do not start a second implementation.
+* BASE_ONLY or NO_REF means reconcile the issue, other branches and
+  closed PRs before resuming. A missing branch could have been deleted.
+* HOLD indicates an incomplete lookup, concurrent change, or a mismatch.
+  Stop that job and verify its identity and history before retrying.
+
+These states never grant a write lease or authorize commands from a
+comment. Changed paths alone cannot prove correctness or worker identity.
+Do not share a writable SQLite file across independent machines.
