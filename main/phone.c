@@ -21,8 +21,11 @@ static esp_err_t send_page(httpd_req_t *request)
         "<style>body{font:18px system-ui;max-width:35rem;margin:2rem auto;padding:0 1rem}"
         "button,input{font:inherit;padding:.6rem;margin:.15rem}</style>"
         "<h1>Airspace Personal</h1><form method=post>"
-        "<p>Range</p><button name=r value=10>10 NM</button><button name=r value=25>25 NM</button>"
-        "<button name=r value=50>50 NM</button><button name=r value=100>100 NM</button>"
+        "<p>Range</p><button name=r value=10>1 NM</button><button name=r value=25>2.5 NM</button>"
+        "<button name=r value=50>5 NM</button><button name=r value=100>10 NM</button>"
+        "<button name=r value=250>25 NM</button><button name=r value=300>30 NM</button>"
+        "<button name=r value=400>40 NM</button><button name=r value=500>50 NM</button>"
+        "<button name=r value=1000>100 NM</button>"
         "<p>Display</p><button name=m value=0>Radar</button><button name=m value=1>Photo</button>"
         "</form><form method=post><label>Airport ICAO <input name=s minlength=4 maxlength=4"
         " pattern='[A-Za-z]{4}' required></label><button>Lookup</button></form></html>";
@@ -47,8 +50,8 @@ static esp_err_t post_control(httpd_req_t *request)
     const char *value = body + 2;
     if (body[1] == '=' && !memchr(body, 0, length)) {
         if (body[0] == 'r') {
-            const char *const labels[] = {"10", "25", "50", "100"};
-            const unsigned ranges[] = {10, 25, 50, 100};
+            const char *const labels[] = {"10", "25", "50", "100", "250", "300", "400", "500", "1000"};
+            const unsigned ranges[] = {10, 25, 50, 100, 250, 300, 400, 500, 1000};
             for (size_t i = 0; i < sizeof ranges / sizeof *ranges; ++i) {
                 if (strcmp(value, labels[i]) == 0)
                     accepted = enqueue(FLIGHT_UI_RANGE, ranges[i], NULL);

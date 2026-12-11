@@ -100,7 +100,15 @@ int main(void)
     flight_map map;
     char day_url[512], lights_url[512], key[64];
     float x, y;
-    assert(flight_map_init(&map, 40639160, -73763940, 25));
+    /* The bound must cover the wider-than-tall viewport as well as the ring. */
+    assert(flight_map_init(&map, 0, 0, 1000));
+    assert(flight_map_traffic_radius_nm(&map) == 198);
+    assert(flight_map_init(&map, 84000000, 179900000, 1000));
+    unsigned polar_radius = flight_map_traffic_radius_nm(&map);
+    assert(polar_radius > 200 && polar_radius < 250);
+    assert(flight_map_init(&map, -84000000, -179900000, 1000));
+    assert(flight_map_traffic_radius_nm(&map) == polar_radius);
+    assert(flight_map_init(&map, 40639160, -73763940, 250));
     assert(flight_map_project(&map, 40.63916, -73.76394, &x, &y) && fabsf(x) < 1e-6f &&
            fabsf(y) < 1e-6f);
     assert(flight_map_url(&map, FLIGHT_AERIAL, day_url, sizeof day_url));
@@ -114,10 +122,16 @@ int main(void)
     assert(strstr(day_url, "&WIDTH=1024&HEIGHT=600&FORMAT=image/jpeg"));
     assert(strstr(lights_url, "&WIDTH=256&HEIGHT=150&"));
     assert(flight_map_key(&map, FLIGHT_AERIAL, key, sizeof key));
-    assert(!strcmp(key, "v3_40639160_-73763940_25.jpg"));
+    assert(!strcmp(key, "v4_40639160_-73763940_250.jpg"));
     assert(flight_map_key(&map, FLIGHT_NIGHT_LIGHTS, key, sizeof key));
-    assert(!strcmp(key, "v3_40639160_-73763940_25.png"));
-    const unsigned ranges[] = {10, 25, 50, 100};
+    assert(!strcmp(key, "v4_40639160_-73763940_250.png"));
+    assert(flight_map_init(&map, 40639160, -73763940, 25));
+    assert(fabs(map.half_height - (2.5 * 1852.0 / cos(40.63916 * 0.017453292519943295))) < 1e-6);
+    assert(flight_map_key(&map, FLIGHT_AERIAL, key, sizeof key));
+    assert(!strcmp(key, "v4_40639160_-73763940_25.jpg"));
+    assert(flight_map_url(&map, FLIGHT_NIGHT_LIGHTS, lights_url, sizeof lights_url));
+    assert(strstr(lights_url, "&WIDTH=128&HEIGHT=75&"));
+    const unsigned ranges[] = {10, 25, 50, 100, 250, 300, 400, 500, 1000};
     char previous_key[64] = "";
     for (size_t i = 0; i < sizeof ranges / sizeof *ranges; ++i) {
         assert(flight_map_init(&map, 40639160, -73763940, ranges[i]));
@@ -133,7 +147,7 @@ int main(void)
         assert(strcmp(previous_key, key) != 0);
         snprintf(previous_key, sizeof previous_key, "%s", key);
     }
-    assert(flight_map_init(&map, 0, 179990000, 25));
+    assert(flight_map_init(&map, 0, 179990000, 250));
     assert(!flight_map_url(&map, FLIGHT_AERIAL, day_url, sizeof day_url));
     assert(flight_map_project(&map, 0, -179.99, &x, &y) && x > 0 && x < 0.1f);
     puts("Flight data parser and freshness regressions passed");

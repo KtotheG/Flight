@@ -15,3 +15,15 @@ trap 'rm -f "$out" "$out2"' EXIT
     components/flight_data/flight_data.c "$CJSON_DIR/cJSON.c" \
     host_tests/data/test_icao_short.c -lm -o "$out2"
 "$out2"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -Icomponents/flight_data/include \
+    components/flight_data/flight_cache.c host_tests/data/test_cache.c -o "$out"
+"$out"
+out3=$(mktemp)
+trap 'rm -f "$out" "$out2" "$out3"' EXIT
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -Icomponents/flight_data/include -I"$CJSON_DIR" \
+    components/flight_data/flight_data.c components/flight_data/flight_feed.c components/flight_data/flight_map.c \
+    components/flight_data/flight_http_headers.c "$CJSON_DIR/cJSON.c" \
+    host_tests/data/test_aircraft_pipeline.c -lm -o "$out3"
+"$out3"

@@ -1,0 +1,169 @@
+"""Regression tests for the offline firmware packager (no hardware required)."""
+import hashlib
+import json
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+import zipfile
+from unittest.mock import patch
+
+from package import FILES, package
+
+
+class PackageTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.build = Path(self.tmp.name) / "build"
+        self.build.mkdir()
+        self.output = self.build.parent / "firmware.zip"
+        self.flash = {
+            "flash_settings": {"flash_size": "32MB"},
+            "flash_files": {hex(offset): source for offset, (source, _) in FILES.items()},
+            "extra_esptool_args": {"chip": "esp32p4"},
+        }
+        for source, dest in FILES.values():
+            path = self.build / source
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if dest == "partition-table.bin":
+                entries = b"".join(struct.pack("<HBBII16sI", 0x50aa, *row, 0) for row in (
+                    (1, 2, 36864, 24576, b"nvs"), (1, 1, 61440, 4096, b"phy_init"),
+                    (0, 0, 65536, 8388608, b"factory")))
+                digest = hashlib.md5(entries, usedforsecurity=False).digest()
+                path.write_bytes((entries + b"\xeb\xeb" + b"\xff"*14 + digest).ljust(3072, b"\xff"))
+            else:
+                header = bytearray(24)
+                header[0], header[1], header[3], header[12], header[23] = 233, 1, 95, 18, 1
+                segment = b"P\0\0\0" if dest == "bootloader.bin" else bytes.fromhex("3254cdab")
+                checksum = 0xef
+                for byte in segment:
+                    checksum ^= byte
+                image = header + struct.pack("<II", 0x40000000, 4) + segment + bytes(11) + bytes([checksum])
+                path.write_bytes(image + hashlib.sha256(image).digest())
+        (self.build / "config").mkdir()
+        (self.build / "config/sdkconfig.json").write_text(json.dumps({
+            "BOOTLOADER_OFFSET_IN_FLASH": 8192, "PARTITION_TABLE_OFFSET": 32768,
+            "PARTITION_TABLE_FILENAME": "partitions.csv", "ESPTOOLPY_FLASHSIZE": "32MB"}))
+        self.write_flash()
+
+    def test_corrupt_payloads(self):
+        for source, dest in FILES.values():
+            path = self.build / source
+            good = path.read_bytes()
+            for index in (12, 28, 32, 47, -1):
+                with self.subTest(dest=dest, index=index):
+                    bad = bytearray(good)
+                    bad[index] ^= 1
+                    path.write_bytes(bad)
+                    with self.assertRaises(ValueError):
+                        package(self.build, self.output)
+                    path.write_bytes(good)
+
+    def test_valid_digest_wrong_layout(self):
+        path = self.build / FILES[0x8000][0]
+        data = bytearray(path.read_bytes())
+        data[73] ^= 1
+        data[112:128] = hashlib.md5(data[:96], usedforsecurity=False).digest()
+        path.write_bytes(data)
+        with self.assertRaises(ValueError):
+            package(self.build, self.output)
+
+    def test_flash_size_and_config(self):
+        self.flash["flash_settings"]["flash_size"] = "4MB"
+        self.write_flash()
+        with self.assertRaises(ValueError):
+            package(self.build, self.output)
+        self.flash["flash_settings"]["flash_size"] = "32MB"
+        self.write_flash()
+        (self.build / "config/sdkconfig.json").write_text("{}")
+        with self.assertRaises(ValueError):
+            package(self.build, self.output)
+
+    def write_flash(self):
+        (self.build / "flasher_args.json").write_text(json.dumps(self.flash))
+
+    def test_archive_and_hashes(self):
+        package(self.build, self.output)
+        with zipfile.ZipFile(self.output) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(set(archive.namelist()),
+                             {dest for _, dest in FILES.values()} | {"README.md", "SHA256SUMS"})
+            hashes = dict(line.split()[::-1] for line in archive.read("SHA256SUMS").decode().splitlines())
+            self.assertEqual(set(hashes), {dest for _, dest in FILES.values()})
+            for source, dest in FILES.values():
+                self.assertEqual(archive.read(dest), (self.build / source).read_bytes())
+                self.assertEqual(hashes[dest], hashlib.sha256(archive.read(dest)).hexdigest())
+
+    def test_repeatable_bytes(self):
+        package(self.build, self.output)
+        first = self.output.read_bytes()
+        with patch("zipfile.time.localtime", return_value=(2030, 1, 2, 3, 4, 6, 0, 0, 0)):
+            package(self.build, self.output)
+        self.assertEqual(hashlib.sha256(first).digest(),
+                         hashlib.sha256(self.output.read_bytes()).digest())
+
+    def test_duplicate_offsets(self):
+        manifest = self.build / "flasher_args.json"
+        original = manifest.read_text()
+        for key in ("0x2000", "0x02000"):
+            with self.subTest(key=key):
+                manifest.write_text(original.replace('"0x2000":',
+                    f'"{key}": "other.bin", "0x2000":'))
+                with self.assertRaises(ValueError):
+                    package(self.build, self.output)
+                self.assertFalse(self.output.exists())
+
+    def test_oversized_segments(self):
+        for offset, limit in [(0x2000, 0x6000), (0x8000, 0x1000), (0x10000, 8 * 1024**2)]:
+            with self.subTest(offset=offset):
+                path = self.build / FILES[offset][0]
+                original = path.read_bytes()
+                with path.open("ab") as stream:
+                    stream.truncate(limit + 1)
+                with self.assertRaises(ValueError):
+                    package(self.build, self.output)
+                self.assertFalse(self.output.exists())
+                path.write_bytes(original)
+
+    def test_failed_verification_preserves_last_archive(self):
+        self.output.write_bytes(b"previous")
+        with patch.object(zipfile.ZipFile, "testzip", return_value="bad.bin"):
+            with self.assertRaises(ValueError):
+                package(self.build, self.output)
+        self.assertEqual(self.output.read_bytes(), b"previous")
+
+    def test_wrong_chip(self):
+        self.flash["extra_esptool_args"]["chip"] = "esp32c6"
+        self.write_flash()
+        with self.assertRaisesRegex(ValueError, "ESP32-P4"):
+            package(self.build, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_wrong_offset(self):
+        self.flash["flash_files"]["0x3000"] = self.flash["flash_files"].pop("0x2000")
+        self.write_flash()
+        with self.assertRaisesRegex(ValueError, "flash layout"):
+            package(self.build, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_invalid_headers(self):
+        for source, dest in FILES.values():
+            with self.subTest(dest=dest):
+                path = self.build / source
+                original = path.read_bytes()
+                path.write_bytes(b"bad")
+                with self.assertRaises(ValueError):
+                    package(self.build, self.output)
+                self.assertFalse(self.output.exists())
+                path.write_bytes(original)
+
+    def test_missing_segment(self):
+        (self.build / "airspace_personal.bin").unlink()
+        with self.assertRaises(FileNotFoundError):
+            package(self.build, self.output)
+        self.assertFalse(self.output.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
