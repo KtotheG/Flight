@@ -86,14 +86,20 @@ HTTP 204 from each provider.
 
 ## Review follow-up checks
 
-- HOST: The workflow path filter matches `sdkconfig.rev3`. Parsing the YAML
-  confirmed that the existing paths and jobs were preserved. Embedded Bash and
-  `bash -n host_tests/emulator/network/run.sh` passed.
+- HOST: The workflow path filter matches `sdkconfig.rev3`. The build compares
+  hardware ECC in the generated emulator configuration against the production
+  rev3 profile. Shell checks accepted matching enabled and disabled settings
+  and rejected mismatched, missing, invalid and duplicate settings. Embedded
+  Bash and `bash -n host_tests/emulator/network/run.sh` passed.
+- HOST: A harness with mocked ESP events ran the actual probe entry point.
+  Reconnect passed for immediate and delayed online → offline → online
+  transitions. It failed for absent events, disconnect alone, IP before
+  disconnect, and either event when the production state failed to change.
 - HOST: `host_tests/core/run_tests.sh` passed all 52 tests and 36,832 checks.
   `host_tests/data/run_tests.sh` and `host_tests/phone/run_tests.sh` passed with
   cJSON v1.7.19. The host runs used `ASAN_OPTIONS=detect_leaks=0`.
-- EMULATOR: Run 48478527407 covers the earlier commit above. The workflow
-  change still needs its own GitHub Actions run.
+- EMULATOR: Run 48478527407 covers the earlier commit above. The strengthened
+  reconnect and ECC checks still need their own GitHub Actions run.
 
 The firmware's provider adapters, LVGL Wi-Fi dialog and live external APIs are
 not covered by this small network-module probe. The exact board radio and

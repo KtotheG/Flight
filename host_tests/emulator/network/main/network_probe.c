@@ -1,19 +1,38 @@
 #include "network.h"
 
+#include "esp_event.h"
 #include "esp_log.h"
+#include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lwip/inet.h"
 #include "lwip/netdb.h"
-#include <assert.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 
 #define TAG "flight_net_probe"
 #define DEADLINE_SECONDS 180
+
+enum reconnect_state { WAITING_FOR_DROP, WAITING_FOR_IP, RECONNECTED };
+static atomic_int reconnect_state = WAITING_FOR_DROP;
+
+static void observe_reconnect(void *context, esp_event_base_t event, int32_t id, void *data)
+{
+    (void)context;
+    (void)data;
+    /* These observers run after the registered production handlers. */
+    if (event == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED &&
+        atomic_load(&reconnect_state) == WAITING_FOR_DROP && !flight_wifi_online()) {
+        atomic_store(&reconnect_state, WAITING_FOR_IP);
+    } else if (event == IP_EVENT && id == IP_EVENT_STA_GOT_IP &&
+               atomic_load(&reconnect_state) == WAITING_FOR_IP && flight_wifi_online()) {
+        atomic_store(&reconnect_state, RECONNECTED);
+    }
+}
 
 void app_main(void)
 {
@@ -29,14 +48,19 @@ void app_main(void)
     }
     ESP_LOGI(TAG, "FLIGHT_PRODUCTION_DHCP_PASS");
 
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
+                                               observe_reconnect, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
+                                               observe_reconnect, NULL));
     ESP_ERROR_CHECK(esp_wifi_disconnect());
     const int64_t recovery_deadline = esp_timer_get_time() / 1000000 + 60;
-    while (flight_wifi_online() && esp_timer_get_time() / 1000000 < recovery_deadline)
+    while (atomic_load(&reconnect_state) != RECONNECTED &&
+           esp_timer_get_time() / 1000000 < recovery_deadline)
         vTaskDelay(pdMS_TO_TICKS(100));
-    while (!flight_wifi_online() && esp_timer_get_time() / 1000000 < recovery_deadline)
-        vTaskDelay(pdMS_TO_TICKS(250));
-    if (!flight_wifi_online()) {
-        ESP_LOGE(TAG, "FLIGHT_PRODUCTION_RECONNECT_FAIL");
+    const int recovery = atomic_load(&reconnect_state);
+    if (recovery != RECONNECTED || !flight_wifi_online()) {
+        ESP_LOGE(TAG, "FLIGHT_PRODUCTION_RECONNECT_FAIL drop_seen=%d ip_seen=%d",
+                 recovery != WAITING_FOR_DROP, recovery == RECONNECTED);
         abort();
     }
     ESP_LOGI(TAG, "FLIGHT_PRODUCTION_RECONNECT_PASS");

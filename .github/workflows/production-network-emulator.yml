@@ -26,11 +26,27 @@ jobs:
       - name: Build production network module and ESP-Hosted bridge
         run: |
           . "$RUNNER_TEMP/idf/export.sh"
+          project="$GITHUB_WORKSPACE/host_tests/emulator/network"
+          read_hardware_ecc() {
+            local setting
+            setting=$(grep -E '^(CONFIG_MBEDTLS_HARDWARE_ECC=|# CONFIG_MBEDTLS_HARDWARE_ECC is not set$)' "$1") || setting=
+            case "$setting" in
+              CONFIG_MBEDTLS_HARDWARE_ECC=y) echo y ;;
+              CONFIG_MBEDTLS_HARDWARE_ECC=n|'# CONFIG_MBEDTLS_HARDWARE_ECC is not set') echo n ;;
+              *) echo "Expected one hardware ECC setting in $1" >&2; return 1 ;;
+            esac
+          }
           esp-emu --version | tee evidence/emulator-version.txt
-          idf.py -C host_tests/emulator/network -B "$RUNNER_TEMP/flight-network" build
+          idf.py -C "$project" -B "$RUNNER_TEMP/flight-network" build
+          production_ecc=$(read_hardware_ecc "$GITHUB_WORKSPACE/sdkconfig.rev3")
+          emulator_ecc=$(read_hardware_ecc "$project/sdkconfig")
+          if [[ "$emulator_ecc" != "$production_ecc" ]]; then
+            echo "Emulator hardware ECC ($emulator_ecc) differs from production rev3 ($production_ecc)" >&2
+            exit 1
+          fi
+          printf 'CONFIG_MBEDTLS_HARDWARE_ECC=%s\n' "$emulator_ecc" | tee evidence/hardware-ecc.txt
           cd "$RUNNER_TEMP/flight-network"
           python -m esptool --chip esp32p4 merge_bin -o merged_flash.bin @flash_args
-          project="$GITHUB_WORKSPACE/host_tests/emulator/network"
           hosted="$project/managed_components/espressif__esp_hosted"
           test -d "$hosted/slave"
           cp "$project/dependencies.lock" "$GITHUB_WORKSPACE/evidence/dependencies.lock"
