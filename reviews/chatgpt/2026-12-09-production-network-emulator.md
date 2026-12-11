@@ -5,9 +5,10 @@ Base candidate: `2fd8fc389e696386488aa8dad4d128c498f4b506` on
 the candidate's actual `main/network.c` with ESP-IDF 5.4.5, ESP-Hosted 1.4.7
 and Wi-Fi Remote 0.14. The probe requires the production event handler to
 report DHCP, auto-reconnect after an explicit station disconnect, resolve a
-public hostname, obtain synchronized time and receive an HTTP 200 response
-from `https://example.com/` through `flight_https_text` and the certificate
-bundle.
+public hostname, obtain synchronized time and complete certificate-validated
+HTTPS requests to AviationWeather.gov, IEM and adsb.lol through
+`flight_https_text`. The probe accepts HTTP 200 with a nonempty response or
+HTTP 204 from each provider.
 
 ## Local checks
 
@@ -57,24 +58,42 @@ bundle.
   logging. No diagnostic result was obtained. See run
   [48382578996](https://github.com/KtotheG/Flight/actions/runs/48382578996).
 - The debug-level run completed DHCP, reconnect, DNS and SNTP. Its TLS trace
-  reported that IEM's peer certificate chain had expired; AWC failed in the
-  same handshake stage and adsb.lol succeeded. The emulator had only checked
+  showed an expiration flag for IEM. AWC failed in the same handshake stage
+  and adsb.lol succeeded. The emulator had only checked
   that the clock exceeded 2023, so the probe/workflow now records device and
   runner UTC epochs to test whether the virtual SNTP clock caused the
   expiration flag. See run
   [48383842190](https://github.com/KtotheG/Flight/actions/runs/48383842190).
 - Run 48385625329 built both P4 and C6 images and recorded runner epoch
   `1796844618` and SNTP epoch `1796844632` (14 seconds later), so the emulator
-  clock is current and does not explain IEM's certificate rejection. DHCP,
-  forced reconnect, DNS and SNTP passed again. `adsb.lol` returned HTTP 200
-  (8,005 bytes). IEM failed certificate verification because its peer chain
-  was expired/revoked at the synchronized time. AviationWeather.gov's
+  clock was current. DHCP, forced reconnect, DNS and SNTP passed again.
+  `adsb.lol` returned HTTP 200
+  (8,005 bytes). The IEM trace showed expired/revoked flags. AviationWeather.gov's
   certificate verified, but the handshake failed in
   `mbedtls_ecdh_make_public()` with `-0x4c80` (`ECP - Invalid private or public
-  key`). The overall provider probe correctly failed; do not weaken certificate
-  validation or report live AWC/IEM success from this emulator run. Full CI run:
-  [48385625329](https://github.com/KtotheG/Flight/actions/runs/48385625329);
-  logs/artifact include both clock values and the TLS trace.
+  key`). The overall provider probe failed. The CI logs and artifact include
+  both clock values and the TLS trace.
+  [Run 48385625329](https://github.com/KtotheG/Flight/actions/runs/48385625329)
+- The subsequent ECC isolation traced both failures to the ESP-IDF 5.4.5
+  rev3 hardware P-256 implementation. IEM's P-256 intermediate failed to parse,
+  leaving the verification result uninitialized (`0xFFFFFFFF`). That value
+  accounts for the expired/revoked flags in the historical trace. The probe and
+  production rev3 profile now use software ECC with certificate verification
+  enabled. The production network job passed at
+  `f08fef56acf4b37fffb48220379c44b782074312`.
+  [ECC isolation](https://github.com/KtotheG/Flight/issues/1#issuecomment-7575909428)
+  · [Run 48478527407](https://github.com/KtotheG/Flight/actions/runs/48478527407/job/148919974617)
+
+## Review follow-up checks
+
+- HOST: The workflow path filter matches `sdkconfig.rev3`. Parsing the YAML
+  confirmed that the existing paths and jobs were preserved. Embedded Bash and
+  `bash -n host_tests/emulator/network/run.sh` passed.
+- HOST: `host_tests/core/run_tests.sh` passed all 52 tests and 36,832 checks.
+  `host_tests/data/run_tests.sh` and `host_tests/phone/run_tests.sh` passed with
+  cJSON v1.7.19. The host runs used `ASAN_OPTIONS=detect_leaks=0`.
+- EMULATOR: Run 48478527407 covers the earlier commit above. The workflow
+  change still needs its own GitHub Actions run.
 
 The firmware's provider adapters, LVGL Wi-Fi dialog and live external APIs are
 not covered by this small network-module probe. The exact board radio and

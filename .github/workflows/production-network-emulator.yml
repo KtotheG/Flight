@@ -4,6 +4,7 @@ on:
     paths:
       - 'main/network.c'
       - 'main/network.h'
+      - 'sdkconfig.rev3'
       - 'host_tests/emulator/network/**'
       - '.github/workflows/production-network-emulator.yml'
   workflow_dispatch:
