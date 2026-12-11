@@ -717,9 +717,14 @@ void app_main(void)
             if (saved_range == 10 || saved_range == 25 || saved_range == 50 || saved_range == 100)
                 range_nm = saved_range;
             {
-                size_t quota_bytes = sizeof traffic_quota;
-                if (nvs_get_blob(settings, "ac_quota", &traffic_quota, &quota_bytes) == ESP_OK &&
-                    quota_bytes == sizeof traffic_quota)
+                size_t quota_bytes = 0;
+                unsigned char quota_raw[FLIGHT_FEED_QUOTA_V2_BYTES];
+                /* Query the stored length first. A v1 record is 20 bytes and does not
+                   fit the check `length == sizeof` of the 40-byte v2 struct. */
+                if (nvs_get_blob(settings, "ac_quota", NULL, &quota_bytes) == ESP_OK &&
+                    quota_bytes > 0 && quota_bytes <= sizeof quota_raw &&
+                    nvs_get_blob(settings, "ac_quota", quota_raw, &quota_bytes) == ESP_OK &&
+                    flight_feed_quota_decode(quota_raw, quota_bytes, &traffic_quota))
                     traffic_quota_ready = true;
             }
             theme = !!saved_theme;

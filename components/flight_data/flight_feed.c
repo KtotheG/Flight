@@ -1,7 +1,9 @@
 #include "flight_feed.h"
+#include "flight_http_headers.h"
 
 #include <limits.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -116,7 +118,8 @@ static int64_t retry_after_ms(int retry_after_s)
 {
     if (retry_after_s < 0) retry_after_s = FLIGHT_FEED_RETRY_AFTER_DEFAULT_S;
     if (retry_after_s < 1) retry_after_s = 1;
-    if (retry_after_s > 3600) retry_after_s = 3600;
+    if (retry_after_s > FLIGHT_HTTP_RETRY_AFTER_MAX_S)
+        retry_after_s = FLIGHT_HTTP_RETRY_AFTER_MAX_S;
     return (int64_t)retry_after_s * 1000;
 }
 
@@ -224,6 +227,50 @@ flight_feed_quota_result flight_feed_import_quota(flight_feed *feed, const fligh
         feed->failures[provider] = 1;
     }
     return FLIGHT_FEED_QUOTA_APPLIED;
+}
+
+_Static_assert(sizeof(flight_feed_quota) == FLIGHT_FEED_QUOTA_V2_BYTES,
+               "v2 ac_quota blob must stay 40 bytes");
+_Static_assert(offsetof(flight_feed_quota, cooldown_until_s) == FLIGHT_FEED_QUOTA_V1_BYTES + 4,
+               "v1 record is the first 20 bytes; int64 alignment inserts 4 bytes of padding");
+
+static uint32_t read_le32(const unsigned char *bytes)
+{
+    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) |
+           ((uint32_t)bytes[3] << 24);
+}
+
+static int64_t read_le64(const unsigned char *bytes)
+{
+    uint64_t value = (uint64_t)read_le32(bytes) | ((uint64_t)read_le32(bytes + 4) << 32);
+    return (int64_t)value;
+}
+
+bool flight_feed_quota_decode(const void *bytes, size_t length, flight_feed_quota *out)
+{
+    const unsigned char *raw = bytes;
+    uint32_t magic;
+    int32_t version;
+    flight_feed_quota decoded;
+    if (!raw || !out) return false;
+    if (length != FLIGHT_FEED_QUOTA_V1_BYTES && length != FLIGHT_FEED_QUOTA_V2_BYTES) return false;
+    magic = read_le32(raw);
+    version = (int32_t)read_le32(raw + 4);
+    if (magic != FLIGHT_FEED_QUOTA_MAGIC) return false;
+    if (length == FLIGHT_FEED_QUOTA_V1_BYTES && version != 1) return false;
+    if (length == FLIGHT_FEED_QUOTA_V2_BYTES && version != FLIGHT_FEED_QUOTA_VERSION) return false;
+    memset(&decoded, 0, sizeof decoded);
+    decoded.magic = magic;
+    decoded.version = version;
+    decoded.quota_day = (int32_t)read_le32(raw + 8);
+    decoded.requests[FLIGHT_PROV_ADSB_FI] = (int32_t)read_le32(raw + 12);
+    decoded.requests[FLIGHT_PROV_ADSB_LOL] = (int32_t)read_le32(raw + 16);
+    if (length == FLIGHT_FEED_QUOTA_V2_BYTES) {
+        decoded.cooldown_until_s[FLIGHT_PROV_ADSB_FI] = read_le64(raw + 24);
+        decoded.cooldown_until_s[FLIGHT_PROV_ADSB_LOL] = read_le64(raw + 32);
+    }
+    *out = decoded;
+    return true;
 }
 
 void flight_feed_fix_publish(flight_feed_fix *slot, int32_t lat_e6, int32_t lon_e6,

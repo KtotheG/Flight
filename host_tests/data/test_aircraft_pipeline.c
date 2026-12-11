@@ -1,5 +1,6 @@
 #include "flight_data.h"
 #include "flight_feed.h"
+#include "flight_http_headers.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -473,6 +474,95 @@ static void test_fix_snapshot_interleaving(void)
     assert(flight_feed_fix_same(&latest, &slot));
 }
 
+static void write_le32(unsigned char *dst, uint32_t value)
+{
+    dst[0] = (unsigned char)value;
+    dst[1] = (unsigned char)(value >> 8);
+    dst[2] = (unsigned char)(value >> 16);
+    dst[3] = (unsigned char)(value >> 24);
+}
+
+static void test_response_retry_after_and_v1_blob(void)
+{
+    flight_http_headers headers;
+    flight_feed feed;
+    flight_traffic traffic;
+    flight_feed_plan plan;
+    flight_feed_quota decoded;
+    flight_feed_quota sentinel;
+    unsigned char v1[FLIGHT_FEED_QUOTA_V1_BYTES];
+    unsigned char v2[FLIGHT_FEED_QUOTA_V2_BYTES];
+    split_http http = {.fi_status = 429, .lol_status = 200, .retry_after_s = FLIGHT_HTTP_RETRY_AFTER_MAX_S,
+                       .body = fixture_body};
+
+    flight_http_headers_init(&headers);
+    assert(headers.retry_after_s == -1);
+    flight_http_headers_add(&headers, "Content-Type", 12, "application/json", 16);
+    assert(headers.retry_after_s == -1);
+    flight_http_headers_add(&headers, "Retry-After", 11, "86400", 5);
+    assert(headers.retry_after_s == FLIGHT_HTTP_RETRY_AFTER_MAX_S);
+    flight_http_headers_init(&headers);
+    flight_http_headers_add(&headers, "retry-after", 11, "86401", 5);
+    assert(headers.retry_after_s == -1);
+    flight_http_headers_add(&headers, "RETRY-AFTER", 11, " 120\r", 5);
+    assert(headers.retry_after_s == 120);
+
+    flight_feed_init(&feed);
+    assert(flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic) ==
+           FLIGHT_FEED_HTTP_429);
+    assert(flight_feed_not_before_ms(&feed, FLIGHT_PROV_ADSB_FI) ==
+           (int64_t)FLIGHT_HTTP_RETRY_AFTER_MAX_S * 1000);
+    flight_feed_init(&feed);
+    http.retry_after_s = FLIGHT_HTTP_RETRY_AFTER_MAX_S + 1;
+    http.fi_calls = 0;
+    assert(flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic) ==
+           FLIGHT_FEED_HTTP_429);
+    assert(flight_feed_not_before_ms(&feed, FLIGHT_PROV_ADSB_FI) ==
+           (int64_t)FLIGHT_HTTP_RETRY_AFTER_MAX_S * 1000);
+
+    memset(v1, 0x5a, sizeof v1);
+    write_le32(v1, FLIGHT_FEED_QUOTA_MAGIC);
+    write_le32(v1 + 4, 1);
+    write_le32(v1 + 8, (uint32_t)(DEVICE_NOW / 86400));
+    write_le32(v1 + 12, 0);
+    write_le32(v1 + 16, FLIGHT_ADSB_LOL_DAILY_CAP);
+    sentinel.magic = 1;
+    assert(!flight_feed_quota_decode(v1, sizeof v1 - 1, &sentinel));
+    assert(sentinel.magic == 1);
+    write_le32(v1 + 4, 2);
+    assert(!flight_feed_quota_decode(v1, sizeof v1, &sentinel));
+    assert(sentinel.magic == 1);
+    write_le32(v1 + 4, 1);
+    assert(flight_feed_quota_decode(v1, sizeof v1, &decoded));
+    assert(decoded.version == 1);
+    assert(decoded.requests[FLIGHT_PROV_ADSB_LOL] == FLIGHT_ADSB_LOL_DAILY_CAP);
+    assert(decoded.cooldown_until_s[FLIGHT_PROV_ADSB_FI] == 0);
+    flight_feed_init(&feed);
+    assert(flight_feed_import_quota(&feed, &decoded, DEVICE_NOW, 0) == FLIGHT_FEED_QUOTA_APPLIED);
+    assert(flight_feed_requests_today(&feed, FLIGHT_PROV_ADSB_LOL) == FLIGHT_ADSB_LOL_DAILY_CAP);
+    http.fi_calls = 0;
+    http.lol_calls = 0;
+    http.fi_status = 503;
+    http.retry_after_s = -1;
+    assert(flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic) ==
+           FLIGHT_FEED_HTTP_5XX);
+    assert(flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http, &plan, &traffic) ==
+           FLIGHT_FEED_WAIT);
+    assert(http.lol_calls == 0);
+
+    memset(v2, 0, sizeof v2);
+    write_le32(v2, FLIGHT_FEED_QUOTA_MAGIC);
+    write_le32(v2 + 4, 1);
+    assert(!flight_feed_quota_decode(v2, sizeof v2, &sentinel));
+    write_le32(v2 + 4, FLIGHT_FEED_QUOTA_VERSION);
+    write_le32(v2 + 8, (uint32_t)(DEVICE_NOW / 86400));
+    write_le32(v2 + 16, 7);
+    assert(flight_feed_quota_decode(v2, sizeof v2, &decoded));
+    assert(decoded.version == FLIGHT_FEED_QUOTA_VERSION);
+    assert(decoded.requests[FLIGHT_PROV_ADSB_LOL] == 7);
+    assert(decoded.cooldown_until_s[FLIGHT_PROV_ADSB_FI] == 0);
+}
+
 static void test_empty_sky_is_success(void)
 {
     flight_feed feed;
@@ -498,6 +588,7 @@ int main(void)
     test_retry_after_starts_at_completion();
     test_reboot_keeps_quota_and_cooldown();
     test_fix_snapshot_interleaving();
+    test_response_retry_after_and_v1_blob();
     test_empty_sky_is_success();
     puts("Aircraft pipeline cadence, staleness, nearest-first, quota and squawk tests passed");
     return 0;

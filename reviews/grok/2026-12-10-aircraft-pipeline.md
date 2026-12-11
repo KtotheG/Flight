@@ -161,6 +161,15 @@ Independent review on `7694d5c` (https://github.com/KtotheG/Flight/pull/10#pullr
 
 The live Phoenix sample was not passed through `flight_aircraft_alert_eligible`. Its `seen_pos` max was 60.36 s, which this parser removes, and its p99 was 46.2 s, which is kept on the map and is not alert-eligible. The per-aircraft gate is the host test, not that sample.
 
+## Re-review follow-up
+
+Re-review of `0e2d884` (https://github.com/KtotheG/Flight/pull/10#pullrequestreview-6294588151):
+
+- ESP-IDF 5.4.5 `esp_http_client_get_header` reads request headers. The device now records response `Retry-After` from `HTTP_EVENT_ON_HEADER` during `esp_http_client_fetch_headers`. The host test feeds that adapter function the header name and value. The feed accepts a delta up to 86,400 s, the same ceiling as the header parser, instead of clamping a daily cooldown to 3,600 s.
+- NVS load queries the stored length and decodes both a 20-byte version-1 record and a 40-byte version-2 record. A 20-byte blob whose version is not 1 is rejected. The regression builds the 20-byte record explicitly and imports an exhausted adsb.lol count from it.
+
+These checks still do not open a live 429 and do not run NVS on the device.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.

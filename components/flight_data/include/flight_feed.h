@@ -38,6 +38,9 @@
 #define FLIGHT_ADSB_LOL_DAILY_CAP 500
 #define FLIGHT_FEED_QUOTA_MAGIC 0x31305146u
 #define FLIGHT_FEED_QUOTA_VERSION 2
+/* Native little-endian sizes of the ac_quota NVS record. v1 has no cooldown. */
+#define FLIGHT_FEED_QUOTA_V1_BYTES 20u
+#define FLIGHT_FEED_QUOTA_V2_BYTES 40u
 /* Same instant as CORE_SOLAR_MIN_SYNCED_UTC. An earlier clock is not a UTC day. */
 #define FLIGHT_FEED_MIN_TRUSTED_UTC 1704067200LL
 
@@ -180,6 +183,9 @@ void flight_feed_export_quota(const flight_feed *feed, flight_feed_quota *out);
    monotonic clock, used to rebuild not_before_ms from an absolute cooldown. */
 flight_feed_quota_result flight_feed_import_quota(flight_feed *feed, const flight_feed_quota *in,
                                                   int64_t device_now_s, int64_t mono_ms);
+/* Unpacks a stored ac_quota blob. 20 bytes must be version 1. 40 bytes must be
+   version 2. Any other size or version pair is rejected and leaves out unchanged. */
+bool flight_feed_quota_decode(const void *bytes, size_t length, flight_feed_quota *out);
 
 void flight_feed_fix_publish(flight_feed_fix *slot, int32_t lat_e6, int32_t lon_e6,
                              uint32_t generation, unsigned range_nm, bool located, bool online);
