@@ -180,6 +180,13 @@ int flight_feed_failures(const flight_feed *feed, flight_provider_id provider)
     return feed->failures[provider];
 }
 
+unsigned flight_feed_query_radius_nm(unsigned viewport_nm)
+{
+    if (viewport_nm < 1) return 1;
+    if (viewport_nm > 250) return 250;
+    return viewport_nm;
+}
+
 void flight_feed_export_quota(const flight_feed *feed, flight_feed_quota *out)
 {
     if (!out) return;

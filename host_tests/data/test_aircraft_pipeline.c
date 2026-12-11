@@ -657,6 +657,34 @@ static void test_metered_reserve_and_commit_faults(void)
     assert(http.calls == 0);
 }
 
+static void test_tenths_selection_uses_whole_nm_query(void)
+{
+    flight_feed feed;
+    flight_feed_plan plan;
+    flight_feed_fix captured;
+    flight_feed_fix latest;
+    char url_radius[16];
+    memset(&captured, 0, sizeof captured);
+    /* 500 is 50.0 NM on the tenths branch. Identity keeps 500. */
+    flight_feed_fix_publish(&captured, 33448400, -112074000, 3, 500, true, true);
+    captured.query_nm = flight_feed_query_radius_nm(100);
+    assert(captured.range_nm == 500);
+    assert(captured.query_nm == 100);
+    assert(flight_feed_query_radius_nm(500) == 250);
+    assert(flight_feed_query_radius_nm(855) == 250);
+    assert(flight_feed_query_radius_nm(0) == 1);
+    flight_feed_init(&feed);
+    flight_feed_begin(&feed, 0, DEVICE_NOW, captured.lat_e6 / 1e6, captured.lon_e6 / 1e6,
+                      captured.query_nm, &plan);
+    snprintf(url_radius, sizeof url_radius, "/dist/%u", captured.query_nm);
+    assert(strstr(plan.url, url_radius));
+    assert(!strstr(plan.url, "/dist/500"));
+    assert(!strstr(plan.url, "/dist/250"));
+    flight_feed_fix_read(&captured, &latest);
+    assert(latest.range_nm == 500);
+    assert(flight_feed_fix_same(&captured, &latest));
+}
+
 static void test_empty_sky_is_success(void)
 {
     flight_feed feed;
@@ -685,6 +713,7 @@ int main(void)
     test_response_retry_after_and_v1_blob();
     test_same_second_fetch_is_current();
     test_metered_reserve_and_commit_faults();
+    test_tenths_selection_uses_whole_nm_query();
     test_empty_sky_is_success();
     puts("Aircraft pipeline cadence, staleness, nearest-first, quota and squawk tests passed");
     return 0;

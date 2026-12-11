@@ -380,7 +380,7 @@ static void traffic_task(void *arg)
         seen_generation = req.generation;
         seen_range = req.range_nm;
         result = flight_feed_poll_committed(&feed, mono_ms, now, req.lat_e6 / 1e6, req.lon_e6 / 1e6,
-                                            req.range_nm, device_http, NULL, commit_aircraft_quota, NULL,
+                                            req.query_nm, device_http, NULL, commit_aircraft_quota, NULL,
                                             &plan, &parsed);
         if (result == FLIGHT_FEED_WAIT || result == FLIGHT_FEED_COMMIT_FAILED) {
             int64_t wait_ms = plan.ready_at_ms - mono_ms;
@@ -785,9 +785,15 @@ void app_main(void)
         draw(located ? &map : NULL, generation, now);
         if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
             bool expedite = traffic_expedite_pending || traffic_fix.expedite;
+            unsigned query_nm = 1;
             traffic_expedite_pending = false;
+            if (located)
+                query_nm = flight_feed_query_radius_nm(flight_map_traffic_radius_nm(&map));
+            /* range_nm stays the raw selection for identity, stale, and previous-range.
+               The provider request uses the whole-NM viewport bound, never the tenths value. */
             flight_feed_fix_publish(&traffic_fix, home.home.lat_e6, home.home.lon_e6, generation,
                                     range_nm, located, online);
+            traffic_fix.query_nm = query_nm;
             if (expedite) traffic_fix.expedite = true;
             xSemaphoreGive(traffic_lock);
         }

@@ -177,6 +177,10 @@ Additional hold on `0e2d884` (https://github.com/KtotheG/Flight/pull/10#pullrequ
 - A metered adsb.lol attempt is counted and committed before the request is sent. If that commit fails, the count is rolled back and nothing is sent. If the device resets after the commit and before HTTP, the saved count is already consumed. An observed cooldown is committed before another request is allowed; a failed commit holds the next request. The host test covers both fault points. The worker calls `nvs_commit` itself. It no longer waits for the UI loop, so a weather or imagery fetch cannot widen that window.
 - `fetched_at` is the completion `time(NULL)`, not elapsed milliseconds rounded up. A 100 ms request that finishes in the same UTC second stays `FLIGHT_CURRENT`. Request spacing still uses the monotonic completion time. The host test is `test_same_second_fetch_is_current`.
 
+## Range integration with PR #12
+
+Codex review of `acfcd202` (https://github.com/KtotheG/Flight/pull/10#issuecomment-7638010306): the raw selection stays on the snapshot for generation, stale, and previous-range checks. The provider URL uses `flight_map_traffic_radius_nm`, then clamps to 1..250 NM. A 50 NM viewport is 100 NM on the wire, not 500. A 2.5 NM fractional half-height is 5 NM. A viewport bound of 855 NM is requested as 250 NM. Host tests cover those three.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.

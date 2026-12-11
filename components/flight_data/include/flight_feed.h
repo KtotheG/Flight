@@ -155,7 +155,10 @@ typedef struct {
     int32_t lat_e6;
     int32_t lon_e6;
     uint32_t generation;
+    /* Raw UI selection. On the tenths-of-a-mile branch this is not nautical miles. */
     unsigned range_nm;
+    /* Whole-NM provider query. Not part of the snapshot identity. */
+    unsigned query_nm;
     bool located;
     bool online;
     bool expedite;
@@ -206,6 +209,8 @@ const char *flight_provider_credit_url(const char *provider);
 int64_t flight_feed_not_before_ms(const flight_feed *feed, flight_provider_id provider);
 int flight_feed_requests_today(const flight_feed *feed, flight_provider_id provider);
 int flight_feed_failures(const flight_feed *feed, flight_provider_id provider);
+/* Clamp a viewport radius to the providers' 1..250 NM query window. */
+unsigned flight_feed_query_radius_nm(unsigned viewport_nm);
 
 void flight_feed_export_quota(const flight_feed *feed, flight_feed_quota *out);
 /* Installs today's counts and any cooldown that is still in the future.

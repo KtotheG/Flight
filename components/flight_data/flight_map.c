@@ -40,6 +40,24 @@ bool flight_map_project(const flight_map *map, double lat, double lon,
     return true;
 }
 
+unsigned flight_map_traffic_radius_nm(const flight_map *map)
+{
+    if (!map || map->half_height <= 0) return 0;
+    double latitude = map->latitude_e6 * RAD / 1e6;
+    double south = atan(sinh((map->center_y - map->half_height) / WORLD_RADIUS));
+    double north = atan(sinh((map->center_y + map->half_height) / WORLD_RADIUS));
+    double half_longitude = ASPECT * map->half_height / WORLD_RADIUS;
+    double half_latitude = fmax(latitude - south, north - latitude) / 2;
+    double nearest_equator = fmax(south, fmin(0.0, north));
+
+    /* Bound each haversine term over the viewport independently. */
+    double sin_latitude = sin(half_latitude);
+    double sin_longitude = sin(half_longitude / 2);
+    double haversine = sin_latitude * sin_latitude +
+                       cos(latitude) * cos(nearest_equator) * sin_longitude * sin_longitude;
+    return (unsigned)ceil(2 * WORLD_RADIUS * asin(sqrt(fmin(1.0, haversine))) / 1852.0);
+}
+
 bool flight_map_url(const flight_map *map, flight_map_layer layer, char *out, size_t size)
 {
     if (!map || !out || !size || map->half_height <= 0) return false;
