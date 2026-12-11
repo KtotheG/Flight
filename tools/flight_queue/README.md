@@ -28,6 +28,21 @@ Run `python3 -B -m unittest -v` here.
 Active claims exclude all packages sharing a branch. Once tests and the
 published handoff are verified, the trusted executor may record completion
 with the same arguments followed by `--complete FULL_COMMIT_SHA`. This
-checks SHA syntax only. Verify the remote head separately. A completed
+checks the exact published Flight branch head. Verify the work separately. A completed
 reservation still blocks ticket and package replay. Old claims remain
 active until individually reconciled. Completion records are not approvals.
+
+For a new assignment of the same package use a newer comment, a fresh
+ticket and `--after OLD_TICKET` at claim time. The predecessor must be a
+completed reservation for that package, role and branch. One successor
+per ticket is allowed. The successor must publish a different head.
+The SQLite package column stores the unique reservation key, including
+the predecessor suffix for successors. The payload stores the package.
+
+The CLI compares the supplied commit with the live GitHub ref and refuses
+missing, ambiguous, stale or unreachable refs. This is a point-in-time
+check, not proof of identity, ancestry, task content or test success.
+The internal complete function assumes its caller already verified the
+handoff. Keep the database local to the trusted worker. A lost database
+or isolated replicas cannot prevent duplicates. Reconcile with GitHub
+before resuming after any loss of state.
