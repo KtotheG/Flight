@@ -1,0 +1,36 @@
+Rehearsal tree a4573feb07be825409b495fbe6564ffcdb4d060a. Base b6dc3ce with #27 5083905 #28 9bc2a79 #29 85eed7f #30 f88fb30 #31 4277ca0
+Building rev3
+Sat Dec 12 20:24:55 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+dcaf410da8b79142dd2ca60abf002606502a0f2a7b78cccaa6769309e6ee6962  out/airspace_personal.bin
+98f5aacc19a52ed277a3e43160368fc89a3f17caf9b43ad0aac7100ff80b652d  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 20:28:32 UTC 2026
+Building early
+Sat Dec 12 20:28:32 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+b3a7bcd51c8bd9067970350b3230677ab8bc2d69edc2110e85ce5ad299d4af95  out/airspace_personal.bin
+ca4dba4f6f9defe641ea07b229aadff9d57324dbcc6a62f2c602c9a200c41b71  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed on rerun after freeing disk space (mktemp ENOSPC)
+Mounted cache test truncated
+mktemp: failed to create directory via template ‘/tmp/tmp.XXXXXXXXXX’: No space left on device
+cat: /tmp/tmp.S1T4Hor6Ub/truncated.log: No such file or directory
+Mounted cache test jpeg
+Mounted cache test png
+Mounted cache test complete
+Mounted cache test truncated
+Same early binary as above on rerun. Both archives passed CRC, manifest and 18 single-bit fault injections per profile. Isolated local #30 plus #31 tree 3fdd7b5670d9114c25bdfbdcbbdedfd7a9925555 passed 20 installer tests and data suite.
+Foreground dispatch passed 512 states over six draws each
