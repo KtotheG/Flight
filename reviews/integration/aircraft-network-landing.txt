@@ -1,0 +1,65 @@
+Integration 1f39d9720f853a7fb414c36ed1fe271ae2d4ab3e tree 55ded0c62fbdb95344d386e2a73efbbabeb9945e
+Local builds from predicted tree verified identical to merged tree. ESP-IDF 5.4.5 and ESP-EMU 1.4.0.
+Building rev3
+Sat Dec 12 16:16:52 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+67e3fe84f61f4a160497554e6da5e853ee61163df2fc6a374b8cdd1b74af40e3  out/airspace_personal.bin
+8f78e254f1bcd774fec34d50f808d2808c1968672f4bfdc3c297515f66857199  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 16:20:19 UTC 2026
+Building early
+Sat Dec 12 16:20:19 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+1d710fbe6f4d3f7426ad53682cdf6ebb5d5b3a1633fff7a82de16e6600a6b638  out/airspace_personal.bin
+8dd6727b0a6c151bb5b287c93194fd0a1c72d1e68dea48104a4fc42fadef360e  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed
+early passed
+Sat Dec 12 16:24:03 UTC 2026
+combined-early.zip airspace_personal.bin 1442240 bytes 1d710fbe6f4d3f7426ad53682cdf6ebb5d5b3a1633fff7a82de16e6600a6b638 PASS
+combined-early.zip bootloader.bin 22848 bytes 26934d43374c55777c24d2e41a917bd99527f55b379094ad4e8da8bfdac84c9d PASS
+combined-rev3.zip airspace_personal.bin 1441520 bytes 67e3fe84f61f4a160497554e6da5e853ee61163df2fc6a374b8cdd1b74af40e3 PASS
+combined-rev3.zip bootloader.bin 22848 bytes bf49693309502e1b1884a16366c9d483deee49e53f17651bfcd7ebcc3388596f PASS
+ZIP-only upgrades of legacy 50 NM fixture. Same image started twice per profile.
+rev3
+NVS SHA256 3e609e90b022b693d3c282a52172bfff0ee2eb4b6da3c753ed71962b6bdb35b2
+I (629) flight: UI ready, home=READY, SD=unavailable
+I (629) flight: Display settings: range=50.0 NM, mode=photo, theme=1, ring=3
+I (629) flight: UI ready, home=READY, SD=unavailable
+I (629) flight: Display settings: range=50.0 NM, mode=photo, theme=1, ring=3
+early
+NVS SHA256 3e609e90b022b693d3c282a52172bfff0ee2eb4b6da3c753ed71962b6bdb35b2
+I (657) flight: UI ready, home=READY, SD=unavailable
+I (657) flight: Display settings: range=50.0 NM, mode=photo, theme=1, ring=3
+I (657) flight: UI ready, home=READY, SD=unavailable
+I (657) flight: Display settings: range=50.0 NM, mode=photo, theme=1, ring=3
+core_location: 29 tests, 3157 checks, 0 failed
+core_location_nvs: 7 tests, 71 checks, 0 failed
+core_solar: 12 tests, 23088 checks, 0 failed
+baseline_compat: 4 tests, 10516 checks, 0 failed
+Flight data parser and freshness regressions passed
+ICAO parser short-input bounds checks passed
+Aircraft pipeline cadence, staleness, nearest-first, quota and squawk tests passed
+Map cache framing and truncation checks passed
+Radar view: 0 lookups, 0 requests
+Photo cache revalidation, offline reuse and retry deadline passed
+Display wake passed: 500 arrival phases, coalescing, FIFO, timeout and allocation fallback
+Startup AWC requests: 1
+AWC reuse, station isolation and shared throttling passed
+Foreground dispatch passed 128 states over six draws each
+Production phone handlers passed with simulated HTTP and network interfaces
+18 installer tests, SDL pointer workflow, mocked lost IP and reacquisition passed.
+Push 48997300174 passed. Network 48997306005 attempt 1 timed out connecting to api.adsb.lol after both weather providers passed. Attempt 2 passed unchanged. Same failure in 48992973295 attempt 1 before #10 and #11.
+No sustained aircraft freshness, physical acceptance or companion reset claim.
