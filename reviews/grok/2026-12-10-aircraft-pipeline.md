@@ -216,6 +216,10 @@ Follow-up `9616c2e20f45868732905f7e2305b026558a0591` on `5808b30`. `refresh_map`
 
 The host test extracts the production function. Six hundred one-second radar calls with a mounted card, missing files, and failed HTTPS make 0 `stat` calls and 0 downloads. The previous path made 1200 `stat` calls and 4 downloads. Returning to photo mode keeps the 300 s retry deadline, re-inspects a cached pair while offline, and clears the paths again in radar mode. Host data tests passed locally with gcc and cJSON 1.7.19, including that case.
 
+## Marker press identity
+
+`5a99df057671435883fff7ca2d591b78dcedbd1f` on `codex/track-touch-identity`, parent `128f534`. Cherry-picked here. A press records the marker. A redraw that hides the marker or puts a different ICAO in that slot clears the press, so the release does not select the new occupant. The same ICAO staying in the slot still selects. `flight_ui` is zeroed on create, so the press flag starts clear. SDL touch workflow passed locally with LVGL 9.3.0 and `SDL_VIDEODRIVER=dummy`: reassignment of `abcdef` to `123456` does not emit, disappearance does not emit, and a following redraw of the same aircraft selects `abcdef`. The committed test drives the center slot. The flag is per marker.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.
