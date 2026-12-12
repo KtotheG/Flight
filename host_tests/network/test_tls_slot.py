@@ -15,7 +15,9 @@ code = r"""
 #define ESP_LOGI(tag, fmt, ok, elapsed) ((void)(elapsed))
 static int64_t esp_timer_get_time(void) { return 0; }
 typedef struct { int status, retry_after_s; bool timed_out; } flight_http_result;
-static int tls_slot, held, blocked, releases, calls;
+typedef int SemaphoreHandle_t;
+static int background_slot, traffic_slot, held, blocked, releases, calls;
+static bool reusable_query(const char *url, const char *payload) { return false; }
 static int xSemaphoreTake(int slot, int ms) {
     assert(slot && !held && (ms == 7000 || ms == 1500));
     return held = !blocked;
@@ -43,7 +45,7 @@ int main(void) {
     flight_http_result info = {.status = 200};
     assert(!flight_https_exchange("", NULL, 0, &out, &len, &info));
     assert(!out && !len && info.timed_out && !info.status && info.retry_after_s == -1);
-    tls_slot = blocked = 1;
+    background_slot = blocked = 1;
     assert(!flight_https_exchange("", NULL, 1500, &out, &len, NULL));
     assert(!flight_https_image("", "", false));
     assert(!calls && !releases);
