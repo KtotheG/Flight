@@ -14,3 +14,18 @@ The 1024×600 SDL window runs the same LVGL widgets and callbacks as the board.
 The runner supplies labeled fixtures. The automated workflow sends SDL pointer
 events, including touches on the LVGL keyboard. The LCD, physical touch
 controller, Wi-Fi, NVS and SD are outside this simulator's coverage.
+
+Tap a marker to inspect its position and aircraft details. The panel moves to
+the left for an eastern marker. Drag inside the details to scroll. Close clears
+the selection and restores the airport panel. Done hides the controls while
+keeping the selected marker highlighted. Settings changes the ring, sweep and
+selection color together.
+
+To capture the synthetic aircraft detail view during the pointer test, run
+
+```sh
+SDL_VIDEODRIVER=dummy FLIGHT_SIM_DETAIL=detail.bmp ./build/simulator/flight_simulator --test
+```
+
+The simulator withdraws a track to test expiry handling in the UI. It supplies
+fixture text directly, so this test does not verify provider fields or timing.

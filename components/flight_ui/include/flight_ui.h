@@ -37,6 +37,10 @@ typedef struct {
     lv_opa_t lights_opacity;
     const flight_ui_track *tracks;
     size_t track_count;
+    /* Fresh selection only. Clear both when the position expires.
+       FLIGHT_UI_TRACK carries a six-character ID or "" to close. */
+    const char *selected_id;
+    const char *detail;
 } flight_ui_view;
 
 typedef enum {

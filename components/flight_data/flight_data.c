@@ -1,6 +1,7 @@
 #include "flight_data.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "cJSON.h"
@@ -191,6 +192,9 @@ static bool aircraft_parse(flight_aircraft *out, const cJSON *item, int64_t now_
         .positioned = true
     };
     memcpy(out->hex, hex, sizeof out->hex);
+    const cJSON *gs = field(item, "gs"), *track = field(item, "track");
+    out->ground_speed_kt = bounded_number(gs, 0, 2500) ? (int16_t)lround(gs->valuedouble) : -1;
+    out->track_deg = bounded_number(track, 0, 360) ? (int16_t)(lround(track->valuedouble) % 360) : -1;
     if (now_ms > 0) {
         int64_t age_ms = (int64_t)llround(seen->valuedouble * 1000.0);
         out->position_time_ms = age_ms < now_ms ? now_ms - age_ms : 0;
@@ -367,6 +371,51 @@ double flight_aircraft_position_age_s(const flight_traffic *traffic, const fligh
     if (!isfinite(aircraft->position_age_s) || aircraft->position_age_s < 0)
         return INFINITY;
     return aircraft->position_age_s + elapsed;
+}
+
+static const char *emergency_label(flight_emergency emergency)
+{
+    switch (emergency) {
+    case FLIGHT_EMERGENCY_GENERAL: return "general";
+    case FLIGHT_EMERGENCY_LIFEGUARD: return "lifeguard";
+    case FLIGHT_EMERGENCY_MINFUEL: return "minfuel";
+    case FLIGHT_EMERGENCY_NORDO: return "nordo";
+    case FLIGHT_EMERGENCY_UNLAWFUL: return "unlawful";
+    case FLIGHT_EMERGENCY_DOWNED: return "downed";
+    case FLIGHT_EMERGENCY_RESERVED: return "reserved";
+    default: return NULL;
+    }
+}
+
+bool flight_aircraft_detail(char *out, size_t capacity, const flight_traffic *traffic,
+                            const flight_aircraft *a, int64_t now, bool stale, bool previous_range)
+{
+    if (!out || !capacity) return false;
+    out[0] = 0;
+    double age = flight_aircraft_position_age_s(traffic, a, now);
+    if (!isfinite(age) || age < 0 || age > FLIGHT_POSITION_STALE_S) return false;
+    char altitude[24] = "Unknown", distance[24] = "Unknown";
+    char speed[16] = "Unknown", track[16] = "Unknown";
+    if (a->on_ground) strcpy(altitude, "On ground");
+    else if (a->altitude_known) snprintf(altitude, sizeof altitude, "%d ft", a->altitude_ft);
+    if (a->ground_speed_kt >= 0) snprintf(speed, sizeof speed, "%d kt", a->ground_speed_kt);
+    if (a->track_deg >= 0) snprintf(track, sizeof track, "%03d deg", a->track_deg);
+    if (isfinite(a->distance_nm) && a->distance_nm >= 0)
+        snprintf(distance, sizeof distance, "%.1f NM", a->distance_nm);
+    const char *emergency = emergency_label(a->emergency);
+    int n = snprintf(out, capacity,
+                     "%s%s%s\n%s  |  ICAO %s\nPosition age %.1f s\nDistance %s\n"
+                     "Altitude %s\nGround speed %s\nTrack %s\n%.4f, %.4f\nSquawk %s%s%s%s",
+                     stale || previous_range ? "STALE  " : "",
+                     traffic->provider[0] ? traffic->provider : "Aircraft feed",
+                     previous_range ? " (previous range)" : "",
+                     a->callsign[0] ? a->callsign : "No callsign", a->hex, age, distance,
+                     altitude, speed, track, a->latitude, a->longitude,
+                     a->squawk[0] ? a->squawk : "Unknown", emergency ? "\nEmergency: " : "",
+                     emergency ? emergency : "", a->military ? "\nMilitary" : "");
+    if (n >= 0 && (size_t)n < capacity) return true;
+    out[0] = 0;
+    return false;
 }
 
 bool flight_aircraft_alert_eligible(const flight_traffic *traffic, const flight_aircraft *aircraft,

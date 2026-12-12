@@ -294,7 +294,8 @@ static void handle_command(const command *cmd)
         }
         break;
     case FLIGHT_UI_TRACK:
-        if (strlen(cmd->text) == 6) memcpy(selected, cmd->text, sizeof selected);
+        if (!cmd->text[0]) selected[0] = 0;
+        else if (strlen(cmd->text) == 6) memcpy(selected, cmd->text, sizeof selected);
         break;
     case FLIGHT_UI_RELOCATE: {
         core_fix_t fix = {.pos = {strtod(cmd->text, NULL), strtod(cmd->second, NULL)},
@@ -437,20 +438,6 @@ static void traffic_task(void *arg)
             if (result != FLIGHT_FEED_OK || current_request)
                 wake_display();
         }
-    }
-}
-
-static const char *emergency_label(flight_emergency emergency)
-{
-    switch (emergency) {
-    case FLIGHT_EMERGENCY_GENERAL: return "general";
-    case FLIGHT_EMERGENCY_LIFEGUARD: return "lifeguard";
-    case FLIGHT_EMERGENCY_MINFUEL: return "minfuel";
-    case FLIGHT_EMERGENCY_NORDO: return "nordo";
-    case FLIGHT_EMERGENCY_UNLAWFUL: return "unlawful";
-    case FLIGHT_EMERGENCY_DOWNED: return "downed";
-    case FLIGHT_EMERGENCY_RESERVED: return "reserved";
-    default: return NULL;
     }
 }
 
@@ -648,7 +635,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     static uint32_t shown_generation;
     static unsigned shown_range;
     static bool shown_valid;
-    char location[80], aircraft_status[320];
+    char location[80], aircraft_status[320], detail[384] = {0};
     char status[100];
     bool online = flight_wifi_online();
     if (map)
@@ -691,27 +678,12 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
                      shown_range != range_tenths_nm ? " (previous range)" : "", credit);
         for (size_t i = 0; i < shown.count && count < FLIGHT_UI_TRACKS; ++i) {
             const flight_aircraft *a = &shown.aircraft[i];
-            const char *emergency = emergency_label(a->emergency);
             float east, north;
             if (!flight_map_project(map, a->latitude, a->longitude, &east, &north)) continue;
             tracks[count++] = (flight_ui_track){a->hex, a->callsign[0] ? a->callsign : a->hex, east, north};
-            if (strcmp(selected, a->hex) == 0) {
-                size_t used = strlen(aircraft_status);
-                if (a->altitude_known)
-                    snprintf(aircraft_status + used, sizeof aircraft_status - used,
-                             "\n%s | %d ft", tracks[count - 1].label, a->altitude_ft);
-                else
-                    snprintf(aircraft_status + used, sizeof aircraft_status - used,
-                             "\n%s | %s", tracks[count - 1].label,
-                             a->on_ground ? "On ground" : "Altitude unavailable");
-                used = strlen(aircraft_status);
-                if (a->squawk[0] || emergency || a->military)
-                    snprintf(aircraft_status + used, sizeof aircraft_status - used,
-                             "%s%s%s%s%s",
-                             a->squawk[0] ? " | squawk " : "", a->squawk,
-                             emergency ? " | " : "", emergency ? emergency : "",
-                             a->military ? " | military" : "");
-            }
+            if (!strcmp(selected, a->hex) && (photo || east * east + north * north <= 1.0f))
+                flight_aircraft_detail(detail, sizeof detail, &shown, a, now, stale,
+                                       shown_range != range_tenths_nm);
         }
     } else {
         snprintf(aircraft_status, sizeof aircraft_status, "Aircraft data unavailable");
@@ -748,7 +720,9 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     bool timed = core_solar_for_home(&home, now, &solar);
     const char *photo_source = photo && map && image_sources[0][0] ? image_sources[0] : NULL;
     const char *lights = timed && photo_source && image_sources[1][0] ? image_sources[1] : NULL;
+    if (!detail[0]) selected[0] = 0;
     flight_ui_view view = {
+        .selected_id = selected, .detail = detail,
         .status = status, .location = location, .traffic = aircraft_status, .weather = weather,
         .tracks = tracks, .track_count = count, .photo = photo_source, .lights = lights,
         .darkness = timed ? (lv_opa_t)((1.0 - solar.lighting.day) * 255.0) : 0,

@@ -14,6 +14,7 @@ typedef struct {
     unsigned value;
     unsigned events;
     char text[16];
+    char selected_id[7];
     flight_ui_track tracks[2];
 } simulation;
 
@@ -44,7 +45,14 @@ static void dispatch(flight_ui_action action, unsigned value, const char *text, 
         };
         sim->view.weather = reports[value];
     } else if (action == FLIGHT_UI_TRACK) {
-        sim->view.traffic = "Fixture aircraft SIM100\nAltitude 5200 ft";
+        snprintf(sim->selected_id, sizeof sim->selected_id, "%s", text);
+        sim->view.selected_id = sim->selected_id;
+        sim->view.detail = !text[0] ? NULL : !strcmp(text, "abcdef") ?
+            "SIM100   |   5,200 ft\nPosition 3 s old   |   0.0 NM from home\n"
+            "Ground speed   218 kt\nTrack   087 deg   |   Heading unknown\n"
+            "Vertical rate   +600 ft/min\nSquawk   1243\n"
+            "Registration   Unknown\nAircraft type   Unknown\nOperator   Unknown" :
+            "SIM204   |   Altitude unavailable";
     } else if (action == FLIGHT_UI_RELOCATE) {
         sim->view.location = "Home setup requested (simulated)";
     }
@@ -107,17 +115,17 @@ static void click(int x, int y)
     pointer_button(x, y, SDL_MOUSEBUTTONUP);
 }
 
-static void scroll_report(void)
+static void scroll_report(int start_y)
 {
     SDL_Event event = {0};
     event.button.windowID = SDL_GetWindowID(sim_window());
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = 810;
-    event.button.y = 515;
+    event.button.y = start_y;
     event.type = SDL_MOUSEBUTTONDOWN;
     SDL_PushEvent(&event);
     pump();
-    for (int y = 490; y >= 365; y -= 25) {
+    for (int y = start_y - 25; y >= start_y - 150; y -= 25) {
         event = (SDL_Event){0};
         event.type = SDL_MOUSEMOTION;
         event.motion.windowID = SDL_GetWindowID(sim_window());
@@ -132,7 +140,7 @@ static void scroll_report(void)
     event.button.windowID = SDL_GetWindowID(sim_window());
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = 810;
-    event.button.y = 365;
+    event.button.y = start_y - 150;
     SDL_PushEvent(&event);
     pump();
 }
@@ -156,6 +164,18 @@ static void expect_controls(lv_obj_t *root, bool shown)
             fputs("Controls visibility does not match map mode\n", stderr);
             exit(EXIT_FAILURE);
         }
+    }
+}
+
+static void expect_detail(lv_obj_t *root, const char *expected)
+{
+    lv_obj_t *card = lv_obj_get_child(root, 5);
+    lv_obj_t *body = lv_obj_get_child(card, 2);
+    if (lv_obj_has_flag(card, LV_OBJ_FLAG_HIDDEN) != !expected ||
+        lv_obj_has_flag(lv_obj_get_child(root, 4), LV_OBJ_FLAG_HIDDEN) != !!expected ||
+        strcmp(lv_label_get_text(lv_obj_get_child(body, 0)), expected ? expected : "")) {
+        fputs("Aircraft details and weather visibility disagree with selection\n", stderr);
+        exit(EXIT_FAILURE);
     }
 }
 
@@ -218,6 +238,29 @@ static void test(simulation *sim)
     flight_ui_render(sim->ui, &sim->view);
     pointer_button(512, 300, SDL_MOUSEBUTTONUP);
     expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", 4);
+    expect_detail(root, sim->view.detail);
+    char long_detail[1024] = {0};
+    for (unsigned i = 0; i < 30; ++i) strcat(long_detail, "Test aircraft detail line\n");
+    sim->view.detail = long_detail;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    scroll_report(390);
+    lv_obj_t *card = lv_obj_get_child(root, 5);
+    lv_obj_t *body = lv_obj_get_child(card, 2);
+    if (lv_obj_get_scroll_y(body) < 50) {
+        fputs("Aircraft details did not scroll\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    /* Even a stale detail string cannot survive loss of its matching marker. */
+    sim->view.track_count = 0;
+    flight_ui_render(sim->ui, &sim->view);
+    expect_detail(root, NULL);
+    sim->view.track_count = 2;
+    sim->view.selected_id = NULL;
+    sim->view.detail = NULL;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    expect_detail(root, NULL);
     for (unsigned i = 0; i < 5; ++i) {
         click(670 + 72 * i, 236);
         expect(sim, FLIGHT_UI_WEATHER, i, "", 5 + i);
@@ -228,7 +271,7 @@ static void test(simulation *sim)
     sim->view.weather = long_report;
     flight_ui_render(sim->ui, &sim->view);
     pump();
-    scroll_report();
+    scroll_report(515);
     lv_area_t viewport;
     lv_obj_get_coords(map, &viewport);
     if (viewport.x1 != 0 || viewport.y1 != 0 ||
@@ -330,6 +373,9 @@ static void test(simulation *sim)
         capture(capture_path);
         click(512, 300);
         expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", 12);
+        expect_detail(root, sim->view.detail);
+        click(940, 144);
+        expect(sim, FLIGHT_UI_TRACK, 0, "", 13);
         expect_controls(root, true);
     }
     for (int i = 3; i <= 5; ++i) {
@@ -363,7 +409,42 @@ static void test(simulation *sim)
     flight_ui_set_ring_color(sim->ui, FLIGHT_RING_COLOR_COUNT);
     if (!lv_color_eq(lv_obj_get_style_border_color(outer_ring, 0), lv_color_hex(colors[FLIGHT_RING_WHITE])))
         exit(EXIT_FAILURE);
-    puts("SDL pointer workflow passed: range, mode, theme, track, five weather tabs, "
+    /* Open from the bare map, change tracks, move east and close on the left. */
+    flight_ui_restore(sim->ui, 250, false, 0);
+    flight_ui_set_ring_color(sim->ui, FLIGHT_RING_CYAN);
+    project_fixture(sim, 250);
+    sim->view = (flight_ui_view){.tracks = sim->tracks, .track_count = 2,
+        .location = "New York area", .status = "Simulator fixture",
+        .traffic = "Simulator   |   oldest position 5 s\n2 positions\nSynthetic data"};
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    events_before = sim->events;
+    click(512, 300);
+    expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", events_before + 1);
+    expect_detail(root, sim->view.detail);
+    if (lv_obj_get_scroll_y(body)) exit(EXIT_FAILURE);
+    const char *detail_capture = getenv("FLIGHT_SIM_DETAIL");
+    pump();
+    if (detail_capture) capture(detail_capture);
+    click(512 - west_25, 300);
+    expect(sim, FLIGHT_UI_TRACK, 0, "bcdef0", events_before + 2);
+    expect_detail(root, sim->view.detail);
+    sim->tracks[1].east = 0.8f;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_get_x(card) != 16 || !lv_obj_has_state(west_marker, LV_STATE_CHECKED))
+        exit(EXIT_FAILURE);
+    flight_ui_set_ring_color(sim->ui, FLIGHT_RING_AMBER);
+    pump();
+    if (!lv_color_eq(lv_obj_get_style_border_color(west_marker, 0), lv_color_hex(0xffc45b))) {
+        fputs("Selection highlight did not follow ring color\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    click(340, 145);
+    expect(sim, FLIGHT_UI_TRACK, 0, "", events_before + 3);
+    expect_detail(root, NULL);
+    expect_controls(root, true);
+    puts("SDL pointer workflow passed: range, mode, theme, track details, scroll, expiry, switch, close, five weather tabs, "
          "report scrolling, full-screen map, controls toggle, ICAO keyboard, relocation confirmation/cancel, offline view, and ring colors");
 }
 
