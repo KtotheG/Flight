@@ -56,3 +56,9 @@ if(FLIGHT_FRAME_TRIAL)
         target_compile_definitions(${trial_target} PRIVATE FLIGHT_FRAME_TRIAL=1)
     endforeach()
 endif()
+
+# Separate from the live provider fixture. Requires saved simulator credentials.
+if(FLIGHT_COMPANION_TRIAL)
+    idf_component_get_property(companion_target main COMPONENT_LIB)
+    target_compile_definitions(${companion_target} PRIVATE FLIGHT_COMPANION_TRIAL=1)
+endif()

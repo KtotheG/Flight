@@ -4,6 +4,12 @@
 #include "core_solar.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#ifdef FLIGHT_COMPANION_TRIAL
+#include "esp_hosted.h"
+#include "esp_system.h"
+#include "esp_attr.h"
+#include "flight_companion.h"
+#endif
 #include "flight_data.h"
 #include "flight_feed.h"
 #include "flight_map.h"
@@ -760,6 +766,33 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
     }
 }
 
+#ifdef FLIGHT_COMPANION_TRIAL
+/* A software reset reacquires the SDIO link and restores persisted settings.
+ * Keep the lock across soft resets, without periodic flash writes. */
+#define RECOVERY_LOCK 0x43564c4bu
+static RTC_NOINIT_ATTR uint32_t recovery_lock;
+static atomic_bool restart_requested;
+
+static void monitor_companion(void)
+{
+    flight_companion state = {.locked = recovery_lock == RECOVERY_LOCK};
+    for (;;) {
+        esp_hosted_coprocessor_fwver_t version = {0};
+        int64_t started = esp_timer_get_time();
+        esp_err_t result = esp_hosted_get_coprocessor_fwversion(&version);
+        int64_t ended = esp_timer_get_time();
+        /* 1.4.7 returns ESP_FAIL for a missing response after 5 s. */
+        bool timeout = result == ESP_FAIL && ended - started >= 4900000;
+        bool reply = result == ESP_OK && version.major1 != 0;
+        bool restart = flight_companion_sample(&state, ended / 1000, reply, timeout);
+        if (!state.locked) recovery_lock = 0;
+        atomic_store(&restart_requested, restart);
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
+}
+
+#endif
+
 static void start_wifi(void *arg)
 {
     (void)arg;
@@ -768,6 +801,9 @@ static void start_wifi(void *arg)
     if (err == ESP_OK) err = flight_wifi_connect("myssid", "mypassword");
 #endif
     atomic_store(&wifi_ready, err == ESP_OK);
+#ifdef FLIGHT_COMPANION_TRIAL
+    if (err == ESP_OK) monitor_companion();
+#endif
     if (err != ESP_OK) ESP_LOGW("flight", "Wi-Fi startup failed: %s", esp_err_to_name(err));
     vTaskDelete(NULL);
 }
@@ -855,6 +891,14 @@ void app_main(void)
     uint32_t last_generation = 0;
     unsigned last_range = 0;
     for (;;) {
+#ifdef FLIGHT_COMPANION_TRIAL
+        /* Restart only between commands and synchronous SD/cache writes. */
+        if (atomic_load(&restart_requested)) {
+            recovery_lock = RECOVERY_LOCK;
+            ESP_LOGW("flight", "Repeated local C6 timeouts, restarting to restore SDIO");
+            esp_restart();
+        }
+#endif
         command cmd;
         if (xQueueReceive(commands, &cmd, pdMS_TO_TICKS(500)) == pdTRUE)
             handle_command(&cmd);

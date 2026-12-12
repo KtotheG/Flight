@@ -68,7 +68,7 @@ def unique_fields(pairs):
 
 def package(build, output):
     cache = build / "CMakeCache.txt"
-    if cache.exists() and any(line.startswith("FLIGHT_FRAME_TRIAL:") and
+    if cache.exists() and any(line.startswith(("FLIGHT_FRAME_TRIAL:", "FLIGHT_COMPANION_TRIAL:")) and
                               line.partition("=")[2].upper() not in ("OFF", "0", "FALSE")
                               for line in cache.read_text().splitlines()):
         raise ValueError("Cannot package a simulator trial build")

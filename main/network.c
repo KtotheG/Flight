@@ -9,6 +9,10 @@
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_wifi.h"
+#include "esp_timer.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include <errno.h>
 #include <stdatomic.h>
@@ -44,7 +48,27 @@ esp_err_t flight_wifi_start(void)
     if (err != ESP_OK) return err;
     if (!esp_netif_create_default_wifi_sta()) return ESP_FAIL;
     wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
-    if ((err = esp_wifi_init(&config)) != ESP_OK ||
+    int64_t started = esp_timer_get_time();
+    err = esp_wifi_init(&config);
+    if (err == ESP_FAIL && esp_timer_get_time() - started >= 4900000) {
+        /* A late WifiInit reply can leave the C6 fully initialized. Replaying
+         * init blindly would register duplicate callbacks on the slave. */
+        for (unsigned attempt = 0; attempt < 3; ++attempt) {
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            wifi_mode_t mode;
+            esp_err_t probe = esp_wifi_get_mode(&mode);
+            ESP_LOGW("flight", "Checking late C6 initialization: %s", esp_err_to_name(probe));
+            if (probe == ESP_OK) {
+                err = ESP_OK;
+                break;
+            }
+            if (probe == ESP_ERR_WIFI_NOT_INIT) {
+                err = esp_wifi_init(&config);
+                break;
+            }
+        }
+    }
+    if (err != ESP_OK ||
         (err = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
                                           wifi_event, NULL)) != ESP_OK ||
         (err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
