@@ -33,7 +33,8 @@ agreement. Check for buffered bursts. Compare against device time and
 never interpret simulated seconds as wall seconds without calibration.
 Exclude -1 identity changes from the same-track denominator.
 
-On an error-free embedded run the host comparison issues at most six
+The host comparison skips HTTP errors and waits 335 s after transport failures.
+It issues at most six
 requests to each existing public source at least five seconds apart.
 A failure ends that provider sample. No redirects or retries. Do not
 run on an exhausted or cooling-down IP. Compare warm and cold host
