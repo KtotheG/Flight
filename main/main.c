@@ -639,7 +639,7 @@ static bool refresh_map(const flight_map *map, int64_t monotonic, bool can_downl
     return requested;
 }
 
-static void draw(const flight_map *map, uint32_t generation, int64_t now)
+static bool draw(const flight_map *map, uint32_t generation, int64_t now)
 {
     static flight_ui_track tracks[FLIGHT_UI_TRACKS];
     static char weather[FLIGHT_REPORT_CAPACITY + 240];
@@ -761,7 +761,9 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
         flight_ui_set_ring_color(ui, ring_color);
         flight_ui_render(ui, &view);
         bsp_display_unlock();
+        return true;
     }
+    return false;
 }
 
 static void start_wifi(void *arg)
@@ -880,7 +882,7 @@ void app_main(void)
             last_generation = generation;
             last_range = range_nm;
         }
-        draw(located ? &map : NULL, generation, now);
+        bool rendered = draw(located ? &map : NULL, generation, now);
         if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
             bool expedite = traffic_expedite_pending || traffic_fix.expedite;
             unsigned query_nm = 1;
@@ -897,6 +899,7 @@ void app_main(void)
         }
         /* At most one foreground HTTPS exchange between draws. Alternate
            image attempts with weather opportunities even on a faulty SD. */
+        if (!rendered || uxQueueMessagesWaiting(commands)) continue;
         if (located && online && refresh_nearest(saved, monotonic, now)) continue;
         defer_image = located && refresh_map(&map, monotonic, online && !defer_image);
         if (online && !defer_image) refresh_weather(monotonic, now);

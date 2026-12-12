@@ -26,9 +26,24 @@ static void refresh_weather(int tick, int now)
     ++calls;
 }
 
+static bool lock_available;
+static unsigned renders, unlocks, queued;
+static int commands;
+static unsigned uxQueueMessagesWaiting(int queue) { assert(queue == commands); return queued; }
+static bool bsp_display_lock(unsigned timeout) { assert(timeout == 100); return lock_available; }
+static void bsp_display_unlock(void) { ++unlocks; }
+#define flight_ui_restore(...) ((void)0)
+#define flight_ui_set_ring_color(...) ((void)0)
+#define flight_ui_render(...) (++renders)
+
+static bool render(void)
+{
+#include "render.inc"
+}
+
 int main(void)
 {
-    for (unsigned mask = 0; mask < 32; ++mask) {
+    for (unsigned mask = 0; mask < 128; ++mask) {
         bool located = mask & 1, online = mask & 2, defer_image = mask & 4;
         nearest_due = mask & 8;
         image_due = mask & 16;
@@ -36,13 +51,17 @@ int main(void)
         int saved = 1, map = 0;
         for (int monotonic = 0; monotonic < 6; ++monotonic) {
             int now = monotonic;
-            calls = 0;
+            calls = renders = unlocks = 0;
+            lock_available = monotonic || !(mask & 32);
+            queued = !monotonic && (mask & 64);
+            bool rendered = render();
+            assert(rendered == lock_available && renders == rendered && unlocks == renders);
             do {
 #include "dispatch.inc"
             } while (0);
-            assert(calls == (unsigned)online);
+            assert(calls == (unsigned)(online && rendered && !queued));
         }
         assert(online ? weather >= 2 : weather == 0);
     }
-    puts("Foreground dispatch passed 32 states over six draws each");
+    puts("Foreground dispatch passed 128 states over six draws each");
 }

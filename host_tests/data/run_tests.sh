@@ -30,7 +30,7 @@ trap 'rm -f "$out" "$out2" "$out3" "$out4"' EXIT
 
 # Compile the actual firmware refresh path with mock storage and transport.
 refresh_dir=$(mktemp -d)
-trap 'rm -f "$out" "$out2" "$out3" "$out4" "$refresh_dir/refresh_map.inc" "$refresh_dir/display_wake.inc" "$refresh_dir/awc.inc" "$refresh_dir/dispatch.inc"; rmdir "$refresh_dir"' EXIT
+trap 'rm -f "$out" "$out2" "$out3" "$out4" "$refresh_dir/refresh_map.inc" "$refresh_dir/display_wake.inc" "$refresh_dir/awc.inc" "$refresh_dir/dispatch.inc" "$refresh_dir/render.inc"; rmdir "$refresh_dir"' EXIT
 sed -n '/^static bool refresh_map(/,/^}/p' main/main.c > "$refresh_dir/refresh_map.inc"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
     -fno-sanitize-recover=all -Icomponents/flight_data/include -I"$refresh_dir" \
@@ -51,7 +51,8 @@ sed -n '/^static int64_t awc_/p; /^static int awc_request(/,/^}/p; /^static bool
 "$out4"
 
 # Exercise the production dispatch order with all combinations of due work.
-sed -n '/^        if (located && online && refresh_nearest(/,/^    }$/ { /^    }$/!p; }' \
+sed -n '/^    if (bsp_display_lock(100)) {/,/^}/ { /^}/!p; }' main/main.c > "$refresh_dir/render.inc"
+sed -n '/^        \/\* At most one foreground HTTPS/,/^    }$/ { /^    }$/!p; }' \
     main/main.c > "$refresh_dir/dispatch.inc"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I"$refresh_dir" \
     host_tests/data/test_dispatch.c -o "$out4"
