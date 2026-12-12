@@ -39,3 +39,21 @@ Codex owns native connectivity and integration. ChatGPT owns independent visual 
 
 ## Review protocol
 Every gate closure must record commit SHA, exact run/job or artifact URL, test scope, observed result and independent reviewer. No self-approved unsupported claims. While CI runs advance a distinct claimed task. No repeated reference Wi-Fi experiments unless a changed dependency or regression requires them. No paid services or purchases. Quality outranks deadline. Independent reviewer remains read-only unless explicitly assigned implementation. Routine coordination stays in issue #1; owner notified only for indispensable action or final deliverable.
+
+### Pre-merge evidence · 2026-12-12
+
+Local tree 0a736ea76eea699ae539d5111a17d47e195c6086 from git merge-tree
+of #7 f69dd6a5b89529afc3a62e703b6af6b6a469a938 and #21
+269b172e6d551ee312236668922add973a7d11e4. The standalone network probe
+linked with only the cache helper. Core (52 tests), data, phone and
+[SDL interactions](screens/README.md#smaller-integration-candidate)
+passed. Both ESP-IDF 5.4.5 profiles built and packaged. Each passed
+empty, saved, corrupt, legacy-ui, saved-ui and invalid-ui in ESP-EMU
+1.4.0 with matching ROM and eFuses. No mounted SD, no board, no installer
+unit suite on that pair and no claim of reproducible release binaries.
+Independent review, actual landing and post-merge regression remain open.
+
+| Profile | Local application SHA256 |
+|---|---|
+| Early | 5641d763da788d398218c07da54b0a900a8503ebe08f5ed28c4101d476a5b445 |
+| Rev3 | b50f1ab08dfaed440b4ee2ed34dc62844c44e214949e7a4271349d69f732d468 |

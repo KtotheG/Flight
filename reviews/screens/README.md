@@ -24,3 +24,13 @@ Capture checksums are in [hashes.txt](hashes.txt). The rotating sweep can vary w
 ![Airport keyboard](keyboard.png)
 
 ![Offline state](offline.png)
+
+## Smaller integration candidate
+
+[Separate captures](pair/) show the local #7 and #21 combination from tree
+0a736ea76eea699ae539d5111a17d47e195c6086, using the same capture method
+and synthetic inputs. There is no trial precipitation control on this tree.
+
+![Aircraft selection on the smaller candidate](pair/selection.png)
+
+![Settings on the smaller candidate](pair/settings.png)
