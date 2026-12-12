@@ -14,11 +14,11 @@ Baseline [2fd8fc3](https://github.com/KtotheG/Flight/commit/2fd8fc389e696386488a
 | Alerts and audio | Squawk parsing tested | Pending | Open | Fresh-only events, deduplication, mute and test | Board audio or documented gap |
 | Weather and airports | [Five tabs](screens/taf.png) and [keyboard](screens/keyboard.png) | Pending | Candidate UI | Live sources, favorites, regional gaps and stale behavior | Online and offline checks |
 | Precipitation | Four live tiles reached LVGL in trial, [synthetic control](screens/rain.png) | Pending | #25 trial | Sustained refresh, legend, stale cache and release port | Verify alignment, refresh and touch |
-| Aerial imagery and cache | Both profiles passed mounted synthetic cache boots | Requested | #21 | SD I/O faults, coverage, attribution and night transition | Removable SD and power loss |
+| Aerial imagery and cache | Both profiles passed mounted synthetic cache boots | Static review complete | #21 | SD I/O faults, coverage, attribution and night transition | Removable SD and power loss |
 | Aircraft photos and uploads | Fallback shown | Pending | Open | Licensing, upload validation and secure LAN workflow | Phone upload and SD recovery |
 | Range and persistence | [25](screens/map25.png) to [30 NM](screens/map30.png), migration fixtures | Older review only | #12 and #25 | Range geometry, interrupted writes and exact-head review | Cold boot and power cycle |
 | Touch, LAN and visual design | [Settings](screens/settings.png), [offline](screens/offline.png), phone mocks | Pending | Candidate UI | Contrast, keyboard, relocation and concurrent controls | Panel, phone and daylight |
-| Installer and integrity | Early clean rebuilds matched in one environment | #6 findings, fixes pending review | #6, #24 and #25 | Rev3 clean comparison, independent install validation | Flash correct profile and restore |
+| Installer and integrity | [Mixed revision fix](https://github.com/KtotheG/Flight/blob/a47aff9fde9fb01c65f4b8ece0f14c53e17bf03c/reviews/chatgpt/2026-12-12-profile-replay.md), early clean rebuilds matched | #6 findings, fixes pending review | #6, #24 and #25 | Rev3 clean comparison, independent install validation | Flash correct profile and restore |
 | Endurance and hardware | SDL cycles, thermal model, paired fault trial | Pending | Open | [Delivered BOM under $125](../hardware/README.md), fit, thermal and extended integrated soak | Power, temperature, RF and long run |
 
 ### Evidence and ownership
@@ -34,11 +34,11 @@ Codex owns native connectivity and integration. ChatGPT owns independent visual 
 
 The latter had 0/25 same-aircraft position steps in band. Median request, processing, UI wait and display times were 863, 184, 623 and 382 ms on the runner. Source age ranged from 2.021 to 61.429 seconds. Emulator slowdown is substantial. Neither a slower simulated wall clock nor a favorable median excuses stale positions. Hardware cadence remains unknown.
 
-[PR #7](https://github.com/KtotheG/Flight/pull/7) at f69dd6a and [PR #21](https://github.com/KtotheG/Flight/pull/21) at ce9136f passed all listed checks. Both await independent disposition. Neither is integrated. The combined rehearsal is frozen for review.
+[PR #7](https://github.com/KtotheG/Flight/pull/7) at f69dd6a and [PR #21](https://github.com/KtotheG/Flight/pull/21) at ce9136f passed all listed checks. Independent static review found no blocking regression. [Exact artifact replays and review conditions](integration/README.md) await final runtime disposition. Neither is integrated. The combined rehearsal is frozen for review.
 
 ### Shortest gated sequence
 
-1. ChatGPT reviews #21 at ce9136f and #7 at f69dd6a separately. Codex verified the probe links on the combined tree with only the cache helper. After each authorized landing, test the new integration SHA and recheck remaining bases. Keep experiments out of this pair.
+1. Obtain independent runtime disposition on #7 f69dd6a first, then recheck #21 ce9136f on the new base. Codex verified the probe links on the combined tree with only the cache helper. After each authorized landing, test the new integration SHA and recheck remaining bases. Keep experiments out of this pair.
 2. In parallel, Codex measures actual provider age, radar and recovery on the combined rehearsal. ChatGPT challenges UI and sourcing. Keep radio reset and TLS experiments isolated until cleared.
 3. Start board validation once exact delivered cost, compatibility, owner purchase approval and a recoverable image are verified. Run sustained traffic, radar and network faults together. A delivery date requires measured results on hardware.
 
