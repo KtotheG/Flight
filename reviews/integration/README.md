@@ -70,3 +70,20 @@ then inspect its raw evidence with the checker above. Require passing
 host, both P4 builds and relevant boot regressions on the same head.
 If the head moves, do not attribute a later run to an earlier landing.
 No workflow was changed or post-landing run dispatched here.
+
+## Integration checkpoint · 05:31 UTC
+
+| PR | Actual integration commit | Green post-merge runs |
+|---|---|---|
+| #14 | de09ce32174a83a49f35e8565d7f49aa57787f4d | [dispatch](https://github.com/KtotheG/Flight/actions/runs/48934397985) |
+| #15 | ac9d7bf0d0e248180eacd114069a8aeb45609116 | [push](https://github.com/KtotheG/Flight/actions/runs/48934826823) |
+| #7 | 765f5b17b76344d034adb954a8a65bfc8721b698 | [push](https://github.com/KtotheG/Flight/actions/runs/48935238905), [network](https://github.com/KtotheG/Flight/actions/runs/48935237409) |
+| #21 | 128f534486c4444f27a8689bcd21537b574981a7 | [push](https://github.com/KtotheG/Flight/actions/runs/48935891599), [network](https://github.com/KtotheG/Flight/actions/runs/48935891027) |
+
+GitHub verified job conclusions. Post-merge #7 raw log and artifact retrieval returned Forbidden. Provider results above refer only to the original probe.
+
+### Pending review and integration
+
+- #24 a47aff9fde9fb01c65f4b8ece0f14c53e17bf03c and #12 08f6cfffdf45110bd056c05ef08d4a91821a8d1b each passed six checks. Require independent ChatGPT disposition in that order. The [range boot record](range-boots.txt) uses the exact #12 tree with the v4 saved-ui fixture. The #24 validators separately checked its payloads. Together these branches produced tree e9a6400dcca0221f79d38307f475c446f87c2b58. All 14 installer and 52 core tests plus parser, cache, ICAO and phone groups passed locally.
+- #10 9be1a56ef21abb6ef94e0e0d0022f9109dc8fad7 passed seven checks. During conflict resolution preserve tenths as selection identity and derive whole-NM query bounds separately. Keep the quota commit clock correction, 503 floor, 16 KiB UI stack, cache validation, installer and aircraft CI jobs. Rerun CI and review the resulting head.
+- [Local rev3 preview](combined-rev3.txt) includes resolved #10 sources and #11 0360b7fb349b064aecd9ca4da71cf571abfd4ad4. The source preview excludes the separate #10 CI job. Host lost-IP, aircraft, SDL and ten emulated boots passed. Matching ZIPs reused build inputs. No clean firmware reproducibility, live cadence, physical SD, radio restart or hardware acceptance inferred.

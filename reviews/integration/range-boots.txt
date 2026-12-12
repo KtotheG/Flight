@@ -1,0 +1,97 @@
+Combined synthetic tree d6bcf3e1837aed9e4b26948f10abe1f7997b3e7f
+Start de09ce32174a83a49f35e8565d7f49aa57787f4d
+merge audit/15 b1b03b3e4c1d528a6080333c6325fc9f011dc592 f1e493110fa8578d239da20d97dcea15b33b856a 83030c79984ffc86843e70a325d1574c4f270c23
+merge audit/7 f69dd6a5b89529afc3a62e703b6af6b6a469a938 3598fa9bdfe93897e4e622b797cc181d9353f524 3d8987cbc7297cb7d8b389fc0e61e622a9eac732
+merge audit/12 75f3ed9c793bcf1a0965d8ca75ad0deacae4a07e 744ac8adec534097e536f72167decd7f969c041e da8cd41e0fdd865a73eb2f584f12b07f9de8c9b2
+merge audit/21 ce9136febf60b00bf6e171ae4b9c988393b32485 1961b252b7ef23f9c88972ccc075162df6a6ecda 72639755e01255b3a6ca5315a9a551b3ae956ee3
+31f386ba1723418dcd7090ff7c3fc409c283e351cf3b53f5e6ec0328b7840591  cache_sd.sh
+Building rev3
+Sat Dec 12 05:11:02 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+db6fbb69138ed32afdbc0c4c1127cce94b652a68acf2f0515a29a8bf3dab1b0b  out/airspace_personal.bin
+7244a8e3f7554a5903e0446afc800044ea52745cc3ea1b2935fa5fefe268aef5  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 05:14:32 UTC 2026
+Building early
+Sat Dec 12 05:14:32 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+1f2e9a22b49d69db6e371df84fae56ca072cfaa2a3638cfb693caa1edbbbe9f5  out/airspace_personal.bin
+2957172a44f4b72c38b1c68062084371f441ec5b76a82bc339f3bd033652cd4f  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed
+early passed
+Sat Dec 12 05:17:54 UTC 2026
+early
+Boot 1/1, fixture empty
+ESP-EMU wall time 8s
+Boot 1/1, fixture saved
+ESP-EMU wall time 8s
+Boot 1/1, fixture corrupt
+ESP-EMU wall time 8s
+Boot 1/1, fixture legacy-ui
+ESP-EMU wall time 8s
+I (646) flight: Display settings: range=50.0 NM, mode=photo, theme=1, ring=0
+Boot 1/1, fixture saved-ui
+ESP-EMU wall time 9s
+I (656) flight: Display settings: range=2.5 NM, mode=photo, theme=1, ring=3
+Boot 1/1, fixture invalid-ui
+ESP-EMU wall time 8s
+I (656) flight: Display settings: range=25.0 NM, mode=photo, theme=1, ring=0
+Mounted cache test jpeg
+ESP-EMU wall time 8s
+I (656) flight: UI ready, home=READY, SD=mounted
+Mounted cache test png
+ESP-EMU wall time 8s
+I (656) flight: UI ready, home=READY, SD=mounted
+Mounted cache test complete
+ESP-EMU wall time 8s
+I (656) flight: UI ready, home=READY, SD=mounted
+Mounted cache test truncated
+ESP-EMU wall time 8s
+I (656) flight: UI ready, home=READY, SD=mounted
+rev3
+Boot 1/1, fixture empty
+ESP-EMU wall time 8s
+Boot 1/1, fixture saved
+ESP-EMU wall time 8s
+Boot 1/1, fixture corrupt
+ESP-EMU wall time 8s
+Boot 1/1, fixture legacy-ui
+ESP-EMU wall time 8s
+I (628) flight: Display settings: range=50.0 NM, mode=photo, theme=1, ring=0
+Boot 1/1, fixture saved-ui
+ESP-EMU wall time 8s
+I (628) flight: Display settings: range=2.5 NM, mode=photo, theme=1, ring=3
+Boot 1/1, fixture invalid-ui
+ESP-EMU wall time 8s
+I (628) flight: Display settings: range=25.0 NM, mode=photo, theme=1, ring=0
+Mounted cache test jpeg
+ESP-EMU wall time 8s
+I (628) flight: UI ready, home=READY, SD=mounted
+Mounted cache test png
+ESP-EMU wall time 8s
+I (628) flight: UI ready, home=READY, SD=mounted
+Mounted cache test complete
+ESP-EMU wall time 8s
+I (628) flight: UI ready, home=READY, SD=mounted
+Mounted cache test truncated
+ESP-EMU wall time 9s
+I (628) flight: UI ready, home=READY, SD=mounted
+Post-package payload checks with separate #24 a47aff9f table and image validators
+combined-early.zip airspace_personal.bin 1428656 bytes 1f2e9a22b49d69db6e371df84fae56ca072cfaa2a3638cfb693caa1edbbbe9f5 PASS
+combined-early.zip bootloader.bin 22848 bytes 416842a7c2715879aea91e47729fd1465ca40e05a9b8c632d335a6255cb7750f PASS
+combined-rev3.zip airspace_personal.bin 1427952 bytes db6fbb69138ed32afdbc0c4c1127cce94b652a68acf2f0515a29a8bf3dab1b0b PASS
+combined-rev3.zip bootloader.bin 22848 bytes c29a5be1798044e184ea9839a5b754e43ed10dfa7ce17f1b3b62052d7b35c9e4 PASS
+Mounted JPEG, PNG, complete and truncated scenarios verify startup and SD mounting. No physical, network, decoder selection or screen-pixel acceptance.

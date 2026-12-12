@@ -1,0 +1,118 @@
+Combined rev3 ESP-IDF 5.4.5 + ESP-EMU 1.4.0 synthetic tree 8059c6aad0235c85cb7f0b278808b0dc5b1974e1
+e9a6400dcca0221f79d38307f475c446f87c2b58 + combined.patch SHA256 8e5ce06af9bee5ca5baf05a54982139bccac9885dbdc83d0863a190f619b280d yielded 90c72e03ab0224ab88ab373e9c36c56c496b6181
+Merged #11 0360b7fb349b064aecd9ca4da71cf571abfd4ad4 from merge base 2fd8fc389e696386488aa8dad4d128c498f4b506
+Sat Dec 12 05:24:26 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+1b335f693ed705990711cb758628f966074219dbfde35d0313190c87c44e9961  out/airspace_personal.bin
+52fc83c5ea10a02190866a35ce99adc4a7091b51ddcd357bdc35fb831a585b0d  ../train.zip
+legacy-ui pass
+saved-ui pass
+invalid-ui pass
+empty pass
+saved pass
+corrupt pass
+mounted passed
+Sat Dec 12 05:27:51 UTC 2026
+train.zip airspace_personal.bin 1440000 bytes 1b335f693ed705990711cb758628f966074219dbfde35d0313190c87c44e9961 PASS
+train.zip bootloader.bin 22848 bytes 80fbc5aaeded170faa87164f3127326c40d2fbb0ed69d1a0686add160bc6b998 PASS
+52fc83c5ea10a02190866a35ce99adc4a7091b51ddcd357bdc35fb831a585b0d  repack.zip
+Boot 1/1, fixture legacy-ui
+ESP-EMU wall time 8s
+I (629) flight: Display settings: range=50.0 NM, mode=photo, theme=1, ring=0
+Boot 1/1, fixture saved-ui
+ESP-EMU wall time 9s
+I (629) flight: Display settings: range=2.5 NM, mode=photo, theme=1, ring=3
+Boot 1/1, fixture invalid-ui
+ESP-EMU wall time 8s
+I (629) flight: Display settings: range=25.0 NM, mode=photo, theme=1, ring=0
+Boot 1/1, fixture empty
+ESP-EMU wall time 8s
+Boot 1/1, fixture saved
+ESP-EMU wall time 8s
+Boot 1/1, fixture corrupt
+ESP-EMU wall time 8s
+Mounted cache test jpeg
+ESP-EMU wall time 8s
+I (629) flight: UI ready, home=READY, SD=mounted
+Mounted cache test png
+ESP-EMU wall time 8s
+I (629) flight: UI ready, home=READY, SD=mounted
+Mounted cache test complete
+ESP-EMU wall time 8s
+I (629) flight: UI ready, home=READY, SD=mounted
+Mounted cache test truncated
+ESP-EMU wall time 8s
+I (629) flight: UI ready, home=READY, SD=mounted
+PASS: production event handler lost-IP, reacquisition, duplicate loss, configured/unconfigured disconnect
+..............
+----------------------------------------------------------------------
+Ran 14 tests in 0.066s
+
+OK
+cmake not found: using gcc directly
+[ OK ] test_crc32_vector
+[ OK ] test_codec_roundtrip_and_layout
+[ OK ] test_codec_rejects_invalid_records
+[ OK ] test_geo_validity_quantize_distance
+[ OK ] test_setup_only_confirmed_valid_and_empty
+[ OK ] test_passive_fix_never_creates_home
+[ OK ] test_setup_quantizes_and_extremes
+[ OK ] test_drift_below_threshold_never_writes
+[ OK ] test_drift_wandering_to_just_below_boundary
+[ OK ] test_boundary_just_over_relocates_after_consecutive_fixes
+[ OK ] test_clear_relocation_one_mile_and_ten_miles
+[ OK ] test_streak_must_be_consecutive_and_clustered
+[ OK ] test_unconfirmed_invalid_inaccurate_fixes_ignored
+[ OK ] test_restart_reload_and_drift_after_restart
+[ OK ] test_restart_discards_pending_streak
+[ OK ] test_explicit_relocation
+[ OK ] test_explicit_reaffirm_cancels_pending_streak
+[ OK ] test_dateline_jitter_does_not_relocate
+[ OK ] test_dateline_crossing_relocation
+[ OK ] test_polar_longitude_is_not_a_move
+[ OK ] test_boot_classification_and_refusal_to_reset
+[ OK ] test_torn_writes_leave_previous_home_intact
+[ OK ] test_uncertain_commit_is_reloaded_before_next_decision
+[ OK ] test_readback_mismatch_detected
+[ OK ] test_failed_passive_relocation_does_not_retry_every_fix
+[ OK ] test_read_error_during_write_preflight_blocks_write
+[ OK ] test_stale_writer_rejected
+[ OK ] test_policy_constants
+[ OK ] test_names
+core_location: 29 tests, 3157 checks, 0 failed
+[ OK ] test_blank_install_setup_then_drift_has_zero_nvs_writes
+[ OK ] test_restart_reload_through_nvs
+[ OK ] test_nvs_read_error_is_not_blank
+[ OK ] test_nvs_malformed_blob_lengths
+[ OK ] test_nvs_write_faults
+[ OK ] test_nvs_open_and_ops_guards
+[ OK ] test_baseline_v03_key_names_are_readable
+core_location_nvs: 7 tests, 71 checks, 0 failed
+[ OK ] test_reference_elevations_vs_independent_ephemeris
+[ OK ] test_phoenix_events_vs_usno
+[ OK ] test_phoenix_known_geometry
+[ OK ] test_refraction_values
+[ OK ] test_classification_thresholds_exact
+[ OK ] test_phoenix_evening_states_via_saved_home
+[ OK ] test_solar_uses_saved_location_and_ignores_drift
+[ OK ] test_lighting_curves
+[ OK ] test_invalid_inputs
+[ OK ] test_polar_day_and_night
+  equator equinox-day min geometric elevation = -89.7391 deg (1440 samples)
+[ OK ] test_antimeridian_symmetry_and_finite_apparent
+  max elevation step per 60 s = 0.2310 deg
+[ OK ] test_continuity_and_negative_times
+core_solar: 12 tests, 23088 checks, 0 failed
+[ OK ] test_record_bytes_identical_to_baseline
+[ OK ] test_decoders_agree_on_every_bit_flip
+[ OK ] test_distance_matches_baseline
+  max |core_solar - baseline air_solar_elevation| over 5000 random cases = 0.000000 deg
+[ OK ] test_solar_matches_baseline_and_lighting_curve_identical
+baseline_compat: 4 tests, 10516 checks, 0 failed
+Flight data parser and freshness regressions passed
+ICAO parser short-input bounds checks passed
+Map cache framing and truncation checks passed
+Aircraft pipeline cadence, staleness, nearest-first, quota and squawk tests passed
+Production phone handlers passed with simulated HTTP and network interfaces
+SDL pointer workflow passed: range, mode, theme, track, five weather tabs, report scrolling, full-screen map, controls toggle, ICAO keyboard, relocation confirmation/cancel, offline view, and ring colors
+Same-input archive check only. Boot scenarios verify startup and SD mount, not visual selection or physical hardware. No live networking assessed.
