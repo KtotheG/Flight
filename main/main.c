@@ -597,7 +597,21 @@ void app_main(void)
         }
     }
     commands = xQueueCreate(16, sizeof(command));
-    lv_display_t *display = bsp_display_start();
+    /* Match the pinned 7B BSP defaults except for the LVGL task stack.
+     * SD-backed JPEG decoding nests FatFS calls inside the draw task. */
+    bsp_display_cfg_t cfg = {
+        .lvgl_port_cfg = ESP_LVGL_PORT_INIT_CONFIG(),
+        .buffer_size = BSP_LCD_DRAW_BUFF_SIZE,
+        .double_buffer = BSP_LCD_DRAW_BUFF_DOUBLE,
+        .flags = {
+#if !CONFIG_BSP_LCD_COLOR_FORMAT_RGB888
+            .buff_dma = true,
+#endif
+            .sw_rotate = true,
+        },
+    };
+    cfg.lvgl_port_cfg.task_stack = 16384;
+    lv_display_t *display = bsp_display_start_with_config(&cfg);
     if (!display || !commands || !bsp_display_lock(1000)) {
         ESP_LOGE("flight", "Display or settings queue unavailable");
         return;
