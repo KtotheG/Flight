@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s installer -p 'test_*.py'
       - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - run: git clone --depth 1 --branch v9.3.0 https://github.com/lvgl/lvgl.git "$RUNNER_TEMP/lvgl"
       - run: git clone --depth 1 --branch v1.7.19 https://github.com/DaveGamble/cJSON.git "$RUNNER_TEMP/cjson"
