@@ -35,12 +35,14 @@ def validate_table(data):
         raise ValueError("Unexpected partition layout, digest or padding")
 
 
-def validate_image(data, descriptor):
+def validate_image(data, descriptor, revisions):
     # Unsigned ESP-IDF P4 images with an appended SHA-256 digest.
     if (len(data) < 24 or data[0] != 0xe9 or not 1 <= data[1] <= 16
             or data[3] >> 4 != 5 or data[32:36] != descriptor
             or data[12:14] != b"\x12\x00" or data[23] != 1):
         raise ValueError("Invalid ESP32-P4 image header")
+    if struct.unpack_from("<HH", data, 15) != revisions:
+        raise ValueError("Image revision range differs from configured ESP32-P4 profile")
     pos, checksum = 24, 0xef
     for _ in range(data[1]):
         if pos + 8 > len(data):
@@ -79,6 +81,11 @@ def package(build, output):
     if (any(config.get(key) != value for key, value in expected.items())
             or flash.get("flash_settings", {}).get("flash_size") != "32MB"):
         raise ValueError("Unexpected board flash configuration")
+    revisions = (config.get("ESP32P4_REV_MIN_FULL"), config.get("ESP32P4_REV_MAX_FULL"))
+    if (config.get("IDF_TARGET") != "esp32p4" or
+            any(type(value) is not int for value in revisions) or
+            revisions not in ((1, 199), (300, 399))):
+        raise ValueError("Unsupported ESP32-P4 revision profile")
     payload = {}
     for offset, (src, dest) in FILES.items():
         with (build / src).open("rb") as stream:
@@ -87,8 +94,8 @@ def package(build, output):
             raise ValueError(f"{src} exceeds its flash region")
         payload[dest] = data
     validate_table(payload["partition-table.bin"])
-    validate_image(payload["bootloader.bin"], b"\x50\0\0\0")
-    validate_image(payload["airspace_personal.bin"], b"\x32\x54\xcd\xab")
+    validate_image(payload["bootloader.bin"], b"\x50\0\0\0", revisions)
+    validate_image(payload["airspace_personal.bin"], b"\x32\x54\xcd\xab", revisions)
     instructions = Path(__file__).with_name("README.md").read_bytes()
     hashes = "".join(
         f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in payload.items()
