@@ -61,6 +61,24 @@ FLIGHT_EMU_LOG=/tmp/flight-phone-loopback.log \
 
 The test app is separate from both installable firmware variants.
 
+## Production network module over ESP-Hosted
+
+The production network emulator project links `main/network.c` directly with
+ESP-IDF 5.4.5 and the same ESP-Hosted 1.4.7 / Wi-Fi Remote 0.14 dependency
+families as the 7B firmware. It starts the P4/C6 bridge, explicitly supplies
+the emulator's synthetic `myssid` network, then requires the production event
+handler to report DHCP, recover after a station disconnect, resolve DNS, sync
+time and retrieve AviationWeather.gov, Iowa Environmental Mesonet and adsb.lol
+responses through `flight_https_text` with certificate validation enabled.
+
+The `production-network-emulator.yml` workflow builds the P4 probe and the
+managed C6 bridge, runs the paired ESP-EMU instances, and uploads UART logs and
+dependency lock evidence even on failure. A pass establishes that the
+production network module traverses the emulated stack. It does not verify the
+7B touchscreen provisioning callback, real router interoperability, provider
+API schemas, or physical radio performance; live host provider checks and
+physical Wi-Fi acceptance remain separate.
+
 ## Display preferences from NVS
 
 The same boot runner can seed `legacy-ui` (50 NM, photo mode and theme 1
