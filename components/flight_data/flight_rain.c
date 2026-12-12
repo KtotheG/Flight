@@ -54,7 +54,16 @@ static const cJSON *unique(const cJSON *object, const char *name)
 
 int64_t flight_rain_latest(const char *body, size_t len, int64_t now)
 {
+    const char *reason;
+    return flight_rain_inspect(body, len, now, &reason);
+}
+
+int64_t flight_rain_inspect(const char *body, size_t len, int64_t now, const char **reason)
+{
+    if (!reason) return 0;
+    *reason = "input";
     if (!body || !len || len > 32768 || now <= 0 || !sane_json(body, len)) return 0;
+    *reason = "parse";
     const char *end = NULL;
     cJSON *root = cJSON_ParseWithLengthOpts(body, len, &end, false);
     if (!root) return 0;
@@ -62,21 +71,32 @@ int64_t flight_rain_latest(const char *body, size_t len, int64_t now)
     while (end < body + len && strchr(" \t\r\n", *end)) ++end;
     const cJSON *host = unique(root, "host");
     const cJSON *past = unique(unique(root, "radar"), "past");
-    if (end != body + len || !cJSON_IsString(host) ||
-        strcmp(host->valuestring, RAIN_HOST) || !cJSON_IsArray(past)) goto done;
+    *reason = "trailing";
+    if (end != body + len) goto done;
+    *reason = "host";
+    if (!cJSON_IsString(host) || strcmp(host->valuestring, RAIN_HOST)) goto done;
+    *reason = "past";
+    if (!cJSON_IsArray(past)) goto done;
+    bool expired = false, future = false;
 
     const cJSON *item;
     cJSON_ArrayForEach(item, past) {
         const cJSON *stamp = unique(item, "time");
         const cJSON *path = unique(item, "path");
+        *reason = "frame";
         if (!cJSON_IsNumber(stamp) || !cJSON_IsString(path) ||
             !(stamp->valuedouble >= 1 && stamp->valuedouble <= 9999999999.0)) goto done;
         int64_t t = (int64_t)stamp->valuedouble;
         char expected[32];
         snprintf(expected, sizeof expected, RAIN_PATH, t);
+        *reason = "path";
         if (strcmp(path->valuestring, expected)) goto done;
-        if (t <= now && now - t < 1800 && t > best) best = t;
+        if (t > now) future = true;
+        else if (now - t >= 1800) expired = true;
+        else if (t > best) best = t;
     }
+    *reason = best ? "selected" : expired && future ? "outside-window" :
+              expired ? "expired" : future ? "future" : "empty";
     cJSON_Delete(root);
     return best;
 done:

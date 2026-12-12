@@ -64,8 +64,15 @@ static bool download(rain_job *job)
     if (!flight_radar_plan_tiles(&job->map, 0, 7, 8, &plan)) return false;
     char *data = NULL;
     size_t size = 0;
-    if (fetch(job, "https://api.rainviewer.com/public/weather-maps.json", &data, &size))
+    if (fetch(job, "https://api.rainviewer.com/public/weather-maps.json", &data, &size)) {
+#ifdef FLIGHT_FRAME_TRIAL
+        const char *reason;
+        job->observed = flight_rain_inspect(data, size, time(NULL), &reason);
+        ESP_LOGI("trial", "RAIN_METADATA reason=%s", reason);
+#else
         job->observed = flight_rain_latest(data, size, time(NULL));
+#endif
+    }
     free(data);
     if (!job->observed || job->observed < job->cached) return false;
     if (job->observed == job->cached) return true;

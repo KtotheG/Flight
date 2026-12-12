@@ -43,6 +43,24 @@ int main(void)
     for (size_t i = 0; i < sizeof mixed - 4; ++i)
         assert(!flight_rain_latest(mixed, i, 1800000000));
 
+    const char *reason;
+#define CHECK(json, code) do { \
+    assert(flight_rain_inspect(json, sizeof(json) - 1, 1800000000, &reason) == LATEST(json)); \
+    assert(!strcmp(reason, code)); \
+} while (0)
+    CHECK(mixed, "selected");
+    CHECK(PAST(""), "empty");
+    CHECK(PAST(FRAME(1800000001)), "future");
+    CHECK(PAST(FRAME(1799998200)), "expired");
+    CHECK(PAST(FRAME(1800000001) "," FRAME(1799998200)), "outside-window");
+    CHECK(DOC(HOST ".invalid", FRAME(1800000000)), "host");
+    CHECK(PAST(FRAME(1800000000) ",null"), "frame");
+    CHECK(PAST("{\"time\":1800000000,\"path\":\"bad\"}"), "path");
+    CHECK(PAST("") "null", "trailing");
+    CHECK("{\"host\":\"" HOST "\"}", "past");
+    CHECK("bad", "parse");
+    CHECK("", "input");
+#undef CHECK
     char url[sizeof EXPECT];
     assert(flight_rain_url(url, sizeof url, 1800000000, 7, 127, 0));
     assert(!strcmp(url, EXPECT));
