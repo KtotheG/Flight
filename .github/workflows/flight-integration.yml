@@ -30,6 +30,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - run: git clone --depth 1 --branch v9.3.0 https://github.com/lvgl/lvgl.git "$RUNNER_TEMP/lvgl"
       - run: git clone --depth 1 --branch v1.7.19 https://github.com/DaveGamble/cJSON.git "$RUNNER_TEMP/cjson"
+      - run: python3 host_tests/network/test_lost_ip.py
       - run: bash host_tests/core/run_tests.sh
       - name: Host data, map, and aircraft pipeline tests
         run: CJSON_DIR="$RUNNER_TEMP/cjson" bash host_tests/data/run_tests.sh
