@@ -232,6 +232,12 @@ With UTC held at the receipt second, aircraft `a1b2c3` (`seen_pos` 3.25 s, recei
 
 The signal does not preempt weather or photo work already running on the UI task. It is not a measurement of panel latency. The host stand-in passed 500 arrival phases, coalescing, FIFO saturation, and the allocation fallback. The aircraft poll interval is unchanged.
 
+## AWC startup and shared throttle
+
+`bcd8ffcac8d9b27fbb3cc7dd5cc9218e0029cfbc` on `34e2c5b`. The area METAR is reused for the same station while `flight_weather_status` is current, and never in place of a TAF. A different station still requests its own report. A METAR older than 90 minutes is not reused. The ordinary station interval stays 300 s.
+
+429 and 503 with a positive `Retry-After` set one deadline for the area, station, and TAF calls. The deadline is the completion second, rounded up, plus the delay, so integer-second scheduling does not shorten the header. A 429 shorter than 900 s is raised to 900 s. A 503 uses the header as given. The host stand-in printed one startup request and passed the station, stale-report, and shared-deadline checks. The aircraft poll is unchanged.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.
