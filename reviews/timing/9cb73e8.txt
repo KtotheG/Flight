@@ -1,0 +1,161 @@
+runner_ms=1797047309903 mono_ms=599352 I (33470) trial: BEGIN req=1
+runner_ms=1797047314224 mono_ms=603673 I (34370) trial: FETCH req=1 status=200
+runner_ms=1797047314417 mono_ms=603866 I (34400) trial: PUBLISH req=1 seq=1 position_ms=1797047311808
+runner_ms=1797047321421 mono_ms=610870 I (37470) trial: BEGIN req=2
+runner_ms=1797047322014 mono_ms=611464 I (37690) trial: FETCH req=2 status=200
+runner_ms=1797047322204 mono_ms=611653 I (37720) trial: PUBLISH req=2 seq=2 position_ms=1797047318172
+runner_ms=1797047330644 mono_ms=620093 I (41470) trial: BEGIN req=3
+runner_ms=1797047331368 mono_ms=620817 I (41660) trial: FETCH req=3 status=200
+runner_ms=1797047331550 mono_ms=620999 I (41690) trial: PUBLISH req=3 seq=3 position_ms=1797047329339
+runner_ms=1797047339118 mono_ms=628567 I (45100) trial: SUBMIT seq=3
+runner_ms=1797047339469 mono_ms=628918 I (45240) trial: FRAME seq=3
+runner_ms=1797047339914 mono_ms=629363 I (45470) trial: BEGIN req=4
+runner_ms=1797047340659 mono_ms=630108 I (45770) trial: FETCH req=4 status=200
+runner_ms=1797047340848 mono_ms=630297 I (45810) trial: PUBLISH req=4 seq=4 position_ms=1797047334391
+runner_ms=1797047342196 mono_ms=631645 I (46400) trial: SUBMIT seq=4
+runner_ms=1797047342527 mono_ms=631976 I (46540) trial: FRAME seq=4
+runner_ms=1797047349118 mono_ms=638567 I (49510) trial: BEGIN req=5
+runner_ms=1797047350333 mono_ms=639783 I (50050) trial: FETCH req=5 status=200
+runner_ms=1797047350499 mono_ms=639948 I (50080) trial: PUBLISH req=5 seq=5 position_ms=1797047347302
+runner_ms=1797047351056 mono_ms=640506 I (50350) trial: SUBMIT seq=5
+runner_ms=1797047351399 mono_ms=640848 I (50500) trial: FRAME seq=5
+runner_ms=1797047357873 mono_ms=647322 I (53510) trial: BEGIN req=6
+runner_ms=1797047358736 mono_ms=648185 I (53850) trial: FETCH req=6 status=200
+runner_ms=1797047358909 mono_ms=648358 I (53880) trial: PUBLISH req=6 seq=6 position_ms=1797047334888
+runner_ms=1797047360486 mono_ms=649935 I (54610) trial: SUBMIT seq=6
+runner_ms=1797047360852 mono_ms=650301 I (54760) trial: FRAME seq=6
+runner_ms=1797047366892 mono_ms=656341 I (57580) trial: BEGIN req=7
+runner_ms=1797047367321 mono_ms=656770 I (57760) trial: FETCH req=7 status=200
+runner_ms=1797047367510 mono_ms=656959 I (57800) trial: PUBLISH req=7 seq=7 position_ms=1797047334888
+runner_ms=1797047367790 mono_ms=657240 I (57930) trial: SUBMIT seq=7
+runner_ms=1797047368169 mono_ms=657618 I (58090) trial: FRAME seq=7
+runner_ms=1797047375890 mono_ms=665339 I (61580) trial: BEGIN req=8
+runner_ms=1797047376848 mono_ms=666297 I (62000) trial: FETCH req=8 status=200
+runner_ms=1797047377026 mono_ms=666475 I (62040) trial: PUBLISH req=8 seq=8 position_ms=1797047334888
+runner_ms=1797047377188 mono_ms=666637 I (62110) trial: SUBMIT seq=8
+runner_ms=1797047377549 mono_ms=666998 I (62260) trial: FRAME seq=8
+runner_ms=1797047384754 mono_ms=674203 I (65580) trial: BEGIN req=9
+runner_ms=1797047385718 mono_ms=675167 I (66000) trial: FETCH req=9 status=200
+runner_ms=1797047385899 mono_ms=675348 I (66030) trial: PUBLISH req=9 seq=9 position_ms=1797047334888
+runner_ms=1797047386121 mono_ms=675570 I (66130) trial: SUBMIT seq=9
+runner_ms=1797047386518 mono_ms=675967 I (66290) trial: FRAME seq=9
+runner_ms=1797047393626 mono_ms=683075 I (69580) trial: BEGIN req=10
+runner_ms=1797047394741 mono_ms=684190 I (70080) trial: FETCH req=10 status=200
+runner_ms=1797047394932 mono_ms=684381 I (70110) trial: PUBLISH req=10 seq=10 position_ms=1797047334888
+runner_ms=1797047395930 mono_ms=685380 I (70560) trial: SUBMIT seq=10
+runner_ms=1797047396317 mono_ms=685766 I (70730) trial: FRAME seq=10
+runner_ms=1797047402655 mono_ms=692104 I (73580) trial: BEGIN req=11
+runner_ms=1797047403070 mono_ms=692519 I (73730) trial: FETCH req=11 status=200
+runner_ms=1797047403231 mono_ms=692680 I (73760) trial: PUBLISH req=11 seq=11 position_ms=1797047400145
+runner_ms=1797047403956 mono_ms=693405 I (74120) trial: SUBMIT seq=11
+runner_ms=1797047404321 mono_ms=693771 I (74270) trial: FRAME seq=11
+runner_ms=1797047411469 mono_ms=700918 I (77580) trial: BEGIN req=12
+runner_ms=1797047412545 mono_ms=701994 I (78030) trial: FETCH req=12 status=200
+runner_ms=1797047412719 mono_ms=702168 I (78060) trial: PUBLISH req=12 seq=12 position_ms=1797047409619
+runner_ms=1797047412974 mono_ms=702424 I (78180) trial: SUBMIT seq=12
+runner_ms=1797047413362 mono_ms=702811 I (78340) trial: FRAME seq=12
+runner_ms=1797047420359 mono_ms=709808 I (81580) trial: BEGIN req=13
+runner_ms=1797047420756 mono_ms=710205 I (81740) trial: FETCH req=13 status=200
+runner_ms=1797047420948 mono_ms=710397 I (81780) trial: PUBLISH req=13 seq=13 position_ms=1797047417815
+runner_ms=1797047421345 mono_ms=710795 I (81970) trial: SUBMIT seq=13
+runner_ms=1797047421717 mono_ms=711166 I (82130) trial: FRAME seq=13
+runner_ms=1797047429393 mono_ms=718843 I (85580) trial: BEGIN req=14
+runner_ms=1797047430355 mono_ms=719805 I (86020) trial: FETCH req=14 status=200
+runner_ms=1797047430540 mono_ms=719989 I (86060) trial: PUBLISH req=14 seq=14 position_ms=1797047427860
+runner_ms=1797047430772 mono_ms=720222 I (86160) trial: SUBMIT seq=14
+runner_ms=1797047431153 mono_ms=720602 I (86320) trial: FRAME seq=14
+runner_ms=1797047438245 mono_ms=727694 I (89580) trial: BEGIN req=15
+runner_ms=1797047439443 mono_ms=728892 I (90080) trial: FETCH req=15 status=200
+runner_ms=1797047439629 mono_ms=729078 I (90120) trial: PUBLISH req=15 seq=15 position_ms=1797047437693
+runner_ms=1797047440704 mono_ms=730154 I (90600) trial: SUBMIT seq=15
+runner_ms=1797047441096 mono_ms=730545 I (90770) trial: FRAME seq=15
+runner_ms=1797047447221 mono_ms=736671 I (93580) trial: BEGIN req=16
+runner_ms=1797047448548 mono_ms=737998 I (94170) trial: FETCH req=16 status=200
+runner_ms=1797047448744 mono_ms=738193 I (94210) trial: PUBLISH req=16 seq=16 position_ms=1797047442933
+runner_ms=1797047449607 mono_ms=739056 I (94590) trial: SUBMIT seq=16
+runner_ms=1797047450000 mono_ms=739449 I (94760) trial: FRAME seq=16
+runner_ms=1797047456287 mono_ms=745736 I (97580) trial: BEGIN req=17
+runner_ms=1797047456785 mono_ms=746234 I (97770) trial: FETCH req=17 status=200
+runner_ms=1797047456951 mono_ms=746400 I (97800) trial: PUBLISH req=17 seq=17 position_ms=1797047452595
+runner_ms=1797047457701 mono_ms=747150 I (98160) trial: SUBMIT seq=17
+runner_ms=1797047458071 mono_ms=747520 I (98310) trial: FRAME seq=17
+runner_ms=1797047465136 mono_ms=754585 I (101580) trial: BEGIN req=18
+runner_ms=1797047465557 mono_ms=755006 I (101730) trial: FETCH req=18 status=200
+runner_ms=1797047465750 mono_ms=755199 I (101760) trial: PUBLISH req=18 seq=18 position_ms=1797047461588
+runner_ms=1797047466577 mono_ms=756026 I (102140) trial: SUBMIT seq=18
+runner_ms=1797047466996 mono_ms=756446 I (102310) trial: FRAME seq=18
+runner_ms=1797047474096 mono_ms=763545 I (105580) trial: BEGIN req=19
+runner_ms=1797047474535 mono_ms=763984 I (105760) trial: FETCH req=19 status=200
+runner_ms=1797047474707 mono_ms=764156 I (105800) trial: PUBLISH req=19 seq=19 position_ms=1797047472725
+runner_ms=1797047475330 mono_ms=764779 I (106100) trial: SUBMIT seq=19
+runner_ms=1797047475728 mono_ms=765177 I (106260) trial: FRAME seq=19
+runner_ms=1797047483043 mono_ms=772493 I (109580) trial: BEGIN req=20
+runner_ms=1797047483500 mono_ms=772949 I (109760) trial: FETCH req=20 status=200
+runner_ms=1797047483691 mono_ms=773140 I (109790) trial: PUBLISH req=20 seq=20 position_ms=1797047481546
+runner_ms=1797047484928 mono_ms=774377 I (110370) trial: SUBMIT seq=20
+runner_ms=1797047485310 mono_ms=774759 I (110530) trial: FRAME seq=20
+runner_ms=1797047492011 mono_ms=781460 I (113580) trial: BEGIN req=21
+runner_ms=1797047492969 mono_ms=782418 I (113980) trial: FETCH req=21 status=200
+runner_ms=1797047493152 mono_ms=782602 I (114010) trial: PUBLISH req=21 seq=21 position_ms=1797047491535
+runner_ms=1797047493392 mono_ms=782841 I (114120) trial: SUBMIT seq=21
+runner_ms=1797047493799 mono_ms=783248 I (114290) trial: FRAME seq=21
+runner_ms=1797047500961 mono_ms=790410 I (117580) trial: BEGIN req=22
+runner_ms=1797047501436 mono_ms=790885 I (117780) trial: FETCH req=22 status=200
+runner_ms=1797047501613 mono_ms=791062 I (117810) trial: PUBLISH req=22 seq=22 position_ms=1797047499297
+runner_ms=1797047502242 mono_ms=791691 I (118110) trial: SUBMIT seq=22
+runner_ms=1797047502623 mono_ms=792072 I (118270) trial: FRAME seq=22
+runner_ms=1797047509913 mono_ms=799362 I (121580) trial: BEGIN req=23
+runner_ms=1797047511064 mono_ms=800513 I (122080) trial: FETCH req=23 status=200
+runner_ms=1797047511238 mono_ms=800687 I (122120) trial: PUBLISH req=23 seq=23 position_ms=1797047507976
+runner_ms=1797047511397 mono_ms=800847 I (122190) trial: SUBMIT seq=23
+runner_ms=1797047511779 mono_ms=801228 I (122340) trial: FRAME seq=23
+runner_ms=1797047518808 mono_ms=808257 I (125580) trial: BEGIN req=24
+runner_ms=1797047520034 mono_ms=809484 I (126100) trial: FETCH req=24 status=200
+runner_ms=1797047520216 mono_ms=809665 I (126140) trial: PUBLISH req=24 seq=24 position_ms=1797047516983
+runner_ms=1797047520625 mono_ms=810074 I (126320) trial: SUBMIT seq=24
+runner_ms=1797047521038 mono_ms=810487 I (126490) trial: FRAME seq=24
+runner_ms=1797047527865 mono_ms=817314 I (129580) trial: BEGIN req=25
+runner_ms=1797047528322 mono_ms=817771 I (129770) trial: FETCH req=25 status=200
+runner_ms=1797047528505 mono_ms=817954 I (129800) trial: PUBLISH req=25 seq=25 position_ms=1797047524636
+runner_ms=1797047529140 mono_ms=818589 I (130110) trial: SUBMIT seq=25
+runner_ms=1797047529522 mono_ms=818971 I (130260) trial: FRAME seq=25
+runner_ms=1797047536920 mono_ms=826369 I (133580) trial: BEGIN req=26
+runner_ms=1797047537663 mono_ms=827112 I (133900) trial: FETCH req=26 status=200
+runner_ms=1797047537839 mono_ms=827289 I (133930) trial: PUBLISH req=26 seq=26 position_ms=1797047535777
+runner_ms=1797047538272 mono_ms=827721 I (134130) trial: SUBMIT seq=26
+runner_ms=1797047538651 mono_ms=828101 I (134290) trial: FRAME seq=26
+runner_ms=1797047545895 mono_ms=835344 I (137630) trial: BEGIN req=27
+runner_ms=1797047546738 mono_ms=836187 I (137990) trial: FETCH req=27 status=200
+runner_ms=1797047546931 mono_ms=836380 I (138020) trial: PUBLISH req=27 seq=27 position_ms=1797047543396
+runner_ms=1797047547265 mono_ms=836715 I (138170) trial: SUBMIT seq=27
+runner_ms=1797047547668 mono_ms=837117 I (138330) trial: FRAME seq=27
+runner_ms=1797047555087 mono_ms=844536 I (141720) trial: BEGIN req=28
+runner_ms=1797047555675 mono_ms=845124 I (141980) trial: FETCH req=28 status=200
+runner_ms=1797047555883 mono_ms=845332 I (142010) trial: PUBLISH req=28 seq=28 position_ms=1797047553554
+runner_ms=1797047555918 mono_ms=845367 I (142020) trial: SUBMIT seq=28
+runner_ms=1797047556309 mono_ms=845758 I (142190) trial: FRAME seq=28
+runner_ms=1797047564130 mono_ms=853580 I (145720) trial: BEGIN req=29
+runner_ms=1797047564993 mono_ms=854443 I (146110) trial: FETCH req=29 status=200
+runner_ms=1797047565196 mono_ms=854645 I (146140) trial: PUBLISH req=29 seq=29 position_ms=1797047563326
+runner_ms=1797047565243 mono_ms=854692 I (146160) trial: SUBMIT seq=29
+runner_ms=1797047565639 mono_ms=855088 I (146320) trial: FRAME seq=29
+runner_ms=1797047573094 mono_ms=862543 I (149720) trial: BEGIN req=30
+runner_ms=1797047574477 mono_ms=863926 I (150280) trial: FETCH req=30 status=200
+runner_ms=1797047574684 mono_ms=864134 I (150320) trial: PUBLISH req=30 seq=30 position_ms=1797047569768
+runner_ms=1797047576312 mono_ms=865761 I (151060) trial: SUBMIT seq=30
+runner_ms=1797047576707 mono_ms=866156 I (151220) trial: FRAME seq=30
+runner_ms=1797047582135 mono_ms=871584 I (153720) trial: BEGIN req=31
+runner_ms=1797047582981 mono_ms=872430 I (154070) trial: FETCH req=31 status=200
+runner_ms=1797047583193 mono_ms=872642 I (154110) trial: PUBLISH req=31 seq=31 position_ms=1797047581844
+runner_ms=1797047583470 mono_ms=872919 I (154240) trial: SUBMIT seq=31
+runner_ms=1797047583865 mono_ms=873314 I (154400) trial: FRAME seq=31
+runner_ms=1797047591429 mono_ms=880878 I (157810) trial: BEGIN req=32
+runner_ms=1797047592700 mono_ms=882149 I (158360) trial: FETCH req=32 status=200
+runner_ms=1797047592877 mono_ms=882326 I (158390) trial: PUBLISH req=32 seq=32 position_ms=1797047589874
+runner_ms=1797047593615 mono_ms=883065 I (158720) trial: SUBMIT seq=32
+runner_ms=1797047593994 mono_ms=883443 I (158880) trial: FRAME seq=32
+runner_ms=1797047600358 mono_ms=889807 I (161810) trial: BEGIN req=33
+runner_ms=1797047601504 mono_ms=890954 I (162280) trial: FETCH req=33 status=200
+runner_ms=1797047601704 mono_ms=891153 I (162320) trial: PUBLISH req=33 seq=33 position_ms=1797047600002
+runner_ms=1797047603033 mono_ms=892482 I (162920) trial: SUBMIT seq=33
+runner_ms=1797047603426 mono_ms=892875 I (163080) trial: FRAME seq=33

@@ -8,7 +8,7 @@ Baseline [2fd8fc3](https://github.com/KtotheG/Flight/commit/2fd8fc389e696386488a
 | Capability | Implementation evidence | Independent review | Integration | Remaining blocker | Physical test |
 |---|---|---|---|---|---|
 | Native Wi-Fi and recovery | [50-minute repeat passed, three controlled resets](screens/companion.txt) | Partial #11 callback review | #7, #11, trial #25 | Rapid third outage lockout, WAN loss and restoration, startup race | Factory C6, router loss and reboot |
-| Live aircraft and freshness | Provider to LVGL measured | Pending | #10 and #25 | Sustained 3–5 s source updates and age, quota and clock alignment | Compare provider timestamps with actual panel |
+| Live aircraft and freshness | [Six paired clock traces](timing/README.md) | Pending | #10 and #25 | Sustained 3–5 s source updates and age, quota and clock alignment | Compare provider timestamps with actual panel |
 | Selection and details | [SIM100 selected](screens/selection.png) | Pending | #25 | Complete fields, missing values and expired tracks | Touch targets and readability |
 | Finder, follow, history and routes | Partial selection only demonstrated | Pending | Open | Search coverage, bounded history and corroborated endpoints | Exercise real traffic and track loss |
 | Alerts and audio | Squawk parsing tested | Pending | Open | Fresh-only events, deduplication, mute and test | Board audio or documented gap |
@@ -19,7 +19,7 @@ Baseline [2fd8fc3](https://github.com/KtotheG/Flight/commit/2fd8fc389e696386488a
 | Range and persistence | [25](screens/map25.png) to [30 NM](screens/map30.png), migration fixtures | Older review only | #12 and #25 | Range geometry, interrupted writes and exact-head review | Cold boot and power cycle |
 | Touch, LAN and visual design | [Settings](screens/settings.png), [offline](screens/offline.png), phone mocks | Pending | Candidate UI | Contrast, keyboard, relocation and concurrent controls | Panel, phone and daylight |
 | Installer and integrity | Early clean rebuilds matched in one environment | #6 findings, fixes pending review | #6, #24 and #25 | Rev3 clean comparison, independent install validation | Flash correct profile and restore |
-| Endurance and hardware | SDL cycles, thermal model, paired fault trial | Pending | Open | Delivered BOM under $125, fit, thermal and extended integrated soak | Power, temperature, RF and long run |
+| Endurance and hardware | SDL cycles, thermal model, paired fault trial | Pending | Open | [Delivered BOM under $125](../hardware/README.md), fit, thermal and extended integrated soak | Power, temperature, RF and long run |
 
 ### Evidence and ownership
 

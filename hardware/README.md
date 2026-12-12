@@ -58,3 +58,30 @@ panel BSP and about 1.67× the pixels. No material verified advantage
 justifies restarting the 7B integration.
 [Elecrow 7-inch](https://www.elecrow.com/crowpanel-advanced-7inch-esp32-p4-hmi-ai-display-1024x600-ips-touch-screen-with-wifi-6-compatible-with-arduino-lvgl-micropython.html).
 [Waveshare 7/8/10.1 family](https://www.waveshare.com/product/iot-communication/short-range-wireless/esp32-p4-wifi6-touch-lcd-7-8-10.1.htm).
+
+### Purchase decision · 2026-12-12 UTC
+
+Hold the order. Keep the no-camera 7B as the primary candidate and omit
+the spare cable only if a data cable is confirmed in the box. All six
+linked store pages returned proxy CONNECT 403 on the latest check. This
+is an access error, not an indication of inventory. The previous on-demand
+listing has no confirmed ship date. The enclosure allowance still lacks
+a verified stock, mount and feet quote. No payment or order was made.
+
+[Manufacturer source at 452e998](https://github.com/waveshareteam/ESP32-P4-WIFI6-Touch-LCD-7B/tree/452e998af0fdf200f9ce154efb1f5509854b8b6b)
+supports the 1024×600 display, GT911 touch, 32 MB flash and C6 SDIO
+configuration. Confirm the shipped P4 revision, matching C6 firmware,
+power connector and cable, FAT32 card access, enclosure clearance
+and sustained full-brightness power before accepting the device.
+
+| Model only, 9% tax on items and freight | No spare | With spare |
+|---|---:|---:|
+| Parts including enclosure allowance | $89.42 | $94.37 |
+| Delivered with $15 combined freight | $113.82 | $119.21 |
+| Delivered with $25 combined freight | $124.72 | $130.11 |
+| Maximum combined freight to stay below $125 at this rate | $25.25 | $20.30 |
+
+Use the actual destination tax, combined shipping across vendors and any
+fees at checkout. These scenarios are not delivered quotes. Do not order
+until all item prices, stock, delivery dates and the final total are
+confirmed and the owner authorizes the purchase.
