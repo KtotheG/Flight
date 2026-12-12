@@ -102,17 +102,34 @@ class PackageTests(unittest.TestCase):
                     package(self.build, self.output)
                 path.write_text(original)
 
+    def set_profile(self, low, high):
+        config = self.build / "config/sdkconfig.json"
+        data = json.loads(config.read_text())
+        data.update(ESP32P4_REV_MIN_FULL=low, ESP32P4_REV_MAX_FULL=high)
+        config.write_text(json.dumps(data))
+        for offset in (0x2000, 0x10000):
+            path = self.build / FILES[offset][0]
+            image = bytearray(path.read_bytes()[:-32])
+            struct.pack_into("<HH", image, 15, low, high)
+            path.write_bytes(image + hashlib.sha256(image).digest())
+
+    def test_release_filename_matches_image_profile(self):
+        for low, high, correct, wrong in ((1, 199, "early", "rev3"), (300, 399, "rev3", "early")):
+            self.set_profile(low, high)
+            valid = self.output.with_name(f"airspace-personal-7b-{correct}.zip")
+            package(self.build, valid)
+            self.assertTrue(zipfile.is_zipfile(valid))
+            for name in (f"airspace-personal-7b-{wrong}.zip", f"AIRSPACE-PERSONAL-7B-{wrong}.ZIP"):
+                with self.subTest(profile=correct, name=name):
+                    output = self.output.with_name(name)
+                    output.write_bytes(b"previous")
+                    with self.assertRaisesRegex(ValueError, "filename"):
+                        package(self.build, output)
+                    self.assertEqual(output.read_bytes(), b"previous")
+
     def test_extracted_profile(self):
         for low, high, label in ((1, 199, "early"), (300, 399, "rev3")):
-            config = self.build / "config/sdkconfig.json"
-            data = json.loads(config.read_text())
-            data.update(ESP32P4_REV_MIN_FULL=low, ESP32P4_REV_MAX_FULL=high)
-            config.write_text(json.dumps(data))
-            for offset in (0x2000, 0x10000):
-                path = self.build / FILES[offset][0]
-                image = bytearray(path.read_bytes()[:-32])
-                struct.pack_into("<HH", image, 15, low, high)
-                path.write_bytes(image + hashlib.sha256(image).digest())
+            self.set_profile(low, high)
             package(self.build, self.output)
             with zipfile.ZipFile(self.output) as archive:
                 self.assertIn("Package profile **" + label + "**", archive.read("README.md").decode())
