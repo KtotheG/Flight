@@ -46,3 +46,7 @@ pointer scroll and expiry test. Independent review and live data required.
 Six normal migration boots and both installer image sets verified locally.
 Virtual feed days cover outage expiry and backoff. Keep live freshness,
 companion restart, radar, physical and independent review gates open.
+
+4790456 paired CI completed. Only 1/19 source-to-UART ages within 5 s.
+[Stage analysis and limits](chatgpt/2026-12-12-paired.md). Radar timing
+policy has synthetic tests only. Preserve the live and physical holds.

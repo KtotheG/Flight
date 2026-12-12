@@ -1,5 +1,6 @@
 #include "flight_data.h"
 #include "flight_map.h"
+#include "flight_radar.h"
 #include <math.h>
 
 #include <assert.h>
@@ -13,6 +14,21 @@
 
 int main(void)
 {
+    flight_radar radar = {0};
+    assert(flight_radar_status(&radar, 10000, true) == FLIGHT_UNAVAILABLE);
+    assert(!flight_radar_commit(&radar, 10001, 10000, 7, 7));
+    assert(flight_radar_commit(&radar, 10000, 10000, 7, 7));
+    assert(flight_radar_status(&radar, 10001, false) == FLIGHT_STALE);
+    assert(!flight_radar_commit(&radar, 10100, 10100, 7, 3));
+    assert(radar.observed == 10000 && flight_radar_status(&radar, 10100, true) == FLIGHT_STALE);
+    assert(!flight_radar_commit(&radar, 9900, 10100, 7, 7));
+    assert(flight_radar_commit(&radar, 10000, 10899, 7, 7));
+    assert(flight_radar_status(&radar, 10899, true) == FLIGHT_CURRENT);
+    assert(flight_radar_status(&radar, 10900, true) == FLIGHT_STALE);
+    assert(flight_radar_status(&radar, 11800, true) == FLIGHT_UNAVAILABLE);
+    assert(!flight_radar_commit(&radar, 10000, 11800, 7, 7));
+    assert(flight_radar_commit(&radar, 11800, 11800, 7, 7));
+    assert(flight_radar_status(&radar, 11800, true) == FLIGHT_CURRENT);
     char icao[5];
     assert(flight_icao_parse("kjfk", icao) && strcmp(icao, "KJFK") == 0);
     assert(!flight_icao_parse("JFK", icao));

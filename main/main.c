@@ -319,7 +319,7 @@ static struct {
     char identity[7];
 } frame;
 static int64_t received_ms, published_ms;
-static unsigned published_sequence;
+static unsigned published_sequence, trial_request;
 
 static int64_t utc_ms(void)
 {
@@ -356,11 +356,14 @@ static int device_http(const flight_http_request *request, flight_http_response 
     int status;
     int64_t started = esp_timer_get_time();
     (void)context;
+#ifdef FLIGHT_FRAME_TRIAL
+    ESP_LOGI("trial", "BEGIN req=%u", ++trial_request);
+#endif
     status = flight_https_exchange(request->url, NULL, request->timeout_ms, &body, &length, &info);
 #ifdef FLIGHT_FRAME_TRIAL
     received_ms = utc_ms();
-    ESP_LOGI("trial", "FETCH status=%d utc=%" PRId64 " elapsed_ms=%" PRId64,
-             status, received_ms, (esp_timer_get_time() - started) / 1000);
+    ESP_LOGI("trial", "FETCH req=%u status=%d utc=%" PRId64 " elapsed_ms=%" PRId64,
+             trial_request, status, received_ms, (esp_timer_get_time() - started) / 1000);
 #endif
     response->status = status;
     response->timed_out = info.timed_out;
@@ -448,11 +451,18 @@ static void traffic_task(void *arg)
             flight_feed_fix current = traffic_fix;
             /* Identity, not a second read of the separate fields, decides publication. */
             if (result == FLIGHT_FEED_OK && selection == traffic_selection_tenths_nm && flight_feed_fix_same(&req, &current)) {
+                if (traffic_published_generation == req.generation && traffic_published_range == selection)
+                    flight_traffic_age_replay(&parsed, &traffic_published);
                 flight_traffic_expire(&parsed, time(NULL), FLIGHT_POSITION_STALE_S);
                 traffic_published = parsed;
 #ifdef FLIGHT_FRAME_TRIAL
                 published_ms = received_ms;
                 ++published_sequence;
+                ESP_LOGI("trial", "PUBLISH req=%u seq=%u provider_ms=%" PRId64
+                         " position_ms=%" PRId64 " feed=%d",
+                         trial_request, published_sequence, parsed.provider_now_ms,
+                         parsed.count ? parsed.aircraft[0].position_time_ms : (int64_t)0,
+                         (int)plan.provider);
 #endif
                 traffic_published.refresh_failed = false;
                 traffic_published_generation = req.generation;
@@ -757,6 +767,7 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
                 frame.source_ms = shown.aircraft[0].position_time_ms;
                 frame.retrieved_ms = receipt;
                 frame.sequence = sequence;
+                ESP_LOGI("trial", "SUBMIT seq=%u", sequence);
                 frame.drawn = frame.flushed = false;
                 lv_obj_invalidate(marker);
             }

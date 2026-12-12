@@ -63,3 +63,12 @@ panel BSP and about 1.67× the pixels. No material verified advantage
 justifies restarting the 7B integration.
 [Elecrow 7-inch](https://www.elecrow.com/crowpanel-advanced-7inch-esp32-p4-hmi-ai-display-1024x600-ips-touch-screen-with-wifi-6-compatible-with-arduino-lvgl-micropython.html).
 [Waveshare 7/8/10.1 family](https://www.waveshare.com/product/iot-communication/short-range-wireless/esp32-p4-wifi6-touch-lcd-7-8-10.1.htm).
+
+Dec 12 desk check. Vendor access returned proxy CONNECT 403. For planning
+only, at a hypothetical 9% tax on goods plus shipping and $15 combined
+shipping, $89.42 becomes $113.82 delivered, or $119.22 with the spare
+cable. At $25 shipping with spare cable the estimate is $130.11 and
+exceeds the cap. With that cable and tax assumption shipping must stay
+at or below $20.30. No destination quote, current stock, mounting kit
+or enclosure fabrication price is verified. Confirm 5 V input at the
+board under combined display, SD and radio load before physical signoff.

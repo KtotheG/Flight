@@ -155,6 +155,8 @@ bool flight_aircraft_alert_eligible(const flight_traffic *traffic, const flight_
 void flight_traffic_expire(flight_traffic *traffic, int64_t device_now_s, double max_age_s);
 flight_availability flight_weather_status(const flight_weather *report, const char *icao,
                                           flight_report_type type, int64_t now);
+/* Same query only. Replayed provider timestamps must not renew track lifetimes. */
+void flight_traffic_age_replay(flight_traffic *next, const flight_traffic *previous);
 flight_availability flight_traffic_status(const flight_traffic *traffic, int64_t now);
 
 #endif

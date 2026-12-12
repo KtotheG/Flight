@@ -748,8 +748,37 @@ static void test_virtual_day(int error)
            successes, http.calls, store.commits, recovered, error ? "503" : "transport loss");
 }
 
+static void test_replayed_snapshot(void)
+{
+    flight_traffic previous = {0}, next;
+    for (int sec = 0; sec <= 180; sec += 4) {
+        assert(flight_traffic_parse(&next, fixture_body, strlen(fixture_body),
+                                    DEVICE_NOW + sec) == FLIGHT_PARSE_OK);
+        strcpy(next.provider, "adsb.fi");
+        flight_traffic_age_replay(&next, &previous);
+        flight_traffic_expire(&next, DEVICE_NOW + sec, FLIGHT_POSITION_STALE_S);
+        assert(next.fetched_at == DEVICE_NOW);
+        if (!sec) assert(next.count);
+        if (sec >= 60) assert(!next.count);
+        previous = next;
+    }
+    next.fetched_at = DEVICE_NOW + 184;
+    ++next.provider_now_ms;
+    flight_traffic_age_replay(&next, &previous);
+    assert(next.fetched_at == DEVICE_NOW + 184);
+    --next.provider_now_ms;
+    strcpy(next.provider, "adsb.lol");
+    flight_traffic_age_replay(&next, &previous);
+    assert(next.fetched_at == DEVICE_NOW + 184);
+    strcpy(next.provider, "adsb.fi");
+    next.provider_time_known = false;
+    flight_traffic_age_replay(&next, &previous);
+    assert(next.fetched_at == DEVICE_NOW + 184);
+}
+
 int main(void)
 {
+    test_replayed_snapshot();
     test_virtual_day(503);
     test_virtual_day(0);
     test_viewport_queries();

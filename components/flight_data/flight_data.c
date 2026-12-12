@@ -410,6 +410,18 @@ bool flight_aircraft_alert_eligible(const flight_traffic *traffic, const flight_
     return isfinite(age) && age >= 0 && age <= FLIGHT_ALERT_FRESH_S;
 }
 
+void flight_traffic_age_replay(flight_traffic *next, const flight_traffic *previous)
+{
+    if (!next || !previous || !next->provider_time_known || !previous->provider_time_known ||
+        next->provider_now_ms <= 0 || next->provider_now_ms != previous->provider_now_ms ||
+        !next->provider[0] || strcmp(next->provider, previous->provider) != 0 ||
+        previous->fetched_at <= 0 || previous->fetched_at > next->fetched_at)
+        return;
+    /* Keep this anchor even after all records have expired. */
+    next->fetched_at = previous->fetched_at;
+    next->provider_skew_ms = previous->provider_skew_ms;
+}
+
 void flight_traffic_expire(flight_traffic *traffic, int64_t device_now_s, double max_age_s)
 {
     size_t kept = 0;
