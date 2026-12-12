@@ -780,6 +780,32 @@ static void test_replayed_snapshot(void)
     next.provider_time_known = false;
     assert(flight_traffic_accept_snapshot(&next, &previous));
     assert(next.fetched_at == DEVICE_NOW + 184);
+
+    /* A clock that steps back and keeps advancing while it remains behind the
+       last accepted timestamp does not publish. Those bodies would refresh
+       the receipt of a recorded stream. */
+    next.provider_time_known = true;
+    strcpy(next.provider, "adsb.fi");
+    previous = (flight_traffic){0};
+    assert(flight_traffic_parse(&previous, fixture_body, strlen(fixture_body), DEVICE_NOW) ==
+           FLIGHT_PARSE_OK);
+    strcpy(previous.provider, "adsb.fi");
+    for (int step = 1; step <= 5; ++step) {
+        next.provider_now_ms = previous.provider_now_ms - 20000 + step * 1000;
+        next.fetched_at = DEVICE_NOW + 200 + step;
+        next.provider_time_known = true;
+        assert(next.provider_now_ms < previous.provider_now_ms);
+        assert(!flight_traffic_accept_snapshot(&next, &previous));
+        assert(previous.fetched_at == DEVICE_NOW);
+    }
+    next.provider_now_ms = previous.provider_now_ms;
+    next.fetched_at = DEVICE_NOW + 300;
+    assert(flight_traffic_accept_snapshot(&next, &previous));
+    assert(next.fetched_at == DEVICE_NOW);
+    next.provider_now_ms = previous.provider_now_ms + 1;
+    next.fetched_at = DEVICE_NOW + 304;
+    assert(flight_traffic_accept_snapshot(&next, &previous));
+    assert(next.fetched_at == DEVICE_NOW + 304);
 }
 
 int main(void)

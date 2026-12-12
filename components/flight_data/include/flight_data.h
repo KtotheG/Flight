@@ -145,8 +145,11 @@ double flight_aircraft_position_age_s(const flight_traffic *traffic, const fligh
 /* True only when the record is positioned and its position age is fresh. */
 bool flight_aircraft_alert_eligible(const flight_traffic *traffic, const flight_aircraft *aircraft,
                                    int64_t device_now_s);
-/* Compare only snapshots of the same location and range. Reject a
-   regressing provider clock and preserve first receipt on exact replay. */
+/* Compare only snapshots of the same location and range. The caller supplies
+   that pair. An older known timestamp for the same provider is rejected until
+   a later snapshot reaches the last accepted provider time, including when the
+   older timestamps are increasing. Unknown clocks and a different provider
+   are accepted. An exact replay keeps the first receipt time. */
 bool flight_traffic_accept_snapshot(flight_traffic *next, const flight_traffic *previous);
 
 /* Remove records whose provider-derived position age exceeds max_age_s.

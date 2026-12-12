@@ -194,6 +194,14 @@ This paragraph was added after that run. The commit that contains it is document
 
 Hold on `9be1a56` (https://github.com/KtotheG/Flight/pull/10#issuecomment-7645598269). Live deadlines stay exact. The saved cooldown is the truncated UTC completion plus the delay in whole seconds, plus one second. A 503 with `Retry-After: 60` that finishes at UTC S+999 ms is stored as S. Imported at S+2 s, 59000 ms remain, which covers the 58999 ms still required. The scheduling change is `1284f7130349e6dbb0e85f6007cff4ae5bf5bcd2` from `codex/reboot-retry-floor`, fast-forwarded onto this branch. Host data tests passed locally with gcc and cJSON 1.7.19, including `test_provider_retry_deadlines`.
 
+## Replay freshness
+
+Hold on `f701e0e` (https://github.com/KtotheG/Flight/pull/10#issuecomment-7646621497). Repeating a snapshot with the same provider `now` was replacing the receipt time, so position age started over. `flight_traffic_accept_snapshot` keeps the first receipt for that timestamp. The scheduling change for this rule is `3fb52c4d4ed5cea5acf8f8503d20ffe93bb38f3b`.
+
+A provider clock that steps backward and then advances while staying behind the last accepted timestamp is still rejected. The held snapshot remains, and the display copy expires positions after 60 s, so the screen does not keep advertising those tracks. `refresh_failed` is set on the rejected update. Accepting the older series once the held snapshot had expired would open a new receipt and present a recorded stream as fresh. Recovery is the first snapshot whose provider time reaches the last accepted value. Unknown clocks and a change of provider stay incomparable and are published. The caller applies the check only when the location generation and the raw range match.
+
+`f701e0e` changed only the evidence note. No workflow run is recorded for that SHA. This branch also conflicts with `codex/integration` in the workflow files, `main/main.c`, `main/network.c`, `sdkconfig.rev3`, the flight_data CMake file, and `host_tests/data/run_tests.sh`. Those conflicts belong with the combined-tree handoff.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.
