@@ -82,15 +82,15 @@ typedef int esp_netif_t;
 typedef struct { struct { unsigned addr; } ip; } esp_netif_ip_info_t;
 typedef struct { uint8_t ssid[33]; } wifi_ap_record_t;
 static int netif;
-static bool ap_up, address;
+static bool ap_up, address, fail_ip, fail_ap;
 #define esp_netif_create_default_wifi_sta() (&netif)
 #define esp_netif_is_netif_up(n) ((n) == &netif && ap_up)
-#define esp_netif_get_ip_info(n, out) ((out)->ip.addr = address, ESP_OK)
+#define esp_netif_get_ip_info(n, out) ((out)->ip.addr = address, fail_ip ? ESP_FAIL : ESP_OK)
 static esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *ap)
 {
     assert(locked && running);
     memcpy(ap->ssid, "new", 4);
-    return ap_up ? ESP_OK : ESP_FAIL;
+    return ap_up && !fail_ap ? ESP_OK : ESP_FAIL;
 }
 #define WIFI_INIT_CONFIG_DEFAULT() 0
 #define esp_wifi_init(cfg) (*(cfg))
@@ -322,5 +322,33 @@ int main(int argc, char **argv)
     emit(IP_EVENT_STA_GOT_IP);
     run_worker();
     assert(flight_wifi_online() && connects == 40);
+    fail_ip = true;
+    emit(IP_EVENT_STA_GOT_IP);
+    run_worker();
+    assert(!flight_wifi_online() && notified && connects == 40);
+    fail_ip = false;
+    run_worker();
+    assert(flight_wifi_online() && !notified && connects == 40);
+    fail_ap = true;
+    emit(WIFI_EVENT_STA_DISCONNECTED);
+    run_worker();
+    assert(!flight_wifi_online() && notified && connects == 40);
+    fail_ap = false;
+    run_worker();
+    assert(flight_wifi_online() && !notified && connects == 40);
+    unsigned start = now_ms;
+    fail_ip = true;
+    emit(IP_EVENT_STA_GOT_IP);
+    for (int i = 0; i < 4; ++i) run_worker();
+    assert(now_ms == start + 11000 && connects == 40 && notified);
+    fail_ip = false;
+    assert(flight_wifi_connect("third", "password") == ESP_OK);
+    run_worker();
+    assert(!flight_wifi_online() && !notified && connects == 41);
+    associate();
+    emit(IP_EVENT_STA_GOT_IP);
+    assert(flight_wifi_online());
+    puts("PASS: repeated IP failures back off 1/2/4/4s and credential switch cancels recheck");
+    puts("PASS: transient IP and AP query failures recover without reconnect or new event");
     puts("PASS: same SSID late association/IP and stale versus genuine disconnect");
 }

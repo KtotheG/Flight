@@ -23,14 +23,14 @@
 
 static atomic_bool online, started;
 static esp_netif_t *station;
-static bool verify_link, check_pending, accepted, ip_seen;
+static bool verify_link, check_pending, accepted, ip_seen, ap_unconfirmed;
 /* All station transitions and RPC submission share wifi_lock. Only the
  * public online snapshot is read outside it. */
 static bool retry_requested, associated, configured;
 static unsigned generation;
 static uint8_t target[32];
 static size_t target_len;
-static unsigned retry_delay_s;
+static unsigned retry_delay_s, verify_delay_s;
 static TaskHandle_t retry_task;
 static SemaphoreHandle_t wifi_lock;
 
@@ -70,7 +70,17 @@ static void reconcile_link(void)
     wifi_ap_record_t ap = {0};
     esp_netif_ip_info_t info = {0};
     check_pending = false;
-    if (accepted && esp_wifi_sta_get_ap_info(&ap) == ESP_OK &&
+    bool have_ap = accepted && esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+    /* One failed hosted read does not establish that a working station
+     * dropped. Confirm once while the local interface still reports up. */
+    if (!have_ap && accepted && associated && !ap_unconfirmed &&
+        esp_netif_is_netif_up(station)) {
+        atomic_store(&online, false);
+        ap_unconfirmed = check_pending = true;
+        return;
+    }
+    ap_unconfirmed = false;
+    if (have_ap &&
         strnlen((const char *)ap.ssid, sizeof ap.ssid) == target_len &&
         !memcmp(ap.ssid, target, target_len)) {
         associated = true;
@@ -79,6 +89,9 @@ static void reconcile_link(void)
                      esp_netif_get_ip_info(station, &info) == ESP_OK && info.ip.addr;
         atomic_store(&online, ready);
         if (ready) retry_delay_s = 0;
+        /* The GOT_IP notification may precede a readable netif snapshot.
+         * Recheck without forcing a new association or waiting for another IP event. */
+        else if (ip_seen) check_pending = true;
     } else {
         associated = ip_seen = false;
         atomic_store(&online, false);
@@ -95,10 +108,20 @@ static void retry_wifi(void *arg)
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         xSemaphoreTake(wifi_lock, portMAX_DELAY);
         if (check_pending) reconcile_link();
+        bool recheck = check_pending;
+        unsigned wait_s = verify_delay_s ? verify_delay_s : 1;
+        verify_delay_s = recheck ? (wait_s < 4 ? wait_s * 2 : 4) : 0;
         bool pending = retry_requested;
         unsigned ticket = generation;
         unsigned delay = retry_delay_s;
         xSemaphoreGive(wifi_lock);
+        if (recheck) {
+            /* Never sleep under wifi_lock. A credential change clears
+             * check_pending, so a late notification cannot revive old work. */
+            vTaskDelay(pdMS_TO_TICKS(wait_s * 1000));
+            xTaskNotifyGive(retry_task);
+            continue;
+        }
         if (!pending) continue;
         if (delay) vTaskDelay(pdMS_TO_TICKS(delay * 1000));
         /* Leave the request latched across backoff to coalesce bursts.
@@ -209,7 +232,8 @@ esp_err_t flight_wifi_connect(const char *ssid, const char *password)
     xSemaphoreTake(wifi_lock, portMAX_DELAY);
     ++generation;
     verify_link = ssid_len == target_len && !memcmp(target, ssid, target_len);
-    check_pending = accepted = ip_seen = false;
+    verify_delay_s = 0;
+    ap_unconfirmed = check_pending = accepted = ip_seen = false;
     configured = associated = false;
     atomic_store(&online, false);
     esp_wifi_disconnect();
