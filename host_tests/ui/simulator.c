@@ -88,7 +88,7 @@ static void capture(const char *path)
     SDL_FreeSurface(image);
 }
 
-static void click(int x, int y)
+static void pointer_button(int x, int y, Uint32 type)
 {
     SDL_Window *window = sim_window();
     SDL_Event event = {0};
@@ -96,12 +96,15 @@ static void click(int x, int y)
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = x;
     event.button.y = y;
-    event.type = SDL_MOUSEBUTTONDOWN;
+    event.type = type;
     SDL_PushEvent(&event);
     pump();
-    event.type = SDL_MOUSEBUTTONUP;
-    SDL_PushEvent(&event);
-    pump();
+}
+
+static void click(int x, int y)
+{
+    pointer_button(x, y, SDL_MOUSEBUTTONDOWN);
+    pointer_button(x, y, SDL_MOUSEBUTTONUP);
 }
 
 static void scroll_report(void)
@@ -195,7 +198,25 @@ static void test(simulation *sim)
     expect(sim, FLIGHT_UI_MODE, 1, "", 2);
     click(310, 570);
     expect(sim, FLIGHT_UI_THEME, 1, "", 3);
-    click(512, 300);
+    /* A refresh can reuse a marker slot while a finger is down. */
+    flight_ui_track original = sim->tracks[0];
+    pointer_button(512, 300, SDL_MOUSEBUTTONDOWN);
+    sim->tracks[0] = (flight_ui_track){"123456", "SIM300", 0, 0};
+    flight_ui_render(sim->ui, &sim->view);
+    pointer_button(512, 300, SDL_MOUSEBUTTONUP);
+    expect(sim, FLIGHT_UI_THEME, 1, "", 3);
+    pointer_button(512, 300, SDL_MOUSEBUTTONDOWN);
+    sim->view.track_count = 0;
+    flight_ui_render(sim->ui, &sim->view);
+    sim->view.track_count = 2;
+    sim->tracks[0] = original;
+    flight_ui_render(sim->ui, &sim->view);
+    pointer_button(512, 300, SDL_MOUSEBUTTONUP);
+    expect(sim, FLIGHT_UI_THEME, 1, "", 3);
+    /* The same aircraft remains selectable across ordinary redraws. */
+    pointer_button(512, 300, SDL_MOUSEBUTTONDOWN);
+    flight_ui_render(sim->ui, &sim->view);
+    pointer_button(512, 300, SDL_MOUSEBUTTONUP);
     expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", 4);
     for (unsigned i = 0; i < 5; ++i) {
         click(670 + 72 * i, 236);

@@ -3,6 +3,7 @@
 #include <errno.h>
 
 #include "esp_crt_bundle.h"
+#include "flight_http_headers.h"
 #include "esp_event.h"
 #include "esp_http_client.h"
 #include "esp_netif.h"
@@ -82,15 +83,38 @@ esp_err_t flight_wifi_connect(const char *ssid, const char *password)
     return esp_wifi_connect();
 }
 
-static esp_http_client_handle_t open_client(const char *url, const char *payload, int *status)
+static bool client_timed_out(esp_http_client_handle_t client, esp_err_t err)
+{
+    int saved = client ? esp_http_client_get_errno(client) : 0;
+    return err == ESP_ERR_TIMEOUT || saved == ETIMEDOUT || saved == EAGAIN;
+}
+
+/* IDF 5.4.5 esp_http_client_get_header reads client->request headers only.
+   Response Retry-After arrives as HTTP_EVENT_ON_HEADER inside fetch_headers. */
+static esp_err_t on_http_event(esp_http_client_event_t *event)
+{
+    if (!event || event->event_id != HTTP_EVENT_ON_HEADER || !event->user_data ||
+        !event->header_key || !event->header_value)
+        return ESP_OK;
+    flight_http_headers_add(event->user_data, event->header_key, strlen(event->header_key),
+                            event->header_value, strlen(event->header_value));
+    return ESP_OK;
+}
+
+static esp_http_client_handle_t open_client(const char *url, const char *payload, int timeout_ms,
+                                           int *status, bool *timed_out, flight_http_headers *headers)
 {
     *status = 0;
+    if (timed_out) *timed_out = false;
+    if (timeout_ms <= 0) timeout_ms = 7000;
     esp_http_client_config_t config = {
         .url = url, .crt_bundle_attach = esp_crt_bundle_attach,
-        .timeout_ms = 7000, .disable_auto_redirect = true,
-        .user_agent = "AirspacePersonal/0.4"
+        .timeout_ms = timeout_ms, .disable_auto_redirect = true,
+        .user_agent = "AirspacePersonal/0.4",
+        .event_handler = on_http_event, .user_data = headers
     };
     esp_http_client_handle_t client = esp_http_client_init(&config);
+    esp_err_t err;
     if (!client) return NULL;
     size_t size = payload ? strlen(payload) : 0;
     if (payload) {
@@ -98,9 +122,11 @@ static esp_http_client_handle_t open_client(const char *url, const char *payload
         esp_http_client_set_header(client, "Content-Type", "application/json");
         esp_http_client_set_header(client, "Accept", "application/json, text/event-stream");
     }
-    if (esp_http_client_open(client, size) != ESP_OK ||
+    err = esp_http_client_open(client, size);
+    if (err != ESP_OK ||
         (size && esp_http_client_write(client, payload, size) != (int)size) ||
         esp_http_client_fetch_headers(client) < 0) {
+        if (timed_out && client_timed_out(client, err)) *timed_out = true;
         esp_http_client_cleanup(client);
         return NULL;
     }
@@ -108,12 +134,23 @@ static esp_http_client_handle_t open_client(const char *url, const char *payload
     return client;
 }
 
-int flight_https_text(const char *url, const char *payload, char **out, size_t *length)
+int flight_https_exchange(const char *url, const char *payload, int timeout_ms,
+                          char **out, size_t *length, flight_http_result *info)
 {
+    flight_http_result local = {.retry_after_s = -1};
+    flight_http_headers headers;
+    int status = 0;
+    bool timed_out = false;
+    if (!info) info = &local;
+    info->status = 0;
+    info->retry_after_s = -1;
+    info->timed_out = false;
     *out = NULL;
     *length = 0;
-    int status;
-    esp_http_client_handle_t client = open_client(url, payload, &status);
+    flight_http_headers_init(&headers);
+    esp_http_client_handle_t client = open_client(url, payload, timeout_ms, &status, &timed_out, &headers);
+    info->timed_out = timed_out;
+    info->retry_after_s = headers.retry_after_s;
     if (!client) return 0;
     if (status == 200) {
         char *body = heap_caps_malloc(MAX_TEXT + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -124,13 +161,20 @@ int flight_https_text(const char *url, const char *payload, char **out, size_t *
                 *out = body;
                 *length = count;
             } else {
+                if (client_timed_out(client, ESP_OK)) info->timed_out = true;
                 free(body);
             }
         }
         if (!*out) status = 0;
     }
     esp_http_client_cleanup(client);
+    info->status = status;
     return status;
+}
+
+int flight_https_text(const char *url, const char *payload, char **out, size_t *length)
+{
+    return flight_https_exchange(url, payload, 7000, out, length, NULL);
 }
 
 bool flight_https_image(const char *url, const char *path, bool png)
@@ -138,7 +182,7 @@ bool flight_https_image(const char *url, const char *path, bool png)
     char temp[160];
     if (snprintf(temp, sizeof temp, "%s.tmp", path) >= sizeof temp) return false;
     int status;
-    esp_http_client_handle_t client = open_client(url, NULL, &status);
+    esp_http_client_handle_t client = open_client(url, NULL, 7000, &status, NULL, NULL);
     if (!client) return false;
     bool ok = false;
     FILE *file = status == 200 ? fopen(temp, "wb") : NULL;

@@ -43,6 +43,8 @@ bool flight_map_project(const flight_map *map, double lat, double lon,
 
 unsigned flight_map_traffic_radius_nm(const flight_map *map)
 {
+    if (!map || !isfinite(map->center_y) || !isfinite(map->half_height) ||
+        map->half_height <= 0) return 0;
     double latitude = map->latitude_e6 * RAD / 1e6;
     double south = atan(sinh((map->center_y - map->half_height) / WORLD_RADIUS));
     double north = atan(sinh((map->center_y + map->half_height) / WORLD_RADIUS));

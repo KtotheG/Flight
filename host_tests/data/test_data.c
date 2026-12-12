@@ -147,6 +147,19 @@ int main(void)
         assert(strcmp(previous_key, key) != 0);
         snprintf(previous_key, sizeof previous_key, "%s", key);
     }
+    assert(!flight_map_traffic_radius_nm(NULL));
+    assert(!flight_map_traffic_radius_nm(&(flight_map){0}));
+    assert(!flight_map_traffic_radius_nm(&(flight_map){.half_height = NAN}));
+    assert(!flight_map_traffic_radius_nm(&(flight_map){.half_height = 100, .center_y = INFINITY}));
+    assert(flight_map_init(&map, 0, 0, 25));
+    assert(flight_map_traffic_radius_nm(&map) == 5);
+    assert(flight_map_init(&map, 33448400, -112074000, 500));
+    assert(flight_map_traffic_radius_nm(&map) == 100);
+    assert(flight_map_traffic_radius_nm(&map) != 500);
+    map.latitude_e6 = 0;
+    map.center_y = 0;
+    map.half_height = 800000.0;
+    assert(flight_map_traffic_radius_nm(&map) == 855);
     assert(flight_map_init(&map, 0, 179990000, 250));
     assert(!flight_map_url(&map, FLIGHT_AERIAL, day_url, sizeof day_url));
     assert(flight_map_project(&map, 0, -179.99, &x, &y) && x > 0 && x < 0.1f);

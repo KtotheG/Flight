@@ -35,6 +35,7 @@ typedef struct {
     lv_obj_t *button;
     lv_obj_t *label;
     char id[7];
+    bool pressed;
 } track_marker;
 
 struct flight_ui {
@@ -327,12 +328,20 @@ static void confirm_relocate(lv_event_t *event)
     emit(ui, FLIGHT_UI_RELOCATE, 0, NULL);
 }
 
+static void track_pressed(lv_event_t *event)
+{
+    track_marker *marker = lv_event_get_user_data(event);
+    marker->pressed = true;
+}
+
 static void track_clicked(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
     lv_obj_t *target = lv_event_get_target(event);
     for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
         if (ui->track[i].button == target) {
+            if (!ui->track[i].pressed) return;
+            ui->track[i].pressed = false;
             show_controls(ui, true);
             emit(ui, FLIGHT_UI_TRACK, 0, ui->track[i].id);
             return;
@@ -536,13 +545,17 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
             !isfinite(track->east) || !isfinite(track->north) ||
             (!ui->photo_mode && track->east * track->east + track->north * track->north > 1.0f) ||
             fabsf(track->east) > (float)FLIGHT_UI_WIDTH / FLIGHT_UI_HEIGHT || fabsf(track->north) > 1.0f) {
+            marker->pressed = false;
             if (marker->button) visible(marker->button, false);
             continue;
         }
         if (!marker->button) {
             marker->button = button(ui->map, 0, 0, 78, "", track_clicked, ui);
+            lv_obj_add_event_cb(marker->button, track_pressed, LV_EVENT_PRESSED, marker);
             marker->label = lv_obj_get_child(marker->button, 0);
         }
+        /* A click must not select a new occupant of a sorted marker slot. */
+        if (marker->pressed && strcmp(marker->id, track->id)) marker->pressed = false;
         memcpy(marker->id, track->id, sizeof marker->id);
         lv_label_set_text(marker->label, track->label ? track->label : track->id);
         lv_obj_set_pos(marker->button, (FLIGHT_UI_WIDTH - 78) / 2 + (int)(track->east * FLIGHT_UI_HEIGHT / 2),

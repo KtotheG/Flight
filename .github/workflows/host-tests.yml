@@ -31,3 +31,12 @@ jobs:
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all location.c test_session_policy.c -lm -o /tmp/test_session
           /tmp/test_session
+  aircraft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Aircraft data parser and pipeline
+        run: |
+          git clone --depth 1 --branch v1.7.19 https://github.com/DaveGamble/cJSON.git "$RUNNER_TEMP/cjson"
+          CJSON_DIR="$RUNNER_TEMP/cjson" bash host_tests/data/run_tests.sh
