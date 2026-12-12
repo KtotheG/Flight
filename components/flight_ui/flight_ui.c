@@ -1,0 +1,600 @@
+#include "flight_ui.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+enum {
+    SWEEP_REVOLUTION_MS = 6000,
+    SWEEP_FRAME_MS = 40,
+    SWEEP_TRAIL_SEGMENTS = 15,
+    SWEEP_SEGMENT_DEGREES = 4,
+    RING_WIDTH = 3
+};
+
+/* Values are tenths of an NM, matching FLIGHT_UI_RANGE. */
+static const unsigned ranges[] = {10, 25, 50, 100, 250, 300, 400, 500, 1000};
+
+static void format_range(char *out, size_t size, unsigned tenths)
+{
+    if (tenths % 10) snprintf(out, size, "%u.%u NM radius", tenths / 10, tenths % 10);
+    else snprintf(out, size, "%u NM radius", tenths / 10);
+}
+
+static const struct {
+    const char *name;
+    uint32_t rgb;
+} ring_colors[FLIGHT_RING_COLOR_COUNT] = {
+    [FLIGHT_RING_WHITE] = {"White", 0xffffff},
+    [FLIGHT_RING_CYAN] = {"Cyan", 0x55eaff},
+    [FLIGHT_RING_GREEN] = {"Green", 0x8cff7e},
+    [FLIGHT_RING_AMBER] = {"Amber", 0xffc45b}
+};
+
+typedef struct {
+    lv_obj_t *button;
+    lv_obj_t *label;
+    char id[7];
+    bool pressed;
+} track_marker;
+
+struct flight_ui {
+    flight_ui_dispatch dispatch;
+    void *context;
+    lv_obj_t *root;
+    lv_obj_t *map;
+    lv_obj_t *photo;
+    lv_obj_t *darkness;
+    lv_obj_t *lights;
+    lv_obj_t *rings[3];
+    lv_obj_t *sweep;
+    lv_timer_t *sweep_timer;
+    uint32_t sweep_tick;
+    uint32_t sweep_phase_ms;
+    lv_point_precise_t sweep_tips[SWEEP_TRAIL_SEGMENTS + 1];
+    lv_obj_t *map_status;
+    lv_obj_t *status;
+    lv_obj_t *location;
+    lv_obj_t *traffic;
+    lv_obj_t *weather_panel;
+    lv_obj_t *header;
+    lv_obj_t *toolbar;
+    lv_obj_t *controls;
+    lv_obj_t *weather;
+    lv_obj_t *station;
+    lv_obj_t *keyboard;
+    lv_obj_t *range_label;
+    lv_obj_t *mode_label;
+    lv_obj_t *confirm;
+    lv_obj_t *settings;
+    lv_obj_t *ring_options[FLIGHT_RING_COLOR_COUNT];
+    track_marker track[FLIGHT_UI_TRACKS];
+    unsigned range_index;
+    unsigned theme;
+    bool photo_mode;
+};
+
+static lv_obj_t *at(lv_obj_t *object, int x, int y, int w, int h)
+{
+    lv_obj_set_align(object, LV_ALIGN_TOP_LEFT);
+    lv_obj_set_pos(object, x, y);
+    lv_obj_set_size(object, w, h);
+    return object;
+}
+
+static lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, const char *text)
+{
+    lv_obj_t *result = lv_label_create(parent);
+    lv_obj_set_pos(result, x, y);
+    lv_obj_set_width(result, w);
+    lv_label_set_text(result, text);
+    return result;
+}
+
+static lv_obj_t *panel(lv_obj_t *parent, int x, int y, int w, int h)
+{
+    lv_obj_t *result = at(lv_obj_create(parent), x, y, w, h);
+    lv_obj_set_style_pad_all(result, 0, 0);
+    lv_obj_set_style_border_width(result, 0, 0);
+    lv_obj_remove_flag(result, LV_OBJ_FLAG_SCROLLABLE);
+    return result;
+}
+
+static lv_obj_t *button(lv_obj_t *parent, int x, int y, int w, const char *text,
+                        lv_event_cb_t callback, flight_ui *ui)
+{
+    lv_obj_t *result = at(lv_button_create(parent), x, y, w, 42);
+    lv_obj_center(label(result, 0, 0, LV_SIZE_CONTENT, text));
+    lv_obj_add_event_cb(result, callback, LV_EVENT_CLICKED, ui);
+    return result;
+}
+
+static void emit(flight_ui *ui, flight_ui_action action, unsigned value, const char *text)
+{
+    if (ui->dispatch) ui->dispatch(action, value, text, ui->context);
+}
+
+static void visible(lv_obj_t *obj, bool show)
+{
+    if (show) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void draw_sweep(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    lv_layer_t *layer = lv_event_get_layer(event);
+    lv_area_t area;
+    lv_obj_get_coords(ui->sweep, &area);
+    lv_point_precise_t center = {area.x1 + FLIGHT_UI_WIDTH / 2, area.y1 + FLIGHT_UI_HEIGHT / 2};
+    lv_point_precise_t tips[SWEEP_TRAIL_SEGMENTS + 1];
+    for (unsigned i = 0; i <= SWEEP_TRAIL_SEGMENTS; ++i) {
+        tips[i] = (lv_point_precise_t){center.x + ui->sweep_tips[i].x, center.y + ui->sweep_tips[i].y};
+    }
+
+    lv_color_t color = lv_obj_get_style_border_color(ui->rings[0], LV_PART_MAIN);
+    lv_draw_triangle_dsc_t trail;
+    lv_draw_triangle_dsc_init(&trail);
+    trail.color = color;
+    trail.p[0] = center;
+    for (unsigned i = SWEEP_TRAIL_SEGMENTS; i > 0; --i) {
+        unsigned strength = SWEEP_TRAIL_SEGMENTS - i + 1;
+        trail.opa = 100 * strength * strength / (SWEEP_TRAIL_SEGMENTS * SWEEP_TRAIL_SEGMENTS);
+        if (trail.opa < LV_OPA_MIN) continue;
+        trail.p[1] = tips[i - 1];
+        trail.p[2] = tips[i];
+        lv_draw_triangle(layer, &trail);
+    }
+
+    lv_draw_line_dsc_t beam;
+    lv_draw_line_dsc_init(&beam);
+    beam.color = color;
+    beam.width = RING_WIDTH;
+    beam.p1 = center;
+    beam.p2 = tips[0];
+    lv_draw_line(layer, &beam);
+}
+
+static void update_sweep(lv_timer_t *timer)
+{
+    flight_ui *ui = lv_timer_get_user_data(timer);
+    ui->sweep_phase_ms = (ui->sweep_phase_ms + lv_tick_elaps(ui->sweep_tick)) % SWEEP_REVOLUTION_MS;
+    ui->sweep_tick = lv_tick_get();
+    int angle = 360 * ui->sweep_phase_ms / SWEEP_REVOLUTION_MS;
+    lv_area_t area;
+    lv_obj_get_coords(ui->sweep, &area);
+    int center_x = area.x1 + FLIGHT_UI_WIDTH / 2;
+    int center_y = area.y1 + FLIGHT_UI_HEIGHT / 2;
+    lv_area_t dirty = {center_x, center_y, center_x, center_y};
+
+    /* Redraw only the swept region, including the previous frame. */
+    int radius = FLIGHT_UI_HEIGHT / 2 - RING_WIDTH;
+    for (unsigned i = 0; i <= SWEEP_TRAIL_SEGMENTS; ++i) {
+        int bearing = angle - (int)i * SWEEP_SEGMENT_DEGREES;
+        lv_point_precise_t next = {
+            radius * lv_trigo_sin(bearing) / LV_TRIGO_SIN_MAX,
+            -radius * lv_trigo_sin(bearing + 90) / LV_TRIGO_SIN_MAX
+        };
+        lv_point_precise_t previous = ui->sweep_tips[i];
+        dirty.x1 = LV_MIN(dirty.x1, center_x + LV_MIN(previous.x, next.x));
+        dirty.y1 = LV_MIN(dirty.y1, center_y + LV_MIN(previous.y, next.y));
+        dirty.x2 = LV_MAX(dirty.x2, center_x + LV_MAX(previous.x, next.x));
+        dirty.y2 = LV_MAX(dirty.y2, center_y + LV_MAX(previous.y, next.y));
+        ui->sweep_tips[i] = next;
+    }
+    lv_area_increase(&dirty, RING_WIDTH, RING_WIDTH);
+    lv_obj_invalidate_area(ui->sweep, &dirty);
+}
+
+static void apply_mode(flight_ui *ui)
+{
+    bool showing_photo = ui->photo_mode && lv_image_get_src(ui->photo);
+    visible(ui->photo, showing_photo);
+    visible(ui->lights, showing_photo && lv_image_get_src(ui->lights));
+    visible(ui->darkness, showing_photo);
+    visible(ui->map_status, ui->photo_mode);
+}
+
+static void range_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    ui->range_index = (ui->range_index + 1) % (sizeof ranges / sizeof *ranges);
+    char text[24];
+    format_range(text, sizeof text, ranges[ui->range_index]);
+    lv_label_set_text(ui->range_label, text);
+    emit(ui, FLIGHT_UI_RANGE, ranges[ui->range_index], NULL);
+}
+
+static void mode_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    ui->photo_mode = !ui->photo_mode;
+    lv_label_set_text(ui->mode_label, ui->photo_mode ? "Photo" : "Radar");
+    apply_mode(ui);
+    emit(ui, FLIGHT_UI_MODE, ui->photo_mode, NULL);
+}
+
+static void show_controls(flight_ui *ui, bool show)
+{
+    visible(ui->header, show);
+    visible(ui->toolbar, show);
+    visible(ui->weather_panel, show);
+    if (!show) {
+        visible(ui->keyboard, false);
+        visible(ui->settings, false);
+    }
+    lv_obj_align(ui->map_status, show ? LV_ALIGN_TOP_LEFT : LV_ALIGN_BOTTOM_LEFT,
+                 16, show ? 54 : -14);
+    lv_label_set_text(lv_obj_get_child(ui->controls, 0), show ? "Done" : "Controls");
+}
+
+static void controls_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    show_controls(ui, lv_obj_has_flag(ui->toolbar, LV_OBJ_FLAG_HIDDEN));
+}
+
+static void settings_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    visible(ui->keyboard, false);
+    visible(ui->settings, lv_obj_has_flag(ui->settings, LV_OBJ_FLAG_HIDDEN));
+}
+
+static void ring_color_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    lv_obj_t *selected = lv_event_get_current_target(event);
+    for (unsigned color = 0; color < FLIGHT_RING_COLOR_COUNT; ++color) {
+        if (selected == ui->ring_options[color]) {
+            flight_ui_set_ring_color(ui, color);
+            emit(ui, FLIGHT_UI_RING_COLOR, color, NULL);
+            return;
+        }
+    }
+}
+
+static void wifi_clicked(lv_event_t *event)
+{
+    emit(lv_event_get_user_data(event), FLIGHT_UI_WIFI, 0, NULL);
+}
+
+static void favorite_clicked(lv_event_t *event)
+{
+    emit(lv_event_get_user_data(event), FLIGHT_UI_FAVORITE, 0, NULL);
+}
+
+static void phone_clicked(lv_event_t *event)
+{
+    emit(lv_event_get_user_data(event), FLIGHT_UI_PHONE, 0, NULL);
+}
+
+static void theme_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    ui->theme ^= 1;
+    lv_obj_set_style_bg_color(ui->map, lv_color_hex(ui->theme ? 0x241b14 : 0x0b1e24), 0);
+    emit(ui, FLIGHT_UI_THEME, ui->theme, NULL);
+}
+
+static void weather_changed(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    unsigned id = lv_buttonmatrix_get_selected_button(lv_event_get_target(event));
+    if (id < 5) emit(ui, FLIGHT_UI_WEATHER, id, NULL);
+}
+
+static void show_keyboard(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    visible(ui->keyboard, true);
+}
+
+static void station_submit(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    const char *text = lv_textarea_get_text(ui->station);
+    char station[5] = {0};
+    if (lv_event_get_code(event) == LV_EVENT_CANCEL) {
+        visible(ui->keyboard, false);
+        return;
+    }
+    if (strlen(text) != 4) {
+        lv_label_set_text(ui->weather, "Enter four ICAO letters");
+        return;
+    }
+    for (size_t i = 0; i < 4; ++i)
+        station[i] = text[i] >= 'a' && text[i] <= 'z' ? text[i] - 'a' + 'A' : text[i];
+    visible(ui->keyboard, false);
+    emit(ui, FLIGHT_UI_STATION, 0, station);
+}
+
+static void relocate_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    visible(ui->confirm, true);
+}
+
+static void cancel_relocate(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    visible(ui->confirm, false);
+}
+
+static void confirm_relocate(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    visible(ui->confirm, false);
+    emit(ui, FLIGHT_UI_RELOCATE, 0, NULL);
+}
+
+static void track_pressed(lv_event_t *event)
+{
+    track_marker *marker = lv_event_get_user_data(event);
+    marker->pressed = true;
+}
+
+static void track_clicked(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    lv_obj_t *target = lv_event_get_target(event);
+    for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
+        if (ui->track[i].button == target) {
+            if (!ui->track[i].pressed) return;
+            ui->track[i].pressed = false;
+            show_controls(ui, true);
+            emit(ui, FLIGHT_UI_TRACK, 0, ui->track[i].id);
+            return;
+        }
+    }
+}
+
+flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void *context)
+{
+    static const char *tab_map[] = {"METAR", "TAF", "ATIS", "ASOS", "AWOS", ""};
+    flight_ui *ui = lv_malloc_zeroed(sizeof *ui);
+    if (!ui) return NULL;
+    ui->dispatch = dispatch;
+    ui->context = context;
+    ui->range_index = 4;
+    ui->root = panel(screen, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    lv_obj_set_style_bg_color(ui->root, lv_color_hex(0xe8eef0), 0);
+
+    ui->map = panel(ui->root, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    lv_obj_set_style_radius(ui->map, 0, 0);
+    lv_obj_set_style_bg_color(ui->map, lv_color_hex(0x0b1e24), 0);
+    ui->photo = lv_image_create(ui->map);
+    ui->lights = lv_image_create(ui->map);
+    /* The VIIRS mosaic is opaque. Add its light without replacing the base photo. */
+    lv_image_set_blend_mode(ui->lights, LV_BLEND_MODE_ADDITIVE);
+    ui->darkness = panel(ui->map, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    lv_obj_set_style_radius(ui->darkness, 0, 0);
+    lv_obj_set_style_bg_color(ui->darkness, lv_color_black(), 0);
+    lv_obj_move_foreground(ui->lights);
+    for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i) {
+        int diameter = FLIGHT_UI_HEIGHT * (i + 1) / 3;
+        ui->rings[i] = panel(ui->map, (FLIGHT_UI_WIDTH - diameter) / 2,
+                             (FLIGHT_UI_HEIGHT - diameter) / 2,
+                             diameter, diameter);
+        lv_obj_set_style_bg_opa(ui->rings[i], LV_OPA_TRANSP, 0);
+        lv_obj_set_style_radius(ui->rings[i], LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_border_width(ui->rings[i], RING_WIDTH, 0);
+        lv_obj_set_style_outline_width(ui->rings[i], 1, 0);
+        lv_obj_set_style_outline_color(ui->rings[i], lv_color_black(), 0);
+        lv_obj_remove_flag(ui->rings[i], LV_OBJ_FLAG_CLICKABLE);
+    }
+    ui->sweep = panel(ui->map, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    lv_obj_set_style_bg_opa(ui->sweep, LV_OPA_TRANSP, 0);
+    lv_obj_remove_flag(ui->sweep, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(ui->sweep, draw_sweep, LV_EVENT_DRAW_MAIN, ui);
+    lv_obj_t *header = panel(ui->root, 0, 0, FLIGHT_UI_WIDTH, 46);
+    ui->header = header;
+    lv_obj_set_style_radius(header, 0, 0);
+    lv_obj_set_style_bg_opa(header, LV_OPA_90, 0);
+    label(header, 16, 16, 180, "AIRSPACE PERSONAL");
+    ui->location = label(header, 215, 16, 400, "Home location required");
+    ui->status = label(header, 648, 8, 360, "Starting");
+    ui->map_status = label(ui->root, 16, 54, LV_SIZE_CONTENT, "Photo unavailable");
+    lv_obj_set_style_pad_all(ui->map_status, 7, 0);
+    lv_obj_set_style_radius(ui->map_status, 6, 0);
+    lv_obj_set_style_bg_color(ui->map_status, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(ui->map_status, LV_OPA_80, 0);
+    lv_obj_set_style_text_color(ui->map_status, lv_color_white(), 0);
+    lv_obj_t *toolbar = panel(ui->root, 16, 548, 702, 44);
+    ui->toolbar = toolbar;
+    lv_obj_set_style_bg_opa(toolbar, LV_OPA_TRANSP, 0);
+    lv_obj_t *range = button(toolbar, 0, 1, 136, "25 NM radius", range_clicked, ui);
+    lv_obj_t *mode = button(toolbar, 146, 1, 96, "Radar", mode_clicked, ui);
+    ui->range_label = lv_obj_get_child(range, 0);
+    ui->mode_label = lv_obj_get_child(mode, 0);
+    button(toolbar, 252, 1, 90, "Theme", theme_clicked, ui);
+    button(toolbar, 352, 1, 80, "Wi-Fi", wifi_clicked, ui);
+    button(toolbar, 442, 1, 150, "Set home location", relocate_clicked, ui);
+
+    button(toolbar, 602, 1, 100, "Settings", settings_clicked, ui);
+
+    lv_obj_t *sidebar = panel(ui->root, 620, 52, 388, 484);
+    ui->weather_panel = sidebar;
+    lv_obj_set_style_bg_opa(sidebar, LV_OPA_80, 0);
+    ui->traffic = label(sidebar, 12, 14, 260, "Traffic unavailable");
+    label(sidebar, 12, 82, 220, "Airport weather");
+    button(sidebar, 278, 15, 98, "Phone", phone_clicked, ui);
+    button(sidebar, 248, 61, 128, "Saved airports", favorite_clicked, ui);
+    ui->station = at(lv_textarea_create(sidebar), 12, 108, 218, 42);
+    lv_textarea_set_one_line(ui->station, true);
+    lv_textarea_set_max_length(ui->station, 4);
+    lv_textarea_set_accepted_chars(ui->station, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+    lv_textarea_set_placeholder_text(ui->station, "Airport ICAO");
+    lv_obj_add_event_cb(ui->station, show_keyboard, LV_EVENT_CLICKED, ui);
+    button(sidebar, 242, 108, 134, "Lookup", station_submit, ui);
+    lv_obj_t *tabs = at(lv_buttonmatrix_create(sidebar), 12, 160, 364, 46);
+    lv_obj_set_style_pad_all(tabs, 4, 0);
+    lv_obj_set_style_pad_column(tabs, 4, 0);
+    lv_buttonmatrix_set_map(tabs, tab_map);
+    lv_buttonmatrix_set_button_ctrl_all(tabs, LV_BUTTONMATRIX_CTRL_CHECKABLE);
+    lv_buttonmatrix_set_one_checked(tabs, true);
+    lv_buttonmatrix_set_button_ctrl(tabs, 0, LV_BUTTONMATRIX_CTRL_CHECKED);
+    lv_obj_add_event_cb(tabs, weather_changed, LV_EVENT_VALUE_CHANGED, ui);
+    lv_obj_t *report = panel(sidebar, 12, 222, 364, 250);
+    lv_obj_set_style_bg_opa(report, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(report, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(report, LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
+    ui->weather = label(report, 0, 0, 350, "Weather unavailable");
+
+    ui->controls = button(ui->root, 892, 549, 116, "Controls", controls_clicked, ui);
+    lv_obj_set_style_bg_color(ui->controls, lv_color_hex(0x101b24), 0);
+    lv_obj_set_style_bg_opa(ui->controls, LV_OPA_90, 0);
+    ui->keyboard = at(lv_keyboard_create(ui->root), 408, 353, 600, 223);
+    lv_keyboard_set_mode(ui->keyboard, LV_KEYBOARD_MODE_TEXT_UPPER);
+    lv_keyboard_set_textarea(ui->keyboard, ui->station);
+    lv_obj_add_event_cb(ui->keyboard, station_submit, LV_EVENT_READY, ui);
+    lv_obj_add_event_cb(ui->keyboard, station_submit, LV_EVENT_CANCEL, ui);
+    visible(ui->keyboard, false);
+
+    ui->confirm = panel(ui->root, 272, 213, 480, 174);
+    lv_obj_set_style_border_width(ui->confirm, 2, 0);
+    label(ui->confirm, 24, 24, 432, "Open home location setup? Your current home stays active until you confirm new coordinates.");
+    button(ui->confirm, 24, 108, 138, "Cancel", cancel_relocate, ui);
+    button(ui->confirm, 290, 108, 166, "Continue", confirm_relocate, ui);
+    visible(ui->confirm, false);
+    ui->settings = panel(ui->root, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    lv_obj_set_style_bg_opa(ui->settings, LV_OPA_TRANSP, 0);
+    lv_obj_t *settings_card = panel(ui->settings, 272, 216, 480, 160);
+    lv_obj_set_style_border_width(settings_card, 2, 0);
+    label(settings_card, 20, 20, 220, "Radar ring color");
+    for (unsigned color = 0; color < FLIGHT_RING_COLOR_COUNT; ++color) {
+        lv_obj_t *option = button(settings_card, 20 + 112 * color, 58, 102,
+                                  ring_colors[color].name, ring_color_clicked, ui);
+        ui->ring_options[color] = option;
+        lv_color_t swatch = lv_color_hex(ring_colors[color].rgb);
+        lv_obj_set_style_bg_color(option, swatch, LV_STATE_DEFAULT);
+        lv_obj_set_style_bg_color(option, swatch, LV_STATE_CHECKED);
+        lv_obj_set_style_bg_color(option, swatch, LV_STATE_PRESSED);
+        lv_obj_set_style_bg_color(option, swatch, LV_STATE_CHECKED | LV_STATE_PRESSED);
+        lv_obj_set_style_text_color(lv_obj_get_child(option, 0), lv_color_black(), 0);
+        lv_obj_set_style_border_color(option, lv_color_black(), LV_STATE_CHECKED);
+        lv_obj_set_style_border_width(option, 3, LV_STATE_CHECKED);
+    }
+    button(settings_card, 350, 108, 98, "Close", settings_clicked, ui);
+    flight_ui_set_ring_color(ui, FLIGHT_RING_WHITE);
+    show_controls(ui, false);
+    apply_mode(ui);
+    ui->sweep_tick = lv_tick_get();
+    ui->sweep_timer = lv_timer_create(update_sweep, SWEEP_FRAME_MS, ui);
+    if (!ui->sweep_timer) {
+        flight_ui_destroy(ui);
+        return NULL;
+    }
+    lv_timer_ready(ui->sweep_timer);
+    return ui;
+}
+
+static void update_source(lv_obj_t *image, const void *next, bool scale_to_map)
+{
+    const void *current = lv_image_get_src(image);
+    if (current == next) return;
+    if (lv_image_src_get_type(current) == LV_IMAGE_SRC_FILE &&
+        lv_image_src_get_type(next) == LV_IMAGE_SRC_FILE && strcmp(current, next) == 0)
+        return;
+    lv_image_set_src(image, NULL);
+    if (!next) return;
+
+    lv_image_header_t header;
+    if (lv_image_decoder_get_info(next, &header) != LV_RESULT_OK || !header.w || !header.h)
+        return;
+    if (scale_to_map) {
+        if (FLIGHT_UI_WIDTH % header.w || FLIGHT_UI_HEIGHT % header.h ||
+            FLIGHT_UI_WIDTH / header.w != FLIGHT_UI_HEIGHT / header.h)
+            return;
+    } else if (header.w != FLIGHT_UI_WIDTH || header.h != FLIGHT_UI_HEIGHT) {
+        return;
+    }
+
+    lv_image_set_src(image, next);
+    if (scale_to_map) {
+        lv_image_set_pivot(image, header.w / 2, header.h / 2);
+        lv_image_set_antialias(image, true);
+        lv_image_set_scale(image, LV_SCALE_NONE * FLIGHT_UI_WIDTH / header.w);
+    }
+    lv_obj_align(image, LV_ALIGN_CENTER, 0, 0);
+}
+
+void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
+{
+    lv_label_set_text(ui->status, view->status ? view->status : "Offline");
+    lv_label_set_text(ui->location, view->location ? view->location : "Home location required");
+    lv_label_set_text(ui->traffic, view->traffic ? view->traffic : "Traffic unavailable");
+    const char *report = view->weather ? view->weather : "Weather unavailable";
+    if (strcmp(lv_label_get_text(ui->weather), report) != 0) {
+        lv_label_set_text(ui->weather, report);
+        lv_obj_update_layout(ui->weather);
+        lv_obj_readjust_scroll(lv_obj_get_parent(ui->weather), LV_ANIM_OFF);
+    }
+    update_source(ui->photo, view->photo, false);
+    const char *map_status = view->map_status ? view->map_status : "Photo unavailable";
+    if (view->photo && !lv_image_get_src(ui->photo)) map_status = "Full-resolution photo unavailable";
+    lv_label_set_text(ui->map_status, map_status);
+    update_source(ui->lights, view->lights, true);
+    lv_obj_set_style_bg_opa(ui->darkness, view->darkness, 0);
+    lv_obj_set_style_image_opa(ui->lights, view->lights_opacity, 0);
+    apply_mode(ui);
+    for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
+        track_marker *marker = &ui->track[i];
+        const flight_ui_track *track = view->tracks && i < view->track_count ? &view->tracks[i] : NULL;
+        if (!track || !track->id || strlen(track->id) != 6 ||
+            !isfinite(track->east) || !isfinite(track->north) ||
+            (!ui->photo_mode && track->east * track->east + track->north * track->north > 1.0f) ||
+            fabsf(track->east) > (float)FLIGHT_UI_WIDTH / FLIGHT_UI_HEIGHT || fabsf(track->north) > 1.0f) {
+            marker->pressed = false;
+            if (marker->button) visible(marker->button, false);
+            continue;
+        }
+        if (!marker->button) {
+            marker->button = button(ui->map, 0, 0, 78, "", track_clicked, ui);
+            lv_obj_add_event_cb(marker->button, track_pressed, LV_EVENT_PRESSED, marker);
+            marker->label = lv_obj_get_child(marker->button, 0);
+        }
+        /* A click must not select a new occupant of a sorted marker slot. */
+        if (marker->pressed && strcmp(marker->id, track->id)) marker->pressed = false;
+        memcpy(marker->id, track->id, sizeof marker->id);
+        lv_label_set_text(marker->label, track->label ? track->label : track->id);
+        lv_obj_set_pos(marker->button, (FLIGHT_UI_WIDTH - 78) / 2 + (int)(track->east * FLIGHT_UI_HEIGHT / 2),
+                       (FLIGHT_UI_HEIGHT - 42) / 2 - (int)(track->north * FLIGHT_UI_HEIGHT / 2));
+        visible(marker->button, true);
+    }
+}
+
+void flight_ui_restore(flight_ui *ui, unsigned range_tenths_nm, bool photo_mode, unsigned theme)
+{
+    for (size_t i = 0; i < sizeof ranges / sizeof *ranges; ++i) {
+        if (ranges[i] == range_tenths_nm) ui->range_index = i;
+    }
+    ui->photo_mode = photo_mode;
+    ui->theme = !!theme;
+    char text[24];
+    format_range(text, sizeof text, ranges[ui->range_index]);
+    lv_label_set_text(ui->range_label, text);
+    lv_label_set_text(ui->mode_label, photo_mode ? "Photo" : "Radar");
+    lv_obj_set_style_bg_color(ui->map, lv_color_hex(ui->theme ? 0x241b14 : 0x0b1e24), 0);
+    apply_mode(ui);
+}
+
+void flight_ui_set_ring_color(flight_ui *ui, unsigned color)
+{
+    if (color >= FLIGHT_RING_COLOR_COUNT) color = FLIGHT_RING_WHITE;
+    if (lv_obj_has_state(ui->ring_options[color], LV_STATE_CHECKED)) return;
+    for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i)
+        lv_obj_set_style_border_color(ui->rings[i], lv_color_hex(ring_colors[color].rgb), 0);
+    for (unsigned i = 0; i < FLIGHT_RING_COLOR_COUNT; ++i) {
+        if (i == color) lv_obj_add_state(ui->ring_options[i], LV_STATE_CHECKED);
+        else lv_obj_remove_state(ui->ring_options[i], LV_STATE_CHECKED);
+    }
+}
+
+void flight_ui_destroy(flight_ui *ui)
+{
+    if (!ui) return;
+    if (ui->sweep_timer) lv_timer_delete(ui->sweep_timer);
+    lv_obj_delete(ui->root);
+    lv_free(ui);
+}

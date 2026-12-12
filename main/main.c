@@ -1,0 +1,915 @@
+#include "bsp/esp-bsp.h"
+#include "bsp/display.h"
+#include "core_location_nvs.h"
+#include "core_solar.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "flight_data.h"
+#include "flight_feed.h"
+#include "flight_map.h"
+#include "flight_cache.h"
+#include "flight_ui.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "network.h"
+#include "phone.h"
+#include "nvs_flash.h"
+
+#include <errno.h>
+#include <stdatomic.h>
+#include <inttypes.h>
+#include <math.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+_Static_assert(FLIGHT_MAP_WIDTH == FLIGHT_UI_WIDTH && FLIGHT_MAP_HEIGHT == FLIGHT_UI_HEIGHT,
+               "Map imagery and the display must have the same dimensions");
+_Static_assert(BSP_LCD_H_RES == FLIGHT_UI_WIDTH && BSP_LCD_V_RES == FLIGHT_UI_HEIGHT,
+               "Wrong display BSP");
+_Static_assert(FLIGHT_AIRCRAFT_LIMIT == FLIGHT_UI_TRACKS,
+               "Aircraft cap and marker cap differ");
+_Static_assert(FLIGHT_FEED_MIN_TRUSTED_UTC == CORE_SOLAR_MIN_SYNCED_UTC,
+               "Quota import and the solar clock gate must share one trusted epoch");
+
+#define CACHE_DIR BSP_SD_MOUNT_POINT "/flight"
+#define WX_INTERVAL 300
+#define IMG_RETRY_INTERVAL 300
+
+typedef struct {
+    flight_ui_action action;
+    unsigned value;
+    char text[33];
+    char second[64];
+} command;
+
+static core_loc_t home;
+static core_loc_nvs_t storage;
+static flight_ui *ui;
+static QueueHandle_t commands;
+static SemaphoreHandle_t display_wake;
+static nvs_handle_t settings;
+static bool settings_open;
+/* Tenths of an NM; values remain exact in the UI, cache key, and map bounds. */
+static unsigned range_tenths_nm = 250;
+static unsigned theme;
+static unsigned ring_color = FLIGHT_RING_WHITE;
+static bool photo;
+static bool sd_ready;
+static atomic_bool wifi_ready;
+static char station[5];
+static char nearest[5];
+static char favorites[3][5];
+static int64_t next_nearest, phone_expires;
+static char phone_url[64];
+static char selected[7];
+static flight_report_type weather_type;
+static flight_weather reports[FLIGHT_REPORT_TYPES];
+static char catalog_station[5];
+static flight_report_type catalog_type = FLIGHT_REPORT_TYPES;
+static int64_t next_weather[FLIGHT_REPORT_TYPES], next_map[2];
+static int64_t next_catalog, catalog_expires, relay_backoff;
+static SemaphoreHandle_t traffic_lock;
+static flight_traffic traffic_published;
+static uint32_t traffic_published_generation;
+static unsigned traffic_published_range;
+static flight_feed_fix traffic_fix;
+static flight_feed_quota traffic_quota;
+static bool traffic_quota_ready;
+static bool traffic_expedite_pending;
+static char image_sources[2][128];
+static char notice[64];
+static const char *const report_names[] = {"METAR", "TAF", "ATIS", "ASOS", "AWOS"};
+
+static lv_obj_t *dialog, *first_field, *second_field, *dialog_status;
+static flight_ui_action dialog_action;
+
+/* A binary signal coalesces redraws without taking a user command slot. */
+static void wake_display(void)
+{
+    if (display_wake) xSemaphoreGive(display_wake);
+}
+
+static bool send_command(const command *value)
+{
+    if (xQueueSend(commands, value, 0) != pdTRUE) return false;
+    wake_display();
+    return true;
+}
+
+static bool wait_for_display(command *value)
+{
+    if (!display_wake)
+        return xQueueReceive(commands, value, pdMS_TO_TICKS(500)) == pdTRUE;
+    /* Commands can outnumber signals. Never sleep with a queued command. */
+    xSemaphoreTake(display_wake, uxQueueMessagesWaiting(commands) ? 0 : pdMS_TO_TICKS(500));
+    return xQueueReceive(commands, value, 0) == pdTRUE;
+}
+
+static void close_dialog(lv_event_t *event)
+{
+    (void)event;
+    lv_obj_delete(dialog);
+    dialog = NULL;
+}
+
+static void save_dialog(lv_event_t *event)
+{
+    command value = {.action = dialog_action};
+    const char *first = lv_textarea_get_text(first_field);
+    const char *second = lv_textarea_get_text(second_field);
+    if (dialog_action == FLIGHT_UI_RELOCATE) {
+        char *end_a, *end_b;
+        double lat = strtod(first, &end_a), lon = strtod(second, &end_b);
+        if (end_a == first || end_b == second || *end_a || *end_b ||
+            !core_geo_valid((core_geo_t){lat, lon})) {
+            lv_label_set_text(dialog_status, "Enter valid decimal coordinates.");
+            return;
+        }
+    } else {
+        size_t length = strlen(second);
+        if (!*first || (length > 0 && length < 8)) {
+            lv_label_set_text(dialog_status, "Enter an SSID and a Wi-Fi password of at least 8 characters.");
+            return;
+        }
+    }
+    snprintf(value.text, sizeof value.text, "%s", first);
+    snprintf(value.second, sizeof value.second, "%s", second);
+    if (!send_command(&value)) {
+        lv_label_set_text(dialog_status, "Busy. Try again.");
+        return;
+    }
+    close_dialog(event);
+}
+
+static void focus_keyboard(lv_event_t *event)
+{
+    lv_keyboard_set_textarea(lv_event_get_user_data(event), lv_event_get_target(event));
+}
+
+static lv_obj_t *input_field(int x, const char *placeholder, unsigned maximum)
+{
+    lv_obj_t *input = lv_textarea_create(dialog);
+    lv_obj_set_pos(input, x, 66);
+    lv_obj_set_size(input, 290, 42);
+    lv_textarea_set_one_line(input, true);
+    lv_textarea_set_placeholder_text(input, placeholder);
+    lv_textarea_set_max_length(input, maximum);
+    return input;
+}
+
+static void dialog_button(int x, const char *title, lv_event_cb_t callback)
+{
+    lv_obj_t *button = lv_button_create(dialog);
+    lv_obj_set_pos(button, x, 132);
+    lv_obj_set_size(button, 180, 44);
+    lv_obj_t *label = lv_label_create(button);
+    lv_label_set_text(label, title);
+    lv_obj_center(label);
+    lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, NULL);
+}
+
+static void show_dialog(flight_ui_action action)
+{
+    if (dialog) return;
+    bool location = action == FLIGHT_UI_RELOCATE;
+    dialog_action = action;
+    dialog = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(dialog, 640, 440);
+    lv_obj_center(dialog);
+    lv_obj_remove_flag(dialog, LV_OBJ_FLAG_SCROLLABLE);
+    dialog_status = lv_label_create(dialog);
+    lv_obj_set_width(dialog_status, 595);
+    lv_label_set_text(dialog_status, location ? "Set home using decimal coordinates from your map app."
+                                            : "Connect to a 2.4 GHz Wi-Fi network.");
+    first_field = input_field(0, location ? "Latitude" : "Network name", 32);
+    second_field = input_field(304, location ? "Longitude" : "Password", 63);
+    if (!location) lv_textarea_set_password_mode(second_field, true);
+    if (location) {
+        lv_textarea_set_accepted_chars(first_field, "-0123456789.");
+        lv_textarea_set_accepted_chars(second_field, "-0123456789.");
+    }
+    dialog_button(0, "Cancel", close_dialog);
+    dialog_button(410, location ? "Confirm home" : "Connect", save_dialog);
+    lv_obj_t *keyboard = lv_keyboard_create(dialog);
+    lv_obj_set_size(keyboard, 595, 218);
+    lv_obj_align(keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_keyboard_set_mode(keyboard, location ? LV_KEYBOARD_MODE_NUMBER : LV_KEYBOARD_MODE_TEXT_LOWER);
+    lv_keyboard_set_textarea(keyboard, first_field);
+    lv_obj_add_event_cb(first_field, focus_keyboard, LV_EVENT_CLICKED, keyboard);
+    lv_obj_add_event_cb(second_field, focus_keyboard, LV_EVENT_CLICKED, keyboard);
+    lv_obj_add_event_cb(keyboard, save_dialog, LV_EVENT_READY, NULL);
+    lv_obj_add_event_cb(keyboard, close_dialog, LV_EVENT_CANCEL, NULL);
+}
+
+static void ui_action(flight_ui_action action, unsigned value, const char *text, void *context)
+{
+    (void)context;
+    if (action == FLIGHT_UI_RELOCATE || action == FLIGHT_UI_WIFI) {
+        show_dialog(action);
+        return;
+    }
+    command cmd = {.action = action, .value = value};
+    if (text) snprintf(cmd.text, sizeof cmd.text, "%s", text);
+    send_command(&cmd);
+}
+
+static bool phone_submit(flight_ui_action action, unsigned value, const char *text)
+{
+    command cmd = {.action = action, .value = value};
+    if (text) snprintf(cmd.text, sizeof cmd.text, "%s", text);
+    return send_command(&cmd);
+}
+
+static void save_settings(void)
+{
+    if (!settings_open ||
+        nvs_set_u16(settings, "range_t10", range_tenths_nm) != ESP_OK ||
+        nvs_set_u8(settings, "theme", theme) != ESP_OK ||
+        nvs_set_u8(settings, "ring_color", ring_color) != ESP_OK ||
+        nvs_set_u8(settings, "photo", photo) != ESP_OK ||
+        nvs_set_str(settings, "station", station) != ESP_OK ||
+        nvs_set_blob(settings, "favorites", favorites, sizeof favorites) != ESP_OK ||
+        nvs_commit(settings) != ESP_OK)
+        snprintf(notice, sizeof notice, "Settings could not be saved");
+}
+
+static void handle_command(const command *cmd)
+{
+    switch (cmd->action) {
+    case FLIGHT_UI_RANGE:
+        range_tenths_nm = cmd->value;
+        next_map[0] = next_map[1] = 0;
+        traffic_expedite_pending = true;
+        save_settings();
+        break;
+    case FLIGHT_UI_MODE:
+        photo = cmd->value;
+        save_settings();
+        break;
+    case FLIGHT_UI_THEME:
+        theme = cmd->value;
+        save_settings();
+        break;
+    case FLIGHT_UI_RING_COLOR:
+        if (cmd->value < FLIGHT_RING_COLOR_COUNT) {
+            ring_color = cmd->value;
+            save_settings();
+        }
+        break;
+    case FLIGHT_UI_WEATHER:
+        if (cmd->value < FLIGHT_REPORT_TYPES) weather_type = cmd->value;
+        break;
+    case FLIGHT_UI_STATION:
+        if (flight_icao_parse(cmd->text, station)) {
+            size_t index = 0;
+            while (index < 2 && memcmp(favorites[index], station, sizeof station) != 0) ++index;
+            memmove(favorites + 1, favorites, index * sizeof favorites[0]);
+            memcpy(favorites[0], station, sizeof station);
+            save_settings();
+        }
+        break;
+    case FLIGHT_UI_FAVORITE: {
+        size_t index = 0;
+        while (index < 3 && memcmp(station, favorites[index], sizeof station) != 0) ++index;
+        if (!station[0]) memcpy(station, favorites[0], sizeof station);
+        else if (index + 1 < 3 && favorites[index + 1][0])
+            memcpy(station, favorites[index + 1], sizeof station);
+        else station[0] = 0;
+        save_settings();
+        break;
+    }
+    case FLIGHT_UI_PHONE:
+        if (phone_expires) {
+            flight_phone_stop();
+            phone_expires = 0;
+        } else if (flight_wifi_online() && flight_phone_start(phone_submit, phone_url, sizeof phone_url)) {
+            phone_expires = esp_timer_get_time() / 1000000 + 300;
+        } else {
+            snprintf(notice, sizeof notice, "Phone controls require Wi-Fi");
+        }
+        break;
+    case FLIGHT_UI_TRACK:
+        if (strlen(cmd->text) == 6) memcpy(selected, cmd->text, sizeof selected);
+        break;
+    case FLIGHT_UI_RELOCATE: {
+        core_fix_t fix = {.pos = {strtod(cmd->text, NULL), strtod(cmd->second, NULL)},
+                          .confirmed = true};
+        core_fix_result_t result = home.have_home ? core_loc_relocate_explicit(&home, fix)
+                                                  : core_loc_setup(&home, fix);
+        if (result == CORE_FIX_SETUP_DONE || result == CORE_FIX_RELOCATED) {
+            next_map[0] = next_map[1] = next_nearest = 0;
+            nearest[0] = 0;
+            traffic_expedite_pending = true;
+        }
+        if (home.needs_reload) core_loc_reload(&home);
+        snprintf(notice, sizeof notice, "Home: %s", core_fix_result_name(result));
+        break;
+    }
+    case FLIGHT_UI_WIFI: {
+        esp_err_t err = atomic_load(&wifi_ready) ? flight_wifi_connect(cmd->text, cmd->second) : ESP_FAIL;
+        snprintf(notice, sizeof notice, "%s",
+                 err == ESP_OK ? "Connecting to Wi-Fi" : "Wi-Fi setup failed");
+        break;
+    }
+    }
+}
+
+static int device_http(const flight_http_request *request, flight_http_response *response, void *context)
+{
+    flight_http_result info = {.retry_after_s = -1};
+    char *body = NULL;
+    size_t length = 0;
+    int status;
+    int64_t started = esp_timer_get_time();
+    (void)context;
+    status = flight_https_exchange(request->url, NULL, request->timeout_ms, &body, &length, &info);
+    response->status = status;
+    response->timed_out = info.timed_out;
+    response->retry_after_s = info.retry_after_s;
+    response->body = body;
+    response->length = length;
+    response->owns_body = body != NULL;
+    int64_t completed = esp_timer_get_time();
+    response->completed_mono_ms = completed / 1000;
+    response->elapsed_ms = (completed - started) / 1000;
+    if (response->elapsed_ms < 0) response->elapsed_ms = 0;
+    response->completed_unix_s = time(NULL);
+    return 0;
+}
+
+static bool commit_aircraft_quota(const flight_feed_quota *blob, void *context)
+{
+    (void)context;
+    if (!settings_open || !blob) return false;
+    if (nvs_set_blob(settings, "ac_quota", blob, sizeof *blob) != ESP_OK) return false;
+    if (nvs_commit(settings) != ESP_OK) return false;
+    if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
+        traffic_quota = *blob;
+        xSemaphoreGive(traffic_lock);
+    }
+    return true;
+}
+
+/* Blocking HTTPS stays on this task. The UI task only copies the snapshot. */
+static void traffic_task(void *arg)
+{
+    flight_feed feed;
+    static flight_traffic parsed;
+    uint32_t seen_generation = 0;
+    unsigned seen_range = 0;
+    bool quota_loaded = false;
+    (void)arg;
+    flight_feed_init(&feed);
+    flight_feed_seed(&feed, (uint32_t)esp_timer_get_time() | 1u);
+    for (;;) {
+        int64_t mono_ms = esp_timer_get_time() / 1000;
+        int64_t now = time(NULL);
+        flight_feed_fix req;
+        flight_feed_plan plan;
+        flight_feed_class result;
+        bool expedite;
+        if (traffic_quota_ready && !quota_loaded) {
+            flight_feed_quota_result imported = FLIGHT_FEED_QUOTA_UNSYNCED;
+            if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
+                imported = flight_feed_import_quota(&feed, &traffic_quota, now, mono_ms);
+                xSemaphoreGive(traffic_lock);
+            }
+            if (imported == FLIGHT_FEED_QUOTA_UNSYNCED) {
+                vTaskDelay(pdMS_TO_TICKS(200));
+                continue;
+            }
+            quota_loaded = true;
+        }
+        if (!traffic_lock || xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(50)) != pdTRUE) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+        req = traffic_fix;
+        expedite = req.expedite;
+        if (expedite) traffic_fix.expedite = false;
+        xSemaphoreGive(traffic_lock);
+        if (!req.located || !req.online) {
+            vTaskDelay(pdMS_TO_TICKS(200));
+            continue;
+        }
+        if (expedite || req.generation != seen_generation || req.range_nm != seen_range)
+            flight_feed_expedite(&feed);
+        seen_generation = req.generation;
+        seen_range = req.range_nm;
+        result = flight_feed_poll_committed(&feed, mono_ms, now, req.lat_e6 / 1e6, req.lon_e6 / 1e6,
+                                            req.query_nm, device_http, NULL, commit_aircraft_quota, NULL,
+                                            &plan, &parsed);
+        if (result == FLIGHT_FEED_WAIT || result == FLIGHT_FEED_COMMIT_FAILED) {
+            int64_t wait_ms = plan.ready_at_ms - mono_ms;
+            if (wait_ms < 100) wait_ms = 100;
+            if (wait_ms > 400) wait_ms = 400;
+            vTaskDelay(pdMS_TO_TICKS((int)wait_ms));
+            continue;
+        }
+        if (xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
+            flight_feed_fix current = traffic_fix;
+            /* Identity, not a second read of the separate fields, decides publication. */
+            bool current_request = flight_feed_fix_same(&req, &current);
+            if (result == FLIGHT_FEED_OK && current_request) {
+                if (traffic_published_generation == req.generation &&
+                    traffic_published_range == req.range_nm &&
+                    !flight_traffic_accept_snapshot(&parsed, &traffic_published)) {
+                    traffic_published.refresh_failed = true;
+                } else {
+                    flight_traffic_sample_clock(&parsed, esp_timer_get_time() / 1000);
+                    flight_traffic_expire(&parsed, time(NULL), FLIGHT_POSITION_STALE_S);
+                    traffic_published = parsed;
+                    traffic_published.refresh_failed = false;
+                    traffic_published_generation = req.generation;
+                    traffic_published_range = req.range_nm;
+                }
+            } else if (result != FLIGHT_FEED_OK) {
+                traffic_published.refresh_failed = true;
+                ESP_LOGW("flight", "aircraft provider %s failed http=%d class=%d",
+                         flight_provider_name(plan.provider), feed.last_status, (int)result);
+            }
+            xSemaphoreGive(traffic_lock);
+            if (result != FLIGHT_FEED_OK || current_request)
+                wake_display();
+        }
+    }
+}
+
+static const char *emergency_label(flight_emergency emergency)
+{
+    switch (emergency) {
+    case FLIGHT_EMERGENCY_GENERAL: return "general";
+    case FLIGHT_EMERGENCY_LIFEGUARD: return "lifeguard";
+    case FLIGHT_EMERGENCY_MINFUEL: return "minfuel";
+    case FLIGHT_EMERGENCY_NORDO: return "nordo";
+    case FLIGHT_EMERGENCY_UNLAWFUL: return "unlawful";
+    case FLIGHT_EMERGENCY_DOWNED: return "downed";
+    case FLIGHT_EMERGENCY_RESERVED: return "reserved";
+    default: return NULL;
+    }
+}
+
+static int64_t awc_backoff, awc_nearest_until;
+
+static int awc_request(const char *url, char **body, size_t *length)
+{
+    flight_http_result info = {.retry_after_s = -1};
+    int status = flight_https_exchange(url, NULL, 7000, body, length, &info);
+    if (status == 429 || (status == 503 && info.retry_after_s > 0)) {
+        int delay = info.retry_after_s;
+        if (status == 429 && delay < 900) delay = 900;
+        /* All three AWC endpoints share this deadline. Round completion
+           upward so integer-second scheduling never shortens Retry-After. */
+        awc_backoff = (esp_timer_get_time() + 999999) / 1000000 + delay;
+    }
+    return status;
+}
+
+static bool refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
+{
+    if (monotonic < next_nearest || monotonic < awc_backoff) return false;
+    next_nearest = monotonic + 900;
+    double width = fmin(8.0, 1.25 / cos(saved.lat * 0.017453292519943295));
+    char url[170];
+    snprintf(url, sizeof url,
+             "https://aviationweather.gov/api/data/metar?bbox=%.5f,%.5f,%.5f,%.5f&format=json",
+             fmax(-90.0, saved.lat - 1.25), fmax(-180.0, saved.lon - width),
+             fmin(90.0, saved.lat + 1.25), fmin(180.0, saved.lon + width));
+    char *body;
+    size_t length;
+    int status = awc_request(url, &body, &length);
+    if (status == 200 && flight_weather_nearest(body, length, saved.lat, saved.lon, now, nearest)) {
+        if ((!station[0] || strcmp(station, nearest) == 0) &&
+            flight_weather_parse(&reports[FLIGHT_METAR], FLIGHT_METAR, nearest, body, length, now)
+                == FLIGHT_PARSE_OK)
+            awc_nearest_until = monotonic + WX_INTERVAL;
+    } else if (status == 200 || status == 204) {
+        nearest[0] = 0;
+    }
+    free(body);
+    return true;
+}
+
+static void refresh_awc(flight_report_type index, const char *active_station,
+                        int64_t monotonic, int64_t now)
+{
+    if (monotonic < awc_backoff) return;
+    /* The area response already contains the selected METAR. Only reuse it
+       while current, for that station, and never in place of a TAF. */
+    if (index == FLIGHT_METAR && monotonic < awc_nearest_until &&
+        flight_weather_status(&reports[index], active_station, index, now) == FLIGHT_CURRENT)
+        return;
+    next_weather[index] = monotonic + WX_INTERVAL;
+    char url[96];
+    snprintf(url, sizeof url, "https://aviationweather.gov/api/data/%s?ids=%s&format=json",
+             index == 0 ? "metar" : "taf", active_station);
+    char *body;
+    size_t length;
+    int status = awc_request(url, &body, &length);
+    if (status == 204) {
+        flight_weather_parse(&reports[index], index, active_station, "[]", 2, now);
+    } else if (status != 200 ||
+               flight_weather_parse(&reports[index], index, active_station, body, length, now)
+               == FLIGHT_PARSE_INVALID) {
+        reports[index].refresh_failed = true;
+    }
+    free(body);
+}
+
+static int relay_request(const char *tool, const char *icao, int64_t monotonic,
+                         char **body, size_t *length)
+{
+    char payload[192];
+    snprintf(payload, sizeof payload,
+             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
+             "\"params\":{\"name\":\"%s\",\"arguments\":{\"icao\":\"%s\"}}}", tool, icao);
+    int status = flight_https_text("https://atisrelay.com/mcp", payload, body, length);
+    if (status == 429) relay_backoff = monotonic + 3600;
+    return status;
+}
+
+static void refresh_atis(const char *icao, int64_t monotonic, int64_t now)
+{
+    if (monotonic < relay_backoff) return;
+    next_weather[FLIGHT_ATIS] = monotonic + 1200;
+    char *body;
+    size_t length;
+    int status = relay_request("get_datis", icao, monotonic, &body, &length);
+    flight_weather *report = &reports[FLIGHT_ATIS];
+    if (status != 200 || flight_atis_parse(report, icao, body, length, now) == FLIGHT_PARSE_INVALID)
+        report->refresh_failed = true;
+    free(body);
+}
+
+static void refresh_surface(flight_report_type type, const char *icao,
+                            int64_t monotonic, int64_t now)
+{
+    if (icao[0] != 'K') return;
+    if ((strcmp(catalog_station, icao) != 0 || monotonic >= catalog_expires) &&
+        monotonic >= next_catalog && monotonic >= relay_backoff) {
+        next_catalog = monotonic + 3600;
+        char *body;
+        size_t length;
+        int status = relay_request("get_awos", icao, monotonic, &body, &length);
+        if (status == 200) {
+            catalog_type = flight_surface_catalog(icao, body, length);
+            memcpy(catalog_station, icao, sizeof catalog_station);
+            catalog_expires = monotonic + 7 * 86400;
+        }
+        free(body);
+        return; /* Let the display run before requesting the station report. */
+    }
+    if (catalog_type != type || strcmp(catalog_station, icao) != 0 ||
+        monotonic >= catalog_expires) return;
+
+    next_weather[type] = monotonic + WX_INTERVAL;
+    char url[240];
+    snprintf(url, sizeof url,
+             "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=%s"
+             "&data=metar&hours=1&tz=Etc%%2FUTC&format=onlycomma&latlon=no&elev=no"
+             "&missing=empty&trace=empty&direct=no&report_type=1", icao + 1);
+    char *body;
+    size_t length;
+    int status = flight_https_text(url, NULL, &body, &length);
+    if (status == 429) next_weather[type] = monotonic + 1800;
+    flight_weather *report = &reports[type];
+    if (status != 200 ||
+        flight_surface_parse(report, type, icao, body, length, now) == FLIGHT_PARSE_INVALID)
+        report->refresh_failed = true;
+    free(body);
+}
+
+static void refresh_weather(int64_t monotonic, int64_t now)
+{
+    const char *icao = station[0] ? station : nearest;
+    if (!icao[0] || monotonic < next_weather[weather_type]) return;
+    if (weather_type <= FLIGHT_TAF) refresh_awc(weather_type, icao, monotonic, now);
+    else if (weather_type == FLIGHT_ATIS) refresh_atis(icao, monotonic, now);
+    else refresh_surface(weather_type, icao, monotonic, now);
+}
+
+static bool refresh_map(const flight_map *map, int64_t monotonic, bool can_download)
+{
+    /* Both cached layers are hidden in radar mode. Avoid blocking the
+       foreground aircraft draw loop on unused SD and HTTPS operations. */
+    if (!photo || !sd_ready) {
+        memset(image_sources, 0, sizeof image_sources);
+        return false;
+    }
+    bool requested = false;
+    for (unsigned i = 0; i < 2; ++i) {
+        char key[64], url[512], path[112];
+        /* Range and location changes clear both sources before refresh. */
+        bool known = image_sources[i][0] != 0;
+        image_sources[i][0] = 0;
+        if (!flight_map_key(map, i, key, sizeof key) || !flight_map_url(map, i, url, sizeof url))
+            continue;
+        snprintf(path, sizeof path, "%s/%s", CACHE_DIR, key);
+        /* FatFS accepts short filename aliases only unless LFN is enabled. */
+        struct stat info;
+        bool png = i == FLIGHT_NIGHT_LIGHTS;
+        /* Avoid reopening unchanged images on every UI poll. */
+        static off_t sizes[2];
+        static time_t modified[2];
+        bool present = stat(path, &info) == 0;
+        if (!present && errno != ENOENT) continue;
+        bool exists = known && present && sizes[i] == info.st_size &&
+                      modified[i] == info.st_mtime;
+        if (!exists && present) {
+            flight_cache_status status = flight_cache_inspect(path, png);
+            if (status == FLIGHT_CACHE_UNREADABLE) continue;
+            exists = status == FLIGHT_CACHE_FRAMED;
+            if (exists) {
+                sizes[i] = info.st_size;
+                modified[i] = info.st_mtime;
+            }
+        }
+        if (!exists && can_download && !requested && monotonic >= next_map[i]) {
+            requested = true;
+            exists = flight_https_image(url, path, png);
+            sizes[i] = -1;
+            if (!exists) next_map[i] = monotonic + IMG_RETRY_INTERVAL;
+        }
+        if (exists) snprintf(image_sources[i], sizeof image_sources[i], "S:%s", path);
+    }
+    return requested;
+}
+
+static bool draw(const flight_map *map, uint32_t generation, int64_t now)
+{
+    static flight_ui_track tracks[FLIGHT_UI_TRACKS];
+    static char weather[FLIGHT_REPORT_CAPACITY + 240];
+    static flight_traffic shown;
+    static uint32_t shown_generation;
+    static unsigned shown_range;
+    static bool shown_valid;
+    char location[80], aircraft_status[320];
+    char status[100];
+    bool online = flight_wifi_online();
+    if (map)
+        snprintf(location, sizeof location, "Home %.5f, %.5f",
+                 map->latitude_e6 / 1e6, map->longitude_e6 / 1e6);
+    else
+        snprintf(location, sizeof location, "Home: %s", core_boot_name(home.boot));
+    if (phone_expires) snprintf(status, sizeof status, "%s", phone_url);
+    else snprintf(status, sizeof status, "%s%s%s", online ? "Wi-Fi connected" : "Wi-Fi offline",
+             notice[0] ? " | " : "", notice);
+
+    unsigned count = 0;
+    if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
+        shown = traffic_published;
+        shown_generation = traffic_published_generation;
+        shown_range = traffic_published_range;
+        shown_valid = true;
+        xSemaphoreGive(traffic_lock);
+    }
+    flight_traffic_sample_clock(&shown, esp_timer_get_time() / 1000);
+    flight_traffic_expire(&shown, now, FLIGHT_POSITION_STALE_S);
+    flight_availability traffic_state = flight_traffic_status(&shown, now);
+    if (map && shown_valid && traffic_state != FLIGHT_UNAVAILABLE && shown_generation == generation) {
+        double oldest = 0;
+        const char *credit = flight_provider_credit_url(shown.provider);
+        const char *provider = shown.provider[0] ? shown.provider : "aircraft feed";
+        bool stale = traffic_state == FLIGHT_STALE || !online || shown_range != range_tenths_nm;
+        for (size_t i = 0; i < shown.count; ++i) {
+            double age = flight_aircraft_position_age_s(&shown, &shown.aircraft[i], now);
+            if (age > oldest) oldest = age;
+        }
+        if (shown.count == 0)
+            snprintf(aircraft_status, sizeof aircraft_status, "%s | no fresh positions%s\n%s",
+                     provider, stale ? " | stale" : "", credit);
+        else
+            snprintf(aircraft_status, sizeof aircraft_status,
+                     "%s | oldest position %" PRId64 "s%s%s\n%zu positions%s\n%s",
+                     provider, (int64_t)ceil(oldest), stale ? " | stale" : "",
+                     shown.truncated ? " | capped" : "", shown.count,
+                     shown_range != range_tenths_nm ? " (previous range)" : "", credit);
+        for (size_t i = 0; i < shown.count && count < FLIGHT_UI_TRACKS; ++i) {
+            const flight_aircraft *a = &shown.aircraft[i];
+            const char *emergency = emergency_label(a->emergency);
+            float east, north;
+            if (!flight_map_project(map, a->latitude, a->longitude, &east, &north)) continue;
+            tracks[count++] = (flight_ui_track){a->hex, a->callsign[0] ? a->callsign : a->hex, east, north};
+            if (strcmp(selected, a->hex) == 0) {
+                size_t used = strlen(aircraft_status);
+                if (a->altitude_known)
+                    snprintf(aircraft_status + used, sizeof aircraft_status - used,
+                             "\n%s | %d ft", tracks[count - 1].label, a->altitude_ft);
+                else
+                    snprintf(aircraft_status + used, sizeof aircraft_status - used,
+                             "\n%s | %s", tracks[count - 1].label,
+                             a->on_ground ? "On ground" : "Altitude unavailable");
+                used = strlen(aircraft_status);
+                if (a->squawk[0] || emergency || a->military)
+                    snprintf(aircraft_status + used, sizeof aircraft_status - used,
+                             "%s%s%s%s%s",
+                             a->squawk[0] ? " | squawk " : "", a->squawk,
+                             emergency ? " | " : "", emergency ? emergency : "",
+                             a->military ? " | military" : "");
+            }
+        }
+    } else {
+        snprintf(aircraft_status, sizeof aircraft_status, "Aircraft data unavailable");
+    }
+
+    const char *active_station = station[0] ? station : nearest;
+    const flight_weather *r = &reports[weather_type];
+    flight_availability weather_state = flight_weather_status(r, active_station, weather_type, now);
+    const char *source = weather_type <= FLIGHT_TAF ? "AviationWeather.gov" :
+                         weather_type == FLIGHT_ATIS ? "ATIS Relay / FAA SWIM" :
+                         "IEM / NOAA MADIS HF, METAR encoding";
+    if (weather_state != FLIGHT_UNAVAILABLE) {
+        if (r->reported_at > 0 && now >= r->reported_at)
+            snprintf(weather, sizeof weather, "%s %s | %s\n%s %" PRId64
+                     " min ago%s%s\n\n%s", active_station, report_names[weather_type], source,
+                     weather_type == FLIGHT_ATIS ? "Provider observed" : "Reported",
+                     (now - r->reported_at) / 60,
+                     weather_state == FLIGHT_STALE || !online ? " | stale" : "",
+                     weather_type == FLIGHT_ATIS ? "\nNOT FOR OPERATIONAL USE" : "", r->text);
+        else
+            snprintf(weather, sizeof weather, "%s %s | %s\nAge unavailable%s\n\n%s",
+                     active_station, report_names[weather_type], source,
+                     weather_type == FLIGHT_ATIS ? "\nNOT FOR OPERATIONAL USE" : "", r->text);
+    } else {
+        snprintf(weather, sizeof weather, "%s %s unavailable\n%s",
+                 active_station[0] ? active_station : "Airport", report_names[weather_type], source);
+    }
+
+    if (nearest[0]) {
+        size_t used = strlen(weather);
+        snprintf(weather + used, sizeof weather - used, "\n\nNearest reporting airport: %s", nearest);
+    }
+    core_solar_result_t solar;
+    bool timed = core_solar_for_home(&home, now, &solar);
+    const char *photo_source = photo && map && image_sources[0][0] ? image_sources[0] : NULL;
+    const char *lights = timed && photo_source && image_sources[1][0] ? image_sources[1] : NULL;
+    flight_ui_view view = {
+        .status = status, .location = location, .traffic = aircraft_status, .weather = weather,
+        .tracks = tracks, .track_count = count, .photo = photo_source, .lights = lights,
+        .darkness = timed ? (lv_opa_t)((1.0 - solar.lighting.day) * 255.0) : 0,
+        .lights_opacity = lights ? (lv_opa_t)(solar.lighting.lights * 255.0) : 0,
+        .map_status = photo_source ? (lights ? FLIGHT_PHOTO_CREDIT " | NASA VIIRS"
+                                            : FLIGHT_PHOTO_CREDIT " | Night layer unavailable")
+                                   : sd_ready ? "Aerial imagery unavailable" : "SD unavailable"
+    };
+    if (bsp_display_lock(100)) {
+        flight_ui_restore(ui, range_tenths_nm, photo, theme);
+        flight_ui_set_ring_color(ui, ring_color);
+        flight_ui_render(ui, &view);
+        bsp_display_unlock();
+        return true;
+    }
+    return false;
+}
+
+static void start_wifi(void *arg)
+{
+    (void)arg;
+    esp_err_t err = flight_wifi_start();
+    atomic_store(&wifi_ready, err == ESP_OK);
+    if (err != ESP_OK) ESP_LOGW("flight", "Wi-Fi startup failed: %s", esp_err_to_name(err));
+    vTaskDelete(NULL);
+}
+
+void app_main(void)
+{
+    if (nvs_flash_init() == ESP_OK) {
+        if (core_loc_nvs_open(&storage) == ESP_OK)
+            core_loc_init(&home, core_loc_nvs_ops(&storage));
+        if (nvs_open("flight_ui", NVS_READWRITE, &settings) == ESP_OK) {
+            settings_open = true;
+            uint16_t saved_range = 0;
+            uint8_t saved_theme = 0, saved_photo = 0;
+            uint8_t saved_ring_color = FLIGHT_RING_WHITE;
+
+            size_t size = sizeof station;
+            esp_err_t range_status = nvs_get_u16(settings, "range_t10", &saved_range);
+            nvs_get_u8(settings, "theme", &saved_theme);
+            nvs_get_u8(settings, "photo", &saved_photo);
+            nvs_get_u8(settings, "ring_color", &saved_ring_color);
+            nvs_get_str(settings, "station", station, &size);
+            size = sizeof favorites;
+            if (nvs_get_blob(settings, "favorites", favorites, &size) == ESP_OK) {
+                for (size_t i = 0; i < 3; ++i) {
+                    favorites[i][4] = 0;
+                    if (!flight_icao_parse(favorites[i], favorites[i])) favorites[i][0] = 0;
+                }
+            }
+            if (range_status == ESP_ERR_NVS_NOT_FOUND) {
+                /* Legacy key is never overwritten: interrupted upgrades cannot mix units. */
+                if (nvs_get_u16(settings, "range", &saved_range) == ESP_OK &&
+                    (saved_range == 10 || saved_range == 25 || saved_range == 50 || saved_range == 100))
+                    range_tenths_nm = (unsigned)saved_range * 10;
+            } else if (range_status == ESP_OK) {
+                static const unsigned supported[] = {10,25,50,100,250,300,400,500,1000};
+                for (size_t i = 0; i < sizeof supported / sizeof supported[0]; ++i)
+                    if (saved_range == supported[i]) range_tenths_nm = saved_range;
+            }
+            {
+                size_t quota_bytes = 0;
+                unsigned char quota_raw[FLIGHT_FEED_QUOTA_V2_BYTES];
+                /* Query the stored length first. A v1 record is 20 bytes and does not
+                   fit the check `length == sizeof` of the 40-byte v2 struct. */
+                if (nvs_get_blob(settings, "ac_quota", NULL, &quota_bytes) == ESP_OK &&
+                    quota_bytes > 0 && quota_bytes <= sizeof quota_raw &&
+                    nvs_get_blob(settings, "ac_quota", quota_raw, &quota_bytes) == ESP_OK &&
+                    flight_feed_quota_decode(quota_raw, quota_bytes, &traffic_quota))
+                    traffic_quota_ready = true;
+            }
+            theme = !!saved_theme;
+            if (saved_ring_color < FLIGHT_RING_COLOR_COUNT) ring_color = saved_ring_color;
+            photo = !!saved_photo;
+        }
+    }
+    commands = xQueueCreate(16, sizeof(command));
+    display_wake = xSemaphoreCreateBinary();
+    /* Match the pinned 7B BSP defaults except for the LVGL task stack.
+     * SD-backed JPEG decoding nests FatFS calls inside the draw task. */
+    bsp_display_cfg_t cfg = {
+        .lvgl_port_cfg = ESP_LVGL_PORT_INIT_CONFIG(),
+        .buffer_size = BSP_LCD_DRAW_BUFF_SIZE,
+        .double_buffer = BSP_LCD_DRAW_BUFF_DOUBLE,
+        .flags = {
+#if !CONFIG_BSP_LCD_COLOR_FORMAT_RGB888
+            .buff_dma = true,
+#endif
+            .sw_rotate = true,
+        },
+    };
+    cfg.lvgl_port_cfg.task_stack = 16384;
+    lv_display_t *display = bsp_display_start_with_config(&cfg);
+    if (!display || !commands || !bsp_display_lock(1000)) {
+        ESP_LOGE("flight", "Display or settings queue unavailable");
+        return;
+    }
+    ui = flight_ui_create(lv_display_get_screen_active(display), ui_action, NULL);
+    if (ui) {
+        flight_ui_restore(ui, range_tenths_nm, photo, theme);
+        flight_ui_set_ring_color(ui, ring_color);
+    }
+    bsp_display_unlock();
+    if (!ui) return;
+    bsp_display_backlight_on();
+    sd_ready = bsp_sdcard_mount() == ESP_OK;
+    if (sd_ready && mkdir(CACHE_DIR, 0777) != 0 && errno != EEXIST) sd_ready = false;
+    ESP_LOGI("flight", "UI ready, home=%s, SD=%s", core_boot_name(home.boot),
+             sd_ready ? "mounted" : "unavailable");
+    ESP_LOGI("flight", "Display settings: range=%.1f NM, mode=%s, theme=%u, ring=%u",
+             range_tenths_nm / 10.0, photo ? "photo" : "radar", theme, ring_color);
+    if (xTaskCreate(start_wifi, "flight_wifi", 6144, NULL, 4, NULL) != pdPASS)
+        ESP_LOGW("flight", "Could not start Wi-Fi task");
+    traffic_lock = xSemaphoreCreateMutex();
+    if (!traffic_lock ||
+        xTaskCreate(traffic_task, "flight_traffic", 20480, NULL, 3, NULL) != pdPASS)
+        ESP_LOGW("flight", "Could not start aircraft feed");
+
+    uint32_t last_generation = 0;
+    unsigned last_range = 0;
+    bool defer_image = false;
+    for (;;) {
+        command cmd;
+        if (wait_for_display(&cmd))
+            handle_command(&cmd);
+        uint32_t generation = 0;
+        flight_map map;
+        core_geo_t saved;
+        bool located = core_loc_get_home(&home, &saved, &generation) &&
+                       flight_map_init(&map, home.home.lat_e6, home.home.lon_e6, range_tenths_nm);
+        int64_t now = time(NULL);
+        int64_t monotonic = esp_timer_get_time() / 1000000;
+        bool online = flight_wifi_online() && now >= CORE_SOLAR_MIN_SYNCED_UTC;
+        if (phone_expires && (!flight_wifi_online() || monotonic >= phone_expires)) {
+            flight_phone_stop();
+            phone_expires = 0;
+        }
+        if (last_generation != generation || last_range != range_tenths_nm) {
+            memset(image_sources, 0, sizeof image_sources);
+            last_generation = generation;
+            last_range = range_tenths_nm;
+        }
+        bool rendered = draw(located ? &map : NULL, generation, now);
+        if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
+            bool expedite = traffic_expedite_pending || traffic_fix.expedite;
+            unsigned radius_nm = located ? flight_map_traffic_radius_nm(&map) : 0;
+            traffic_expedite_pending = false;
+            /* range_nm stays the raw selection for identity, stale, and previous-range.
+               The provider request uses the whole-NM viewport bound, never the tenths value. */
+            flight_feed_fix_publish(&traffic_fix, home.home.lat_e6, home.home.lon_e6, generation,
+                                    range_tenths_nm, located && radius_nm > 0, online);
+            traffic_fix.query_nm = radius_nm ? flight_feed_query_radius_nm(radius_nm) : 0;
+            if (expedite) traffic_fix.expedite = true;
+            xSemaphoreGive(traffic_lock);
+        }
+        /* At most one foreground HTTPS exchange between draws. Alternate
+           image attempts with weather opportunities even on a faulty SD. */
+        if (!rendered || uxQueueMessagesWaiting(commands)) continue;
+        if (located && online && refresh_nearest(saved, monotonic, now)) continue;
+        defer_image = located && refresh_map(&map, monotonic, online && !defer_image);
+        if (online && !defer_image) refresh_weather(monotonic, now);
+    }
+}

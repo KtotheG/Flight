@@ -1,0 +1,186 @@
+#include "phone.h"
+#include "esp_http_server.h"
+#include "esp_netif.h"
+#include "esp_random.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static esp_netif_t netif;
+static uint32_t address;
+static httpd_uri_t routes[2];
+static unsigned stop_count;
+static bool fail_registration;
+static const char *body;
+static size_t received;
+static bool fail_receive;
+static const char *location;
+static const char *response;
+static int status;
+static unsigned calls;
+static bool queue_available = true;
+static flight_ui_action action;
+static unsigned value;
+static char station[5];
+
+esp_netif_t *esp_netif_get_handle_from_ifkey(const char *key)
+{
+    assert(strcmp(key, "WIFI_STA_DEF") == 0);
+    return &netif;
+}
+
+esp_err_t esp_netif_get_ip_info(esp_netif_t *interface, esp_netif_ip_info_t *info)
+{
+    assert(interface == &netif);
+    info->ip.addr = address;
+    return ESP_OK;
+}
+
+uint32_t esp_random(void)
+{
+    static uint32_t counter;
+    return ++counter;
+}
+
+esp_err_t httpd_start(httpd_handle_t *handle, const httpd_config_t *config)
+{
+    assert(config->server_port == 8080);
+    *handle = &netif;
+    return ESP_OK;
+}
+
+esp_err_t httpd_stop(httpd_handle_t handle)
+{
+    assert(handle == &netif);
+    ++stop_count;
+    memset(routes, 0, sizeof routes);
+    return ESP_OK;
+}
+
+esp_err_t httpd_register_uri_handler(httpd_handle_t handle, const httpd_uri_t *uri)
+{
+    assert(handle == &netif && (uri->method == HTTP_GET || uri->method == HTTP_POST));
+    if (fail_registration && uri->method == HTTP_POST) return ESP_FAIL;
+    routes[uri->method] = *uri;
+    return ESP_OK;
+}
+
+int httpd_req_recv(httpd_req_t *request, char *buffer, size_t length)
+{
+    if (fail_receive) return ESP_FAIL;
+    size_t chunk = length < 2 ? length : 2;
+    assert(received + chunk <= request->content_len);
+    memcpy(buffer, body + received, chunk);
+    received += chunk;
+    return (int)chunk;
+}
+
+esp_err_t httpd_resp_set_type(httpd_req_t *request, const char *type)
+{
+    assert(request && strcmp(type, "text/html; charset=utf-8") == 0);
+    return ESP_OK;
+}
+
+esp_err_t httpd_resp_set_hdr(httpd_req_t *request, const char *name, const char *text)
+{
+    assert(request);
+    if (strcmp(name, "Location") == 0) location = text;
+    return ESP_OK;
+}
+
+esp_err_t httpd_resp_set_status(httpd_req_t *request, const char *text)
+{
+    assert(request && strcmp(text, "303 See Other") == 0);
+    status = 303;
+    return ESP_OK;
+}
+
+esp_err_t httpd_resp_sendstr(httpd_req_t *request, const char *text)
+{
+    assert(request);
+    response = text;
+    return ESP_OK;
+}
+
+esp_err_t httpd_resp_send(httpd_req_t *request, const char *text, int length)
+{
+    assert(request && !text && length == 0);
+    return ESP_OK;
+}
+
+esp_err_t httpd_resp_send_err(httpd_req_t *request, int code, const char *message)
+{
+    assert(request && message);
+    status = code;
+    return ESP_OK;
+}
+
+static bool enqueue(flight_ui_action next, unsigned number, const char *text)
+{
+    ++calls;
+    action = next;
+    value = number;
+    snprintf(station, sizeof station, "%s", text ? text : "");
+    return queue_available;
+}
+
+static esp_err_t post(const char *text, size_t length)
+{
+    body = text;
+    received = 0;
+    location = NULL;
+    status = 0;
+    httpd_req_t request = {.content_len = length};
+    return routes[HTTP_POST].handler(&request);
+}
+
+int main(void)
+{
+    char url[64], old_url[64];
+    assert(!flight_phone_start(enqueue, url, sizeof url));
+    address = 0x0201a8c0; /* 192.168.1.2 */
+    assert(!flight_phone_start(enqueue, url, 8));
+    fail_registration = true;
+    assert(!flight_phone_start(enqueue, url, sizeof url));
+    assert(stop_count == 1 && !routes[HTTP_GET].handler);
+    fail_registration = false;
+    assert(flight_phone_start(enqueue, url, sizeof url));
+    assert(strncmp(url, "http://192.168.1.2:8080/", 24) == 0);
+    snprintf(old_url, sizeof old_url, "%s", url);
+    assert(!flight_phone_start(enqueue, url, sizeof url));
+    assert(strcmp(routes[HTTP_GET].uri, routes[HTTP_POST].uri) == 0);
+
+    httpd_req_t get = {0};
+    assert(routes[HTTP_GET].handler(&get) == ESP_OK && strstr(response, "Airspace Personal"));
+    assert(strstr(response, "1 NM") && strstr(response, "2.5 NM") && strstr(response, "5 NM") &&
+           strstr(response, "10 NM") && strstr(response, "25 NM") && strstr(response, "30 NM") &&
+           strstr(response, "40 NM") && strstr(response, "50 NM") && strstr(response, "100 NM"));
+    const char *const controls[] = {"r=10", "r=25", "r=50", "r=100", "r=250", "r=300",
+        "r=400", "r=500", "r=1000", "m=0", "m=1", "s=ktus"};
+    const unsigned numbers[] = {10, 25, 50, 100, 250, 300, 400, 500, 1000, 0, 1, 0};
+    for (unsigned i = 0; i < sizeof controls / sizeof *controls; ++i) {
+        assert(post(controls[i], strlen(controls[i])) == ESP_OK && status == 303);
+        assert(location && strcmp(location, routes[HTTP_GET].uri) == 0);
+        assert(action == (i < 9 ? FLIGHT_UI_RANGE : i < 11 ? FLIGHT_UI_MODE : FLIGHT_UI_STATION));
+        assert(value == numbers[i]);
+    }
+    assert(strcmp(station, "KTUS") == 0 && calls == 12);
+    assert(post("r=75", 4) == ESP_OK && status == 400 && calls == 12);
+    assert(post("s=K7US", 6) == ESP_OK && status == 400 && calls == 12);
+    assert(post("r=25\0", 5) == ESP_OK && status == 400 && calls == 12);
+    assert(post("r=", 2) == ESP_OK && status == 400 && calls == 12);
+    fail_receive = true;
+    assert(post("r=25", 4) == ESP_FAIL && status == 0 && calls == 12);
+    fail_receive = false;
+    queue_available = false;
+    assert(post("r=25", 4) == ESP_OK && status == 400 && calls == 13);
+
+    flight_phone_stop();
+    address = 0x0301a8c0;
+    assert(flight_phone_start(enqueue, url, sizeof url));
+    assert(strncmp(url, "http://192.168.1.3:8080/", 24) == 0);
+    assert(strcmp(url + 24, old_url + 24) != 0);
+    flight_phone_stop();
+    puts("Production phone handlers passed with simulated HTTP and network interfaces");
+}

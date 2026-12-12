@@ -1,0 +1,83 @@
+name: Flight integration
+on:
+  pull_request:
+    paths:
+      - 'components/**'
+      - 'host_tests/**'
+      - 'main/**'
+      - 'installer/**'
+      - 'dependencies.lock'
+      - 'partitions.csv'
+      - 'sdkconfig.defaults'
+      - 'sdkconfig.rev3'
+      - 'CMakeLists.txt'
+      - '.github/workflows/flight-integration.yml'
+  push:
+    branches: [codex/integration, main]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s installer -p 'test_*.py'
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - run: git clone --depth 1 --branch v9.3.0 https://github.com/lvgl/lvgl.git "$RUNNER_TEMP/lvgl"
+      - run: git clone --depth 1 --branch v1.7.19 https://github.com/DaveGamble/cJSON.git "$RUNNER_TEMP/cjson"
+      - run: python3 host_tests/network/test_lost_ip.py
+      - run: bash host_tests/core/run_tests.sh
+      - name: Host data, map, and aircraft pipeline tests
+        run: CJSON_DIR="$RUNNER_TEMP/cjson" bash host_tests/data/run_tests.sh
+      - run: CJSON_DIR="$RUNNER_TEMP/cjson" bash host_tests/phone/run_tests.sh
+      - run: cmake -S host_tests/ui -B build/simulator -DLVGL_DIR="$RUNNER_TEMP/lvgl"
+      - run: cmake --build build/simulator --parallel
+      - run: ctest --test-dir build/simulator --output-on-failure
+  p4:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [early, rev3]
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.revision == 'rev3'
+        run: cat sdkconfig.rev3 >> sdkconfig.defaults
+      - name: Install checksum-verified ESP-EMU
+        if: matrix.revision == 'rev3'
+        run: |
+          mkdir -p build/esp-emu
+          cd build/esp-emu
+          archive=esp-emu-1.4.0-x86_64-unknown-linux-gnu.tar.gz
+          curl -fsSLO "https://github.com/espressif/esp-emulator/releases/download/v1.4.0/$archive"
+          echo "d08a3370075530d305dd60aa6ad032c818e7357fdfcc779c15768d688c76e66a  $archive" | sha256sum -c -
+          tar -xzf "$archive"
+      - uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.4.5
+          target: esp32p4
+          command: >-
+            idf.py build &&
+            if [ "${{ matrix.revision }}" = rev3 ]; then
+              export ESP_EMU="$PWD/build/esp-emu/esp-emu-1.4.0-x86_64-unknown-linux-gnu/esp-emu";
+              for fixture in legacy-ui saved-ui invalid-ui; do
+                FLIGHT_EMU_LOG="$PWD/build/flight-emu-$fixture.log" bash host_tests/emulator/boot.sh build "$fixture" || exit 1;
+              done;
+            fi
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.revision == 'rev3'
+        with:
+          name: range-migration-emulator-logs
+          path: build/flight-emu-*.log
+      - run: python3 installer/package.py build airspace-personal-7b-${{ matrix.revision }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airspace-personal-7b-${{ matrix.revision }}
+          path: airspace-personal-7b-${{ matrix.revision }}.zip
+          if-no-files-found: error
