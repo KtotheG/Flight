@@ -36,7 +36,7 @@ index 517a290..6982c7f 100644
      assert(!flight_map_url(&map, FLIGHT_AERIAL, day_url, sizeof day_url));
      assert(flight_map_project(&map, 0, -179.99, &x, &y) && x > 0 && x < 0.1f);
 diff --git a/main/main.c b/main/main.c
-index 8367a06..739d756 100644
+index 8367a06..852d683 100644
 --- a/main/main.c
 +++ b/main/main.c
 @@ -5,11 +5,13 @@
@@ -107,7 +107,7 @@ index 8367a06..739d756 100644
          }
          if (home.needs_reload) core_loc_reload(&home);
          snprintf(notice, sizeof notice, "Home: %s", core_fix_result_name(result));
-@@ -289,26 +301,135 @@ static void handle_command(const command *cmd)
+@@ -289,26 +301,136 @@ static void handle_command(const command *cmd)
      }
  }
  
@@ -229,6 +229,7 @@ index 8367a06..739d756 100644
 +                    !flight_traffic_accept_snapshot(&parsed, &traffic_published)) {
 +                    traffic_published.refresh_failed = true;
 +                } else {
++                    flight_traffic_sample_clock(&parsed, esp_timer_get_time() / 1000);
 +                    flight_traffic_expire(&parsed, time(NULL), FLIGHT_POSITION_STALE_S);
 +                    traffic_published = parsed;
 +                    traffic_published.refresh_failed = false;
@@ -261,7 +262,7 @@ index 8367a06..739d756 100644
  }
  
  static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
-@@ -427,7 +548,12 @@ static void refresh_weather(int64_t monotonic, int64_t now)
+@@ -427,7 +549,12 @@ static void refresh_weather(int64_t monotonic, int64_t now)
  
  static void refresh_map(const flight_map *map, int64_t monotonic, bool can_download)
  {
@@ -275,7 +276,7 @@ index 8367a06..739d756 100644
      bool retry = false;
      for (unsigned i = 0; i < 2; ++i) {
          char key[64], url[512], path[112];
-@@ -470,7 +596,11 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
+@@ -470,7 +597,11 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
  {
      static flight_ui_track tracks[FLIGHT_UI_TRACKS];
      static char weather[FLIGHT_REPORT_CAPACITY + 240];
@@ -288,7 +289,7 @@ index 8367a06..739d756 100644
      char status[100];
      bool online = flight_wifi_online();
      if (map)
-@@ -483,16 +613,36 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
+@@ -483,16 +614,37 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
               notice[0] ? " | " : "", notice);
  
      unsigned count = 0;
@@ -309,6 +310,7 @@ index 8367a06..739d756 100644
 +        shown_valid = true;
 +        xSemaphoreGive(traffic_lock);
 +    }
++    flight_traffic_sample_clock(&shown, esp_timer_get_time() / 1000);
 +    flight_traffic_expire(&shown, now, FLIGHT_POSITION_STALE_S);
 +    flight_availability traffic_state = flight_traffic_status(&shown, now);
 +    if (map && shown_valid && traffic_state != FLIGHT_UNAVAILABLE && shown_generation == generation) {
@@ -335,7 +337,7 @@ index 8367a06..739d756 100644
              float east, north;
              if (!flight_map_project(map, a->latitude, a->longitude, &east, &north)) continue;
              tracks[count++] = (flight_ui_track){a->hex, a->callsign[0] ? a->callsign : a->hex, east, north};
-@@ -505,6 +655,13 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
+@@ -505,6 +657,13 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
                      snprintf(aircraft_status + used, sizeof aircraft_status - used,
                               "\n%s | %s", tracks[count - 1].label,
                               a->on_ground ? "On ground" : "Altitude unavailable");
@@ -349,7 +351,7 @@ index 8367a06..739d756 100644
              }
          }
      } else {
-@@ -540,7 +697,7 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
+@@ -540,7 +699,7 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
      }
      core_solar_result_t solar;
      bool timed = core_solar_for_home(&home, now, &solar);
@@ -358,7 +360,7 @@ index 8367a06..739d756 100644
      const char *lights = timed && photo_source && image_sources[1][0] ? image_sources[1] : NULL;
      flight_ui_view view = {
          .status = status, .location = location, .traffic = aircraft_status, .weather = weather,
-@@ -602,6 +759,17 @@ void app_main(void)
+@@ -602,6 +761,17 @@ void app_main(void)
                  for (size_t i = 0; i < sizeof supported / sizeof supported[0]; ++i)
                      if (saved_range == supported[i]) range_tenths_nm = saved_range;
              }
@@ -376,7 +378,7 @@ index 8367a06..739d756 100644
              theme = !!saved_theme;
              if (saved_ring_color < FLIGHT_RING_COLOR_COUNT) ring_color = saved_ring_color;
              photo = !!saved_photo;
-@@ -643,6 +811,10 @@ void app_main(void)
+@@ -643,6 +813,10 @@ void app_main(void)
               range_tenths_nm / 10.0, photo ? "photo" : "radar", theme, ring_color);
      if (xTaskCreate(start_wifi, "flight_wifi", 6144, NULL, 4, NULL) != pdPASS)
          ESP_LOGW("flight", "Could not start Wi-Fi task");
@@ -387,7 +389,7 @@ index 8367a06..739d756 100644
  
      uint32_t last_generation = 0;
      unsigned last_range = 0;
-@@ -668,12 +840,21 @@ void app_main(void)
+@@ -668,12 +842,21 @@ void app_main(void)
              last_range = range_tenths_nm;
          }
          draw(located ? &map : NULL, generation, now);

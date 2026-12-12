@@ -157,10 +157,10 @@ or physical acceptance. No changes to workflows or integration.
 ### Updated conflict resolution after #10 incorporated 128f534
 
 [Source resolution candidate](aircraft-resolution.diff), SHA256
-cbd409543fe499400c32b31502c26843786951fa4648ea616d0c639820e8a5b5,
+755e6ca9ce6292256783740fa917cfebe2b7c3a3e0d12f44c187b64e2cb1e894,
 supersedes the earlier four-file candidate at 042b3f5. Use only for #12
 08f6cfffdf45110bd056c05ef08d4a91821a8d1b and #10
-b6aa8c93428aa55aab8b554557f75f58ca8b7006. Recheck actual landing files.
+9c53f22ae6a355b3496250321faca166bdc2bdfb. Recheck actual landing files.
 Start with the automatic combination and the following four conflicted files
 initially taken from #12.
 
@@ -169,7 +169,7 @@ initially taken from #12.
 
 The header stays at #12. The patch reconciles the other three. It applied
 to an isolated export and the data, aircraft, ICAO and cache tests passed.
-The resolved main.c, components and host data sources match the 08:40
+The resolved main.c, components and host data sources match the 10:51
 preview. Require fresh CI and review on the actual integration candidate.
 
 ### 08:40 UTC · Radar view and aircraft refresh
@@ -197,7 +197,7 @@ Fix 5a99df057671435883fff7ca2d591b78dcedbd1f was independently reviewed
 and incorporated in #10 at 721deafff5383f67e0b6f37d3485d4b01f2ce2cd.
 [Build](https://github.com/KtotheG/Flight/actions/runs/48959019833) and
 [network](https://github.com/KtotheG/Flight/actions/runs/48959019894)
-passed, eight checks total. The four-file resolution above still applies to
+passed, eight checks total. The four-file resolution at a331417 applies to
 this head with #12 08f6cfff. Replayed it and the #11 lost-IP delta. The
 main, components, UI and data test directories matched the preview exactly.
 
@@ -213,3 +213,25 @@ the 64 following taps selected the expected IDs.
 as the radar-view run. Both P4 builds and 20 ESP-EMU cases passed, as did
 host core, aircraft, cache, phone, lost-IP callback, SDL and 17 installer
 tests. No physical touchscreen, live cadence or release claim.
+
+### 10:51 UTC · Stalled-clock expiry
+
+#10 9c53f22ae6a355b3496250321faca166bdc2bdfb includes the independently
+reviewed 2e13353a231efc63be3d3cfc85428feeef54d74a. Eight checks passed
+including [firmware](https://github.com/KtotheG/Flight/actions/runs/48964687236)
+and [network](https://github.com/KtotheG/Flight/actions/runs/48964687229).
+
+Run host_tests/data/run_tests.sh with CJSON_DIR pointing at cJSON 1.7.19.
+The frozen UTC control failed at 30.001 s. The corrected implementation takes
+the greater elapsed time from UTC and uptime, retaining the initial receipt
+on exact replay. Tested alert eligibility at 30 s and 30.001 s, map removal
+at 60 s and 60.001 s during UTC rollback, and staleness beyond 120 s.
+A separate ASan/UBSan publication harness held UTC constant during 21,600
+identical four-second samples. Expired positions stayed off the map.
+
+[Boot evidence](clock-boots.txt) covers both combined profiles, 12 ordinary
+and eight mounted ESP-EMU boots. Used #12 08f6cfff, the updated resolution,
+#11 lost-IP source, #24 installer and #25 reproducible defaults. The peer
+head differs from the tested #10 fix only in its evidence note. Local core,
+aircraft, phone, cache, 17 installer tests, lost-IP callback and SDL passed.
+No live cadence, physical, clean repeat-build or merged-product claim.
