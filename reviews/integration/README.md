@@ -157,10 +157,10 @@ or physical acceptance. No changes to workflows or integration.
 ### Updated conflict resolution after #10 incorporated 128f534
 
 [Source resolution candidate](aircraft-resolution.diff), SHA256
-755e6ca9ce6292256783740fa917cfebe2b7c3a3e0d12f44c187b64e2cb1e894,
+79698d18eabb33c93be49e9edc0fe340b9057a0c7f6fd6a81cd62ec8488f2650,
 supersedes the earlier four-file candidate at 042b3f5. Use only for #12
 08f6cfffdf45110bd056c05ef08d4a91821a8d1b and #10
-9c53f22ae6a355b3496250321faca166bdc2bdfb. Recheck actual landing files.
+34e2c5bf6e42e9970b56de9c4c126f8b54b8b4d9. Recheck actual landing files.
 Start with the automatic combination and the following four conflicted files
 initially taken from #12.
 
@@ -169,7 +169,7 @@ initially taken from #12.
 
 The header stays at #12. The patch reconciles the other three. It applied
 to an isolated export and the data, aircraft, ICAO and cache tests passed.
-The resolved main.c, components and host data sources match the 10:51
+The resolved main.c, components and host data sources match the 11:44
 preview. Require fresh CI and review on the actual integration candidate.
 
 ### 08:40 UTC · Radar view and aircraft refresh
@@ -235,3 +235,29 @@ and eight mounted ESP-EMU boots. Used #12 08f6cfff, the updated resolution,
 head differs from the tested #10 fix only in its evidence note. Local core,
 aircraft, phone, cache, 17 installer tests, lost-IP callback and SDL passed.
 No live cadence, physical, clean repeat-build or merged-product claim.
+
+### 11:44 UTC · Idle redraw delay
+
+#10 34e2c5bf6e42e9970b56de9c4c126f8b54b8b4d9 includes independently
+reviewed fb357a0eb5f8c36cf325c67f833201167876ae39. All eight checks passed
+including [firmware](https://github.com/KtotheG/Flight/actions/runs/48969534820)
+and [network](https://github.com/KtotheG/Flight/actions/runs/48969534802).
+
+With CJSON_DIR set to cJSON 1.7.19, host_tests/data/run_tests.sh compiled
+the production wait and send functions with deterministic queue and semaphore
+stand-ins. Both command and publication wakes passed 500 arrival phases.
+A burst of 100 signals produced one wake. The full 16-entry FIFO drained in
+order. Allocation failure retained the old queue wait.
+
+A separate one-shot Linux pthread comparison used POSIX semaphore stand-ins
+and CLOCK_MONOTONIC from simulated publication until the wait returned.
+At requested offsets of 50, 150, 250, 350 and 450 ms, queue-only delays were
+414769, 309906, 245444, 184644 and 46281 microseconds. Signaled delays were
+105, 595, 105, 569 and 36297 microseconds. These five samples per path only
+measure idle wakeup on the host. The signal cannot interrupt foreground
+weather or imagery work. No panel latency or live cadence claim.
+
+[Combined boots](wake-boots.txt) used the refreshed resolution with #12,
+#11 lost-IP source, #24 installer and #25 reproducible defaults. Local core,
+data, phone, lost-IP callback, 17 installer tests, LVGL SDL, two P4 builds
+and all 20 emulated boots passed. No physical or new clean repeat-build claim.

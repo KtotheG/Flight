@@ -36,7 +36,7 @@ index 517a290..6982c7f 100644
      assert(!flight_map_url(&map, FLIGHT_AERIAL, day_url, sizeof day_url));
      assert(flight_map_project(&map, 0, -179.99, &x, &y) && x > 0 && x < 0.1f);
 diff --git a/main/main.c b/main/main.c
-index 8367a06..852d683 100644
+index 8367a06..ed07562 100644
 --- a/main/main.c
 +++ b/main/main.c
 @@ -5,11 +5,13 @@
@@ -67,7 +67,15 @@ index 8367a06..852d683 100644
  #define WX_INTERVAL 300
  #define IMG_RETRY_INTERVAL 300
  
-@@ -62,14 +67,19 @@ static int64_t next_nearest, phone_expires;
+@@ -46,6 +51,7 @@ static core_loc_t home;
+ static core_loc_nvs_t storage;
+ static flight_ui *ui;
+ static QueueHandle_t commands;
++static SemaphoreHandle_t display_wake;
+ static nvs_handle_t settings;
+ static bool settings_open;
+ /* Tenths of an NM; values remain exact in the UI, cache key, and map bounds. */
+@@ -62,14 +68,19 @@ static int64_t next_nearest, phone_expires;
  static char phone_url[64];
  static char selected[7];
  static flight_report_type weather_type;
@@ -91,7 +99,35 @@ index 8367a06..852d683 100644
  static char image_sources[2][128];
  static char notice[64];
  static const char *const report_names[] = {"METAR", "TAF", "ATIS", "ASOS", "AWOS"};
-@@ -216,6 +226,7 @@ static void handle_command(const command *cmd)
+@@ -77,9 +88,26 @@ static const char *const report_names[] = {"METAR", "TAF", "ATIS", "ASOS", "AWOS
+ static lv_obj_t *dialog, *first_field, *second_field, *dialog_status;
+ static flight_ui_action dialog_action;
+ 
++/* A binary signal coalesces redraws without taking a user command slot. */
++static void wake_display(void)
++{
++    if (display_wake) xSemaphoreGive(display_wake);
++}
++
+ static bool send_command(const command *value)
+ {
+-    return xQueueSend(commands, value, 0) == pdTRUE;
++    if (xQueueSend(commands, value, 0) != pdTRUE) return false;
++    wake_display();
++    return true;
++}
++
++static bool wait_for_display(command *value)
++{
++    if (!display_wake)
++        return xQueueReceive(commands, value, pdMS_TO_TICKS(500)) == pdTRUE;
++    /* Commands can outnumber signals. Never sleep with a queued command. */
++    xSemaphoreTake(display_wake, uxQueueMessagesWaiting(commands) ? 0 : pdMS_TO_TICKS(500));
++    return xQueueReceive(commands, value, 0) == pdTRUE;
+ }
+ 
+ static void close_dialog(lv_event_t *event)
+@@ -216,6 +244,7 @@ static void handle_command(const command *cmd)
      case FLIGHT_UI_RANGE:
          range_tenths_nm = cmd->value;
          next_map = 0;
@@ -99,7 +135,7 @@ index 8367a06..852d683 100644
          save_settings();
          break;
      case FLIGHT_UI_MODE:
-@@ -275,6 +286,7 @@ static void handle_command(const command *cmd)
+@@ -275,6 +304,7 @@ static void handle_command(const command *cmd)
          if (result == CORE_FIX_SETUP_DONE || result == CORE_FIX_RELOCATED) {
              next_map = next_nearest = 0;
              nearest[0] = 0;
@@ -107,7 +143,7 @@ index 8367a06..852d683 100644
          }
          if (home.needs_reload) core_loc_reload(&home);
          snprintf(notice, sizeof notice, "Home: %s", core_fix_result_name(result));
-@@ -289,26 +301,136 @@ static void handle_command(const command *cmd)
+@@ -289,26 +319,139 @@ static void handle_command(const command *cmd)
      }
  }
  
@@ -223,7 +259,8 @@ index 8367a06..852d683 100644
 +        if (xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
 +            flight_feed_fix current = traffic_fix;
 +            /* Identity, not a second read of the separate fields, decides publication. */
-+            if (result == FLIGHT_FEED_OK && flight_feed_fix_same(&req, &current)) {
++            bool current_request = flight_feed_fix_same(&req, &current);
++            if (result == FLIGHT_FEED_OK && current_request) {
 +                if (traffic_published_generation == req.generation &&
 +                    traffic_published_range == req.range_nm &&
 +                    !flight_traffic_accept_snapshot(&parsed, &traffic_published)) {
@@ -242,6 +279,8 @@ index 8367a06..852d683 100644
 +                         flight_provider_name(plan.provider), feed.last_status, (int)result);
 +            }
 +            xSemaphoreGive(traffic_lock);
++            if (result != FLIGHT_FEED_OK || current_request)
++                wake_display();
 +        }
 +    }
 +}
@@ -262,7 +301,7 @@ index 8367a06..852d683 100644
  }
  
  static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
-@@ -427,7 +549,12 @@ static void refresh_weather(int64_t monotonic, int64_t now)
+@@ -427,7 +570,12 @@ static void refresh_weather(int64_t monotonic, int64_t now)
  
  static void refresh_map(const flight_map *map, int64_t monotonic, bool can_download)
  {
@@ -276,7 +315,7 @@ index 8367a06..852d683 100644
      bool retry = false;
      for (unsigned i = 0; i < 2; ++i) {
          char key[64], url[512], path[112];
-@@ -470,7 +597,11 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
+@@ -470,7 +618,11 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
  {
      static flight_ui_track tracks[FLIGHT_UI_TRACKS];
      static char weather[FLIGHT_REPORT_CAPACITY + 240];
@@ -289,7 +328,7 @@ index 8367a06..852d683 100644
      char status[100];
      bool online = flight_wifi_online();
      if (map)
-@@ -483,16 +614,37 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
+@@ -483,16 +635,37 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
               notice[0] ? " | " : "", notice);
  
      unsigned count = 0;
@@ -337,7 +376,7 @@ index 8367a06..852d683 100644
              float east, north;
              if (!flight_map_project(map, a->latitude, a->longitude, &east, &north)) continue;
              tracks[count++] = (flight_ui_track){a->hex, a->callsign[0] ? a->callsign : a->hex, east, north};
-@@ -505,6 +657,13 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
+@@ -505,6 +678,13 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
                      snprintf(aircraft_status + used, sizeof aircraft_status - used,
                               "\n%s | %s", tracks[count - 1].label,
                               a->on_ground ? "On ground" : "Altitude unavailable");
@@ -351,7 +390,7 @@ index 8367a06..852d683 100644
              }
          }
      } else {
-@@ -540,7 +699,7 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
+@@ -540,7 +720,7 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
      }
      core_solar_result_t solar;
      bool timed = core_solar_for_home(&home, now, &solar);
@@ -360,7 +399,7 @@ index 8367a06..852d683 100644
      const char *lights = timed && photo_source && image_sources[1][0] ? image_sources[1] : NULL;
      flight_ui_view view = {
          .status = status, .location = location, .traffic = aircraft_status, .weather = weather,
-@@ -602,6 +761,17 @@ void app_main(void)
+@@ -602,12 +782,24 @@ void app_main(void)
                  for (size_t i = 0; i < sizeof supported / sizeof supported[0]; ++i)
                      if (saved_range == supported[i]) range_tenths_nm = saved_range;
              }
@@ -378,7 +417,14 @@ index 8367a06..852d683 100644
              theme = !!saved_theme;
              if (saved_ring_color < FLIGHT_RING_COLOR_COUNT) ring_color = saved_ring_color;
              photo = !!saved_photo;
-@@ -643,6 +813,10 @@ void app_main(void)
+         }
+     }
+     commands = xQueueCreate(16, sizeof(command));
++    display_wake = xSemaphoreCreateBinary();
+     /* Match the pinned 7B BSP defaults except for the LVGL task stack.
+      * SD-backed JPEG decoding nests FatFS calls inside the draw task. */
+     bsp_display_cfg_t cfg = {
+@@ -643,12 +835,16 @@ void app_main(void)
               range_tenths_nm / 10.0, photo ? "photo" : "radar", theme, ring_color);
      if (xTaskCreate(start_wifi, "flight_wifi", 6144, NULL, 4, NULL) != pdPASS)
          ESP_LOGW("flight", "Could not start Wi-Fi task");
@@ -389,7 +435,14 @@ index 8367a06..852d683 100644
  
      uint32_t last_generation = 0;
      unsigned last_range = 0;
-@@ -668,12 +842,21 @@ void app_main(void)
+     for (;;) {
+         command cmd;
+-        if (xQueueReceive(commands, &cmd, pdMS_TO_TICKS(500)) == pdTRUE)
++        if (wait_for_display(&cmd))
+             handle_command(&cmd);
+         uint32_t generation = 0;
+         flight_map map;
+@@ -668,12 +864,21 @@ void app_main(void)
              last_range = range_tenths_nm;
          }
          draw(located ? &map : NULL, generation, now);
