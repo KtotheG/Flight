@@ -220,6 +220,12 @@ The host test extracts the production function. Six hundred one-second radar cal
 
 `5a99df057671435883fff7ca2d591b78dcedbd1f` on `codex/track-touch-identity`, parent `128f534`. Cherry-picked here. A press records the marker. A redraw that hides the marker or puts a different ICAO in that slot clears the press, so the release does not select the new occupant. The same ICAO staying in the slot still selects. `flight_ui` is zeroed on create, so the press flag starts clear. SDL touch workflow passed locally with LVGL 9.3.0 and `SDL_VIDEODRIVER=dummy`: reassignment of `abcdef` to `123456` does not emit, disappearance does not emit, and a following redraw of the same aircraft selects `abcdef`. The committed test drives the center slot. The flag is per marker.
 
+## Stalled UTC still ages positions
+
+`2e13353a231efc63be3d3cfc85428feeef54d74a` on `721deaf`. Position age is `seen_pos` plus the greater of elapsed UTC and elapsed uptime since receipt. The two clocks are not added. An exact replay keeps the original monotonic receipt. A smaller later uptime sample does not rewind the elapsed high-water mark.
+
+With UTC held at the receipt second, aircraft `a1b2c3` (`seen_pos` 3.25 s, receipt at monotonic 100 ms) is still alert-eligible at monotonic 26850 ms (age 30.00 s) and is not eligible at 26851 ms (age 30.001 s). The 60 s removal boundary is the same one-millisecond step. Snapshot status becomes stale once uptime since receipt exceeds 120 s, including when UTC has only advanced one second. Host data tests passed locally with gcc and cJSON 1.7.19. The scheduler interval and the NVS quota blob are unchanged. The new fields are RAM only.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.
