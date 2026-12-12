@@ -190,6 +190,10 @@ Those tests ran in CI on `f8a99bb09e1938fe823eb72b6cc7161d86e007bc` (7/7 green):
 
 This paragraph was added after that run. The commit that contains it is documentation only.
 
+## Reboot retry floor
+
+Hold on `9be1a56` (https://github.com/KtotheG/Flight/pull/10#issuecomment-7645598269). Live deadlines stay exact. The saved cooldown is the truncated UTC completion plus the delay in whole seconds, plus one second. A 503 with `Retry-After: 60` that finishes at UTC S+999 ms is stored as S. Imported at S+2 s, 59000 ms remain, which covers the 58999 ms still required. The scheduling change is `1284f7130349e6dbb0e85f6007cff4ae5bf5bcd2` from `codex/reboot-retry-floor`, fast-forwarded onto this branch. Host data tests passed locally with gcc and cJSON 1.7.19, including `test_provider_retry_deadlines`.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.
