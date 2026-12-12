@@ -190,8 +190,21 @@ static void test(simulation *sim)
     click(800, 570);
     if (!flight_ui_rain_enabled(sim->ui)) exit(EXIT_FAILURE);
     sim->view.rain = &rain;
-    sim->view.rain_status = "Simulated precipitation | STALE";
+    sim->view.rain_status = "RainViewer.com | Radar 23:59 UTC | STALE | Blank may mean no coverage";
     flight_ui_render(sim->ui, &sim->view);
+    pump();
+    /* Keep the timestamp between map credit and the movable inspector. */
+    lv_obj_t *caption = lv_obj_get_child(root, -4);
+    lv_area_t bounds, credit;
+    lv_obj_get_coords(caption, &bounds);
+    lv_obj_get_coords(lv_obj_get_child(root, 2), &credit);
+    if (!lv_obj_is_visible(caption) || !lv_obj_check_type(caption, &lv_label_class) ||
+        strcmp(lv_label_get_text(caption), sim->view.rain_status) ||
+        bounds.y1 <= credit.y2 || bounds.y2 >= 112 || bounds.x2 >= 620) {
+        fprintf(stderr, "Radar caption outside safe strip y=%d..%d credit ends %d\n",
+                bounds.y1, bounds.y2, credit.y2);
+        exit(EXIT_FAILURE);
+    }
     if (lv_obj_has_flag(layer, LV_OBJ_FLAG_HIDDEN) || lv_image_get_src(layer) != &rain)
         exit(EXIT_FAILURE);
     click(800, 570);

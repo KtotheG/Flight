@@ -475,11 +475,11 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_set_style_bg_color(ui->controls, lv_color_hex(0x101b24), 0);
     lv_obj_set_style_bg_opa(ui->controls, LV_OPA_90, 0);
     ui->rain_button = button(ui->root, 732, 549, 146, "Rain off", rain_clicked, ui);
-    ui->rain_status = label(ui->root, 16, 452, 570, "");
+    ui->rain_status = label(ui->root, 16, 86, 570, "");
     lv_obj_set_style_bg_color(ui->rain_status, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(ui->rain_status, LV_OPA_90, 0);
     lv_obj_set_style_text_color(ui->rain_status, lv_color_white(), 0);
-    lv_obj_set_style_pad_all(ui->rain_status, 5, 0);
+    lv_obj_set_style_pad_all(ui->rain_status, 3, 0);
     visible(ui->rain_status, false);
     ui->keyboard = at(lv_keyboard_create(ui->root), 408, 353, 600, 223);
     lv_keyboard_set_mode(ui->keyboard, LV_KEYBOARD_MODE_TEXT_UPPER);

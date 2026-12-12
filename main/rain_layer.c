@@ -104,7 +104,7 @@ void rain_layer_update(flight_ui_view *view, bool enabled, const flight_map *map
     struct tm utc;
     if (!gmtime_r(&stamp, &utc)) return;
     snprintf(caption, sizeof caption,
-             "RainViewer.com | Precipitation %02d:%02d UTC%s\nRegional radar. Blank areas may lack coverage.",
+             "RainViewer.com | Radar %02d:%02d UTC%s | Blank may mean no coverage",
              utc.tm_hour, utc.tm_min, failed || !online || now - observed >= 900 ? " | STALE" : "");
     view->rain = &images[active];
     view->rain_status = caption;
