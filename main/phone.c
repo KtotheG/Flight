@@ -27,6 +27,9 @@ static esp_err_t send_page(httpd_req_t *request)
         "<button name=r value=400>40 NM</button><button name=r value=500>50 NM</button>"
         "<button name=r value=1000>100 NM</button>"
         "<p>Display</p><button name=m value=0>Radar</button><button name=m value=1>Photo</button>"
+        "<p>Radar background</p><button name=t value=0>Cool</button><button name=t value=1>Warm</button>"
+        "<p>Ring color</p><button name=c value=0>White</button><button name=c value=1>Cyan</button>"
+        "<button name=c value=2>Green</button><button name=c value=3>Amber</button>"
         "</form><form method=post><label>Airport ICAO <input name=s minlength=4 maxlength=4"
         " pattern='[A-Za-z]{4}' required></label><button>Lookup</button></form></html>";
     httpd_resp_set_type(request, "text/html; charset=utf-8");
@@ -58,6 +61,13 @@ static esp_err_t post_control(httpd_req_t *request)
             }
         } else if (body[0] == 'm' && (strcmp(value, "0") == 0 || strcmp(value, "1") == 0)) {
             accepted = enqueue(FLIGHT_UI_MODE, value[0] == '1', NULL);
+        } else if (body[0] == 't' && length == 3 && (value[0] == '0' || value[0] == '1')) {
+            accepted = enqueue(FLIGHT_UI_THEME, value[0] == '1', NULL);
+        } else if (body[0] == 'c' && length == 3 && value[0] >= '0' && value[0] <= '3') {
+            static const unsigned colors[] = {
+                FLIGHT_RING_WHITE, FLIGHT_RING_CYAN, FLIGHT_RING_GREEN, FLIGHT_RING_AMBER
+            };
+            accepted = enqueue(FLIGHT_UI_RING_COLOR, colors[value[0] - '0'], NULL);
         } else if (body[0] == 's') {
             char station[5];
             if (flight_icao_parse(value, station)) accepted = enqueue(FLIGHT_UI_STATION, 0, station);

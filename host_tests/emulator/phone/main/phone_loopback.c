@@ -85,9 +85,15 @@ void app_main(void)
     expect_command(FLIGHT_UI_RANGE, 50, "");
     request(loopback, "m=0", 303);
     expect_command(FLIGHT_UI_MODE, 0, "");
+    request(loopback, "t=1", 303);
+    expect_command(FLIGHT_UI_THEME, 1, "");
+    request(loopback, "c=3", 303);
+    expect_command(FLIGHT_UI_RING_COLOR, FLIGHT_RING_AMBER, "");
     request(loopback, "s=ktus", 303);
     expect_command(FLIGHT_UI_STATION, 0, "KTUS");
     request(loopback, "r=75", 400);
+    request(loopback, "c=4", 400);
+    request(loopback, "t=0&c=1", 400);
     assert(uxQueueMessagesWaiting(received) == 0);
     flight_phone_stop();
     assert(flight_phone_start(enqueue, advertised, sizeof advertised));

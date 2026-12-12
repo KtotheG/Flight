@@ -32,8 +32,8 @@ A new partition layout can make existing applications inaccessible.
    uses that saved location until you explicitly confirm a new one.
 6. For phone controls, connect to the same trusted Wi-Fi and tap **Phone**.
    Open the displayed address on the phone within five minutes. Tap **Phone**
-   again to close the session. Phone controls can change range, display mode
-   and airport lookup. Home confirmation stays on the touchscreen.
+   again to close the session. Phone controls can change range, display mode,
+   radar background, ring color and airport lookup. Home confirmation stays on the touchscreen.
 
 For future compatible updates, flash only the application at `0x10000`.
 The three-image procedure avoids writing the location-storage partition.
