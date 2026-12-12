@@ -1,0 +1,48 @@
+#include <assert.h>
+#include <stdbool.h>
+#include <stdio.h>
+
+static unsigned calls, weather;
+static bool nearest_due, image_due;
+static bool refresh_nearest(int saved, int tick, int now)
+{
+    assert(saved && tick == now);
+    if (!nearest_due) return false;
+    nearest_due = false;
+    ++calls;
+    return true;
+}
+static bool refresh_map(int *map, int tick, bool enabled)
+{
+    assert(map && tick >= 0);
+    if (!enabled || !image_due) return false;
+    ++calls;
+    return true; /* Persistently missing cache entry. */
+}
+static void refresh_weather(int tick, int now)
+{
+    assert(tick == now);
+    ++weather;
+    ++calls;
+}
+
+int main(void)
+{
+    for (unsigned mask = 0; mask < 32; ++mask) {
+        bool located = mask & 1, online = mask & 2, defer_image = mask & 4;
+        nearest_due = mask & 8;
+        image_due = mask & 16;
+        weather = 0;
+        int saved = 1, map = 0;
+        for (int monotonic = 0; monotonic < 6; ++monotonic) {
+            int now = monotonic;
+            calls = 0;
+            do {
+#include "dispatch.inc"
+            } while (0);
+            assert(calls == (unsigned)online);
+        }
+        assert(online ? weather >= 2 : weather == 0);
+    }
+    puts("Foreground dispatch passed 32 states over six draws each");
+}

@@ -40,7 +40,8 @@ int main(void)
     const core_geo_t home = {40.6, -73.8};
     response = "[{\"icaoId\":\"KJFK\",\"lat\":40.6,\"lon\":-73.8,"
                "\"obsTime\":19999,\"rawOb\":\"KJFK fixture\"}]";
-    refresh_nearest(home, 10, 20000);
+    assert(refresh_nearest(home, 10, 20000));
+    assert(!refresh_nearest(home, 11, 20001));
     refresh_weather(10, 20000);
     printf("Startup AWC requests: %u\n", requests);
     fflush(stdout);
@@ -62,7 +63,7 @@ int main(void)
     assert(requests == 5);
     weather_type = FLIGHT_TAF;
     refresh_weather(3612, 23602);
-    refresh_nearest(home, 3612, 23602);
+    assert(!refresh_nearest(home, 3612, 23602));
     assert(requests == 5);
     status = 204;
     refresh_weather(3613, 23603);

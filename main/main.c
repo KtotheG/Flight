@@ -70,7 +70,7 @@ static flight_report_type weather_type;
 static flight_weather reports[FLIGHT_REPORT_TYPES];
 static char catalog_station[5];
 static flight_report_type catalog_type = FLIGHT_REPORT_TYPES;
-static int64_t next_weather[FLIGHT_REPORT_TYPES], next_map;
+static int64_t next_weather[FLIGHT_REPORT_TYPES], next_map[2];
 static int64_t next_catalog, catalog_expires, relay_backoff;
 static SemaphoreHandle_t traffic_lock;
 static flight_traffic traffic_published;
@@ -242,7 +242,7 @@ static void handle_command(const command *cmd)
     switch (cmd->action) {
     case FLIGHT_UI_RANGE:
         range_nm = cmd->value;
-        next_map = 0;
+        next_map[0] = next_map[1] = 0;
         traffic_expedite_pending = true;
         save_settings();
         break;
@@ -301,7 +301,7 @@ static void handle_command(const command *cmd)
         core_fix_result_t result = home.have_home ? core_loc_relocate_explicit(&home, fix)
                                                   : core_loc_setup(&home, fix);
         if (result == CORE_FIX_SETUP_DONE || result == CORE_FIX_RELOCATED) {
-            next_map = next_nearest = 0;
+            next_map[0] = next_map[1] = next_nearest = 0;
             nearest[0] = 0;
             traffic_expedite_pending = true;
         }
@@ -469,9 +469,9 @@ static int awc_request(const char *url, char **body, size_t *length)
     return status;
 }
 
-static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
+static bool refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
 {
-    if (monotonic < next_nearest || monotonic < awc_backoff) return;
+    if (monotonic < next_nearest || monotonic < awc_backoff) return false;
     next_nearest = monotonic + 900;
     double width = fmin(8.0, 1.25 / cos(saved.lat * 0.017453292519943295));
     char url[170];
@@ -491,6 +491,7 @@ static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
         nearest[0] = 0;
     }
     free(body);
+    return true;
 }
 
 static void refresh_awc(flight_report_type index, const char *active_station,
@@ -560,6 +561,7 @@ static void refresh_surface(flight_report_type type, const char *icao,
             catalog_expires = monotonic + 7 * 86400;
         }
         free(body);
+        return; /* Let the display run before requesting the station report. */
     }
     if (catalog_type != type || strcmp(catalog_station, icao) != 0 ||
         monotonic >= catalog_expires) return;
@@ -590,15 +592,15 @@ static void refresh_weather(int64_t monotonic, int64_t now)
     else refresh_surface(weather_type, icao, monotonic, now);
 }
 
-static void refresh_map(const flight_map *map, int64_t monotonic, bool can_download)
+static bool refresh_map(const flight_map *map, int64_t monotonic, bool can_download)
 {
     /* Both cached layers are hidden in radar mode. Avoid blocking the
        foreground aircraft draw loop on unused SD and HTTPS operations. */
     if (!photo || !sd_ready) {
         memset(image_sources, 0, sizeof image_sources);
-        return;
+        return false;
     }
-    bool retry = false;
+    bool requested = false;
     for (unsigned i = 0; i < 2; ++i) {
         char key[64], url[512], path[112];
         /* Range and location changes clear both sources before refresh. */
@@ -626,14 +628,15 @@ static void refresh_map(const flight_map *map, int64_t monotonic, bool can_downl
                 modified[i] = info.st_mtime;
             }
         }
-        if (!exists && can_download && monotonic >= next_map) {
+        if (!exists && can_download && !requested && monotonic >= next_map[i]) {
+            requested = true;
             exists = flight_https_image(url, path, png);
             sizes[i] = -1;
-            retry |= !exists;
+            if (!exists) next_map[i] = monotonic + IMG_RETRY_INTERVAL;
         }
         if (exists) snprintf(image_sources[i], sizeof image_sources[i], "S:%s", path);
     }
-    if (retry) next_map = monotonic + IMG_RETRY_INTERVAL;
+    return requested;
 }
 
 static void draw(const flight_map *map, uint32_t generation, int64_t now)
@@ -855,6 +858,7 @@ void app_main(void)
 
     uint32_t last_generation = 0;
     unsigned last_range = 0;
+    bool defer_image = false;
     for (;;) {
         command cmd;
         if (wait_for_display(&cmd))
@@ -891,10 +895,10 @@ void app_main(void)
             if (expedite) traffic_fix.expedite = true;
             xSemaphoreGive(traffic_lock);
         }
-        if (located) refresh_map(&map, monotonic, online);
-        if (online) {
-            if (located) refresh_nearest(saved, monotonic, now);
-            refresh_weather(monotonic, now);
-        }
+        /* At most one foreground HTTPS exchange between draws. Alternate
+           image attempts with weather opportunities even on a faulty SD. */
+        if (located && online && refresh_nearest(saved, monotonic, now)) continue;
+        defer_image = located && refresh_map(&map, monotonic, online && !defer_image);
+        if (online && !defer_image) refresh_weather(monotonic, now);
     }
 }

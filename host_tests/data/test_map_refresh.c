@@ -11,7 +11,7 @@
 #define CACHE_DIR "/flight"
 #define IMG_RETRY_INTERVAL 300
 static bool photo, sd_ready, cached;
-static int64_t next_map;
+static int64_t next_map[2];
 static char image_sources[2][128];
 static unsigned requests, lookups, inspections;
 
@@ -50,15 +50,16 @@ int main(void)
     for (int i = 1; i <= 600; ++i) refresh_map(&map, i, true);
     printf("Radar view: %u lookups, %u requests\n", lookups, requests);
     fflush(stdout);
-    assert(!lookups && !requests && !next_map);
+    assert(!lookups && !requests && !next_map[0] && !next_map[1]);
     photo = true;
-    refresh_map(&map, 601, true);
-    assert(requests == 2 && next_map == 901);
+    assert(refresh_map(&map, 601, true));
+    assert(requests == 1 && next_map[0] == 901 && !next_map[1]);
     photo = false;
-    refresh_map(&map, 602, true);
+    assert(!refresh_map(&map, 602, true));
     photo = true;
-    refresh_map(&map, 603, true);
-    assert(requests == 2 && next_map == 901);
+    assert(refresh_map(&map, 603, true));
+    assert(requests == 2 && next_map[0] == 901 && next_map[1] == 903);
+    assert(!refresh_map(&map, 604, true));
     cached = true;
     refresh_map(&map, 604, false);
     assert(inspections == 2 && image_sources[0][0] && image_sources[1][0]);
@@ -68,5 +69,12 @@ int main(void)
     photo = true;
     refresh_map(&map, 606, false);
     assert(requests == 2 && inspections == 4 && image_sources[0][0] && image_sources[1][0]);
+    cached = false;
+    assert(!refresh_map(&map, 900, true));
+    assert(refresh_map(&map, 901, true));
+    assert(requests == 3 && next_map[0] == 1201 && next_map[1] == 903);
+    assert(!refresh_map(&map, 902, true));
+    assert(refresh_map(&map, 903, true));
+    assert(requests == 4 && next_map[1] == 1203);
     puts("Photo cache revalidation, offline reuse and retry deadline passed");
 }
