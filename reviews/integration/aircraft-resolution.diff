@@ -1,11 +1,3 @@
-diff --git a/components/flight_data/CMakeLists.txt b/components/flight_data/CMakeLists.txt
-index 8dc8941..0f74957 100644
---- a/components/flight_data/CMakeLists.txt
-+++ b/components/flight_data/CMakeLists.txt
-@@ -1 +1,2 @@
--idf_component_register(SRCS "flight_data.c" "flight_map.c" "flight_cache.c" INCLUDE_DIRS "include" PRIV_REQUIRES json)
-+idf_component_register(SRCS "flight_data.c" "flight_map.c" "flight_cache.c" "flight_feed.c" "flight_http_headers.c"
-+                       INCLUDE_DIRS "include" PRIV_REQUIRES json)
 diff --git a/components/flight_data/flight_map.c b/components/flight_data/flight_map.c
 index 9d318ab..4f366ee 100644
 --- a/components/flight_data/flight_map.c
@@ -19,22 +11,6 @@ index 9d318ab..4f366ee 100644
      double latitude = map->latitude_e6 * RAD / 1e6;
      double south = atan(sinh((map->center_y - map->half_height) / WORLD_RADIUS));
      double north = atan(sinh((map->center_y + map->half_height) / WORLD_RADIUS));
-diff --git a/host_tests/data/run_tests.sh b/host_tests/data/run_tests.sh
-index ace86d2..e0070e8 100644
---- a/host_tests/data/run_tests.sh
-+++ b/host_tests/data/run_tests.sh
-@@ -19,3 +19,11 @@ trap 'rm -f "$out" "$out2"' EXIT
-     -fno-sanitize-recover=all -Icomponents/flight_data/include \
-     components/flight_data/flight_cache.c host_tests/data/test_cache.c -o "$out"
- "$out"
-+out3=$(mktemp)
-+trap 'rm -f "$out" "$out2" "$out3"' EXIT
-+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
-+    -fno-sanitize-recover=all -Icomponents/flight_data/include -I"$CJSON_DIR" \
-+    components/flight_data/flight_data.c components/flight_data/flight_feed.c components/flight_data/flight_map.c \
-+    components/flight_data/flight_http_headers.c "$CJSON_DIR/cJSON.c" \
-+    host_tests/data/test_aircraft_pipeline.c -lm -o "$out3"
-+"$out3"
 diff --git a/host_tests/data/test_data.c b/host_tests/data/test_data.c
 index 517a290..6982c7f 100644
 --- a/host_tests/data/test_data.c
@@ -414,41 +390,3 @@ index 8367a06..04ce432 100644
              refresh_weather(monotonic, now);
          }
      }
-diff --git a/host_tests/data/test_aircraft_pipeline.c b/host_tests/data/test_aircraft_pipeline.c
-index 51b8820..90ffb6b 100644
---- a/host_tests/data/test_aircraft_pipeline.c
-+++ b/host_tests/data/test_aircraft_pipeline.c
-@@ -1,5 +1,6 @@
- #include "flight_data.h"
- #include "flight_feed.h"
-+#include "flight_map.h"
- #include "flight_http_headers.h"
- 
- #include <assert.h>
-@@ -716,9 +717,23 @@ static void test_tenths_selection_uses_whole_nm_query(void)
-     flight_feed_fix latest;
-     char url_radius[16];
-     memset(&captured, 0, sizeof captured);
--    /* 500 is 50.0 NM on the tenths branch. Identity keeps 500. */
--    flight_feed_fix_publish(&captured, 33448400, -112074000, 3, 500, true, true);
--    captured.query_nm = flight_feed_query_radius_nm(100);
-+    /* Use real map geometry. Preserve raw tenths in the captured identity. */
-+    flight_map map;
-+    static const unsigned raw[] = {25, 1000, 500};
-+    static const unsigned expected[] = {5, 200, 100};
-+    for (size_t i = 0; i < sizeof raw / sizeof raw[0]; ++i) {
-+        assert(flight_map_init(&map, 33448400, -112074000, raw[i]));
-+        flight_feed_fix_publish(&captured, map.latitude_e6, map.longitude_e6, 3, raw[i], true, true);
-+        captured.query_nm = flight_feed_query_radius_nm(flight_map_traffic_radius_nm(&map));
-+        assert(captured.range_nm == raw[i] && captured.query_nm == expected[i]);
-+        flight_feed_init(&feed);
-+        flight_feed_begin(&feed, 0, DEVICE_NOW, captured.lat_e6 / 1e6, captured.lon_e6 / 1e6,
-+                          captured.query_nm, &plan);
-+        snprintf(url_radius, sizeof url_radius, "/dist/%u", expected[i]);
-+        assert(plan.action == FLIGHT_FEED_PLAN_FETCH);
-+        assert(strlen(plan.url) >= strlen(url_radius));
-+        assert(!strcmp(plan.url + strlen(plan.url) - strlen(url_radius), url_radius));
-+    }
-     assert(captured.range_nm == 500);
-     assert(captured.query_nm == 100);
-     assert(flight_feed_query_radius_nm(500) == 250);

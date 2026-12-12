@@ -154,23 +154,24 @@ aircraft, cache, phone, lost-IP callback, SDL and installer tests passed. This i
 one build per profile, no clean repeatability result for this delta, live network
 or physical acceptance. No changes to workflows or integration.
 
-### Source conflict resolution for the chief
+### Updated conflict resolution after #10 incorporated 128f534
 
 [Source resolution candidate](aircraft-resolution.diff), SHA256
-3f0158dcb0056b14847ed5e1c3a13793ad2cb834aa5b5860092d9c563cfdfaab,
-is a partial resolution for #12 08f6cfffdf45110bd056c05ef08d4a91821a8d1b
-and #10 4e4d6bbc8440a4734f577e1f655ede32e1b4a8a3 only. Recheck actual
-landing files before applying. The patch assumes the automatic combination
-with the following seven conflicted paths initially taken from #12.
+93966957a6896374af7b11549b8ff6134229123042e47f219be251dff2dc5df1,
+supersedes the seven-file case recorded at 114824c. Use only for #12
+08f6cfffdf45110bd056c05ef08d4a91821a8d1b and #10
+5808b30b63a9ecbe790a825881e987949f7f9a73. Recheck actual landing files.
+Start with the automatic combination and the following four conflicted files
+initially taken from #12.
 
-- components/flight_data/CMakeLists.txt, flight_map.c and include/flight_map.h
-- host_tests/data/run_tests.sh and test_data.c
-- main/main.c and sdkconfig.rev3
+- components/flight_data/flight_map.c and components/flight_data/include/flight_map.h
+- host_tests/data/test_data.c and main/main.c
 
-Keep test_aircraft_pipeline.c from #10 before applying. The header and rev3
-defaults stay at #12, retaining tenths and the ECC workaround. The other five
-conflicts and the geometry test are covered by the patch. The host data suite
-passed after git apply --check and git apply on an isolated export. Components,
-main/main.c and host data files matched the combined preview byte for byte.
-The latter preview separately includes #11 lost-IP handling. Preserve both
-CI suites and rerun review and CI on the actual reconciled commit.
+The header stays at #12. The patch reconciles the other three. It applied
+to an isolated export and the data, aircraft, ICAO and cache tests passed.
+The production main.c and flight_data sources matched the dual-profile
+preview. The preview separately includes #11, a different source listing
+order, and the expanded map geometry test. It is not the actual merge.
+The exact new #10 head passed local core, data, aircraft, cache, phone and
+LVGL SDL pointer tests. Require independent review and CI on the eventual
+reconciled head.
