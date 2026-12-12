@@ -33,6 +33,8 @@ typedef struct {
     const char *map_status;
     const void *photo;
     const void *lights;
+    const void *rain;
+    const char *rain_status;
     lv_opa_t darkness;
     lv_opa_t lights_opacity;
     const flight_ui_track *tracks;
@@ -56,6 +58,7 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view);
 /* Range values use tenths of a nautical mile (25 means 2.5 NM). */
 void flight_ui_restore(flight_ui *ui, unsigned range_tenths_nm, bool photo_mode, unsigned theme);
 void flight_ui_set_ring_color(flight_ui *ui, unsigned color);
+bool flight_ui_rain_enabled(const flight_ui *ui);
 void flight_ui_destroy(flight_ui *ui);
 
 #endif

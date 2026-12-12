@@ -43,6 +43,8 @@ struct flight_ui {
     void *context;
     lv_obj_t *root;
     lv_obj_t *map;
+    lv_obj_t *rain, *rain_status, *rain_button;
+    unsigned rain_level;
     lv_obj_t *photo;
     lv_obj_t *darkness;
     lv_obj_t *lights;
@@ -216,6 +218,7 @@ static void mode_clicked(lv_event_t *event)
 
 static void show_controls(flight_ui *ui, bool show)
 {
+    visible(ui->rain_button, show);
     visible(ui->header, show);
     visible(ui->toolbar, show);
     visible(ui->weather_panel, show);
@@ -349,6 +352,24 @@ static void track_clicked(lv_event_t *event)
     }
 }
 
+bool flight_ui_rain_enabled(const flight_ui *ui)
+{
+    return ui && ui->rain_level;
+}
+
+static void rain_clicked(lv_event_t *e)
+{
+    flight_ui *ui = lv_event_get_user_data(e);
+    ui->rain_level = (ui->rain_level + 1) % 3;
+    lv_label_set_text(lv_obj_get_child(ui->rain_button, 0),
+                      !ui->rain_level ? "Rain off" : ui->rain_level == 1 ? "Rain 45%" : "Rain 75%");
+    lv_obj_set_style_image_opa(ui->rain, ui->rain_level == 1 ? 115 : 191, 0);
+    if (!ui->rain_level) {
+        visible(ui->rain, false);
+        visible(ui->rain_status, false);
+    }
+}
+
 flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void *context)
 {
     static const char *tab_map[] = {"METAR", "TAF", "ATIS", "ASOS", "AWOS", ""};
@@ -371,6 +392,9 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_set_style_radius(ui->darkness, 0, 0);
     lv_obj_set_style_bg_color(ui->darkness, lv_color_black(), 0);
     lv_obj_move_foreground(ui->lights);
+    ui->rain = lv_image_create(ui->map);
+    lv_obj_remove_flag(ui->rain, LV_OBJ_FLAG_CLICKABLE);
+    visible(ui->rain, false);
     for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i) {
         int diameter = FLIGHT_UI_HEIGHT * (i + 1) / 3;
         ui->rings[i] = panel(ui->map, (FLIGHT_UI_WIDTH - diameter) / 2,
@@ -444,6 +468,13 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     ui->controls = button(ui->root, 892, 549, 116, "Controls", controls_clicked, ui);
     lv_obj_set_style_bg_color(ui->controls, lv_color_hex(0x101b24), 0);
     lv_obj_set_style_bg_opa(ui->controls, LV_OPA_90, 0);
+    ui->rain_button = button(ui->root, 732, 549, 146, "Rain off", rain_clicked, ui);
+    ui->rain_status = label(ui->root, 16, 452, 570, "");
+    lv_obj_set_style_bg_color(ui->rain_status, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(ui->rain_status, LV_OPA_90, 0);
+    lv_obj_set_style_text_color(ui->rain_status, lv_color_white(), 0);
+    lv_obj_set_style_pad_all(ui->rain_status, 5, 0);
+    visible(ui->rain_status, false);
     ui->keyboard = at(lv_keyboard_create(ui->root), 408, 353, 600, 223);
     lv_keyboard_set_mode(ui->keyboard, LV_KEYBOARD_MODE_TEXT_UPPER);
     lv_keyboard_set_textarea(ui->keyboard, ui->station);
@@ -530,6 +561,13 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         lv_obj_update_layout(ui->weather);
         lv_obj_readjust_scroll(lv_obj_get_parent(ui->weather), LV_ANIM_OFF);
     }
+    bool rain = ui->rain_level && view->rain && view->rain_status;
+    if (rain && lv_image_get_src(ui->rain) != view->rain)
+        lv_image_set_src(ui->rain, view->rain);
+    visible(ui->rain, rain);
+    visible(ui->rain_status, ui->rain_level != 0);
+    if (ui->rain_level)
+        lv_label_set_text(ui->rain_status, view->rain_status ? view->rain_status : "Precipitation unavailable");
     update_source(ui->photo, view->photo, false);
     const char *map_status = view->map_status ? view->map_status : "Photo unavailable";
     if (view->photo && !lv_image_get_src(ui->photo)) map_status = "Full-resolution photo unavailable";

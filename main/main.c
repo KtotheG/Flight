@@ -9,6 +9,9 @@
 #include "flight_map.h"
 #include "flight_cache.h"
 #include "flight_ui.h"
+#include "rain_layer.h"
+#include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -760,6 +763,8 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     if (bsp_display_lock(100)) {
         flight_ui_restore(ui, range_tenths_nm, photo, theme);
         flight_ui_set_ring_color(ui, ring_color);
+        rain_layer_update(&view, flight_ui_rain_enabled(ui), map, generation, now,
+                          online && now >= CORE_SOLAR_MIN_SYNCED_UTC);
         flight_ui_render(ui, &view);
         bsp_display_unlock();
         return true;
@@ -776,8 +781,16 @@ static void start_wifi(void *arg)
     vTaskDelete(NULL);
 }
 
+/* Keep transient JSON trees out of internal RAM needed by TLS and Wi-Fi. */
+static void *json_alloc(size_t bytes)
+{
+    return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
 void app_main(void)
 {
+    cJSON_Hooks hooks = {.malloc_fn = json_alloc, .free_fn = free};
+    cJSON_InitHooks(&hooks);
     if (nvs_flash_init() == ESP_OK) {
         if (core_loc_nvs_open(&storage) == ESP_OK)
             core_loc_init(&home, core_loc_nvs_ops(&storage));
