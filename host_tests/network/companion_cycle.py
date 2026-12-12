@@ -21,7 +21,9 @@ def main():
     for name in ("build", "c6_flash", "c6_elf", "output"):
         args.add_argument(name, type=Path)
     args.add_argument("--seconds", type=int, choices=[5,41,90], default=5)
+    args.add_argument("--repeat", action="store_true", help="Interrupt again after reassociation")
     a = args.parse_args()
+    expected = 3 if a.repeat else 2
     a.output.mkdir(parents=True, exist_ok=False)
     c6log = a.output / "radio.log"
     p4log = a.output / "application.log"
@@ -62,6 +64,17 @@ def main():
             time.sleep(a.seconds)
             control(port, "en high")
             print("C6 held low for %.3fs" % (time.monotonic() - start), flush=True)
+            if a.repeat:
+                deadline = time.monotonic() + 230
+                while c6log.read_bytes().count(b"Sta mode connected") < 2:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("No second association to interrupt")
+                    time.sleep(1)
+                time.sleep(14)
+                control(port, "en low")
+                time.sleep(5)
+                control(port, "en high")
+                print("Second fault injected", flush=True)
             if host.wait(timeout=400):
                 raise RuntimeError("Application boot checks failed")
         finally:
@@ -74,14 +87,14 @@ def main():
                 slave.kill()
                 slave.wait()
     boots = p4log.read_text(errors="replace").split("Repeated local C6 timeouts, restarting to restore SDIO")
-    if len(boots) != 2:
-        raise RuntimeError("Expected one controlled restart")
+    if len(boots) != expected:
+        raise RuntimeError(f"Expected {expected - 1} controlled restarts")
     for boot in boots:
         for marker in ("UI ready, home=READY", "range=2.5 NM, mode=photo, theme=1, ring=3", "sta ip:"):
             if marker not in boot:
                 raise RuntimeError("Missing pre- or post-fault evidence for " + marker)
-    if c6log.read_bytes().count(b"Sta mode connected") < 2:
-        raise RuntimeError("Missing second C6 association")
+    if c6log.read_bytes().count(b"Sta mode connected") < expected:
+        raise RuntimeError("Missing expected C6 association")
     print("PASS: saved UI, home, association and DHCP before and after companion restart")
 
 if __name__ == "__main__":

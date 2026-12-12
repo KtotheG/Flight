@@ -190,6 +190,25 @@ static void test(simulation *sim)
     click(800, 570);
     if (flight_ui_rain_enabled(sim->ui) || !lv_obj_has_flag(rain_layer, LV_OBJ_FLAG_HIDDEN))
         exit(EXIT_FAILURE);
+    if (getenv("FLIGHT_RAIN_SOAK")) {
+        for (unsigned cycle = 0; cycle < 1000; ++cycle) {
+            click(800, 570);
+            sim->view.rain = &rain;
+            sim->view.rain_status = "Synthetic precipitation";
+            flight_ui_render(sim->ui, &sim->view);
+            pump();
+            if (lv_obj_has_flag(rain_layer, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+            click(800, 570);
+            sim->view.rain = NULL;
+            sim->view.rain_status = "Unavailable";
+            flight_ui_render(sim->ui, &sim->view);
+            pump();
+            if (!lv_obj_has_flag(rain_layer, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+            click(800, 570);
+            if (flight_ui_rain_enabled(sim->ui)) exit(EXIT_FAILURE);
+        }
+        puts("PASS: 1000 precipitation cycles on one LVGL instance");
+    }
     sim->view.rain = NULL;
     sim->view.rain_status = NULL;
     click(85, 570);

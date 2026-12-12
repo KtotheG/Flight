@@ -799,6 +799,7 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
 #ifdef FLIGHT_COMPANION_TRIAL
 /* A software reset reacquires the SDIO link and restores persisted settings.
  * Keep the lock across soft resets, without periodic flash writes. */
+#define FIRST_RESTART 0x43564c41u
 #define RECOVERY_LOCK 0x43564c4bu
 static RTC_NOINIT_ATTR uint32_t recovery_lock;
 static atomic_bool restart_requested;
@@ -815,7 +816,7 @@ static void monitor_companion(void)
         bool timeout = result == ESP_FAIL && ended - started >= 4900000;
         bool reply = result == ESP_OK && version.major1 != 0;
         bool restart = flight_companion_sample(&state, ended / 1000, reply, timeout);
-        if (!state.locked) recovery_lock = 0;
+        if (state.healthy_since_ms && ended / 1000 - state.healthy_since_ms >= 600000) recovery_lock = 0;
         if (restart) {
             ESP_LOGW("resetprobe", "slave_reset rc=%d", (int)esp_hosted_slave_reset());
             vTaskDelay(pdMS_TO_TICKS(2000));
@@ -933,7 +934,7 @@ void app_main(void)
 #ifdef FLIGHT_COMPANION_TRIAL
         /* Restart only between commands and synchronous SD/cache writes. */
         if (atomic_load(&restart_requested)) {
-            recovery_lock = RECOVERY_LOCK;
+            recovery_lock = recovery_lock == FIRST_RESTART ? RECOVERY_LOCK : FIRST_RESTART;
             ESP_LOGW("flight", "Repeated local C6 timeouts, restarting to restore SDIO");
             esp_restart();
         }
