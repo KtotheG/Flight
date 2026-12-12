@@ -11,7 +11,8 @@
 typedef struct {
     int32_t latitude_e6;
     int32_t longitude_e6;
-    unsigned radius_nm;
+    /* Radius in tenths of a nautical mile (25 means 2.5 NM). */
+    unsigned radius_tenths_nm;
     double center_x;
     double center_y;
     double half_height;
@@ -20,7 +21,7 @@ typedef struct {
 typedef enum { FLIGHT_AERIAL, FLIGHT_NIGHT_LIGHTS } flight_map_layer;
 
 bool flight_map_init(flight_map *map, int32_t latitude_e6, int32_t longitude_e6,
-                     unsigned radius_nm);
+                     unsigned radius_tenths_nm);
 bool flight_map_project(const flight_map *map, double lat, double lon,
                         float *east, float *north);
 bool flight_map_url(const flight_map *map, flight_map_layer layer, char *out, size_t size);

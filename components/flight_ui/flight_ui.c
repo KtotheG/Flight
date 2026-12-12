@@ -1,6 +1,7 @@
 #include "flight_ui.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 enum {
@@ -11,7 +12,14 @@ enum {
     RING_WIDTH = 3
 };
 
-static const unsigned ranges[] = {10, 25, 50, 100};
+/* Values are tenths of an NM, matching FLIGHT_UI_RANGE. */
+static const unsigned ranges[] = {10, 25, 50, 100, 250, 300, 400, 500, 1000};
+
+static void format_range(char *out, size_t size, unsigned tenths)
+{
+    if (tenths % 10) snprintf(out, size, "%u.%u NM radius", tenths / 10, tenths % 10);
+    else snprintf(out, size, "%u NM radius", tenths / 10);
+}
 
 static const struct {
     const char *name;
@@ -190,7 +198,9 @@ static void range_clicked(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
     ui->range_index = (ui->range_index + 1) % (sizeof ranges / sizeof *ranges);
-    lv_label_set_text_fmt(ui->range_label, "%u NM radius", ranges[ui->range_index]);
+    char text[24];
+    format_range(text, sizeof text, ranges[ui->range_index]);
+    lv_label_set_text(ui->range_label, text);
     emit(ui, FLIGHT_UI_RANGE, ranges[ui->range_index], NULL);
 }
 
@@ -337,7 +347,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     if (!ui) return NULL;
     ui->dispatch = dispatch;
     ui->context = context;
-    ui->range_index = 1;
+    ui->range_index = 4;
     ui->root = panel(screen, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
     lv_obj_set_style_bg_color(ui->root, lv_color_hex(0xe8eef0), 0);
 
@@ -541,14 +551,16 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     }
 }
 
-void flight_ui_restore(flight_ui *ui, unsigned range_nm, bool photo_mode, unsigned theme)
+void flight_ui_restore(flight_ui *ui, unsigned range_tenths_nm, bool photo_mode, unsigned theme)
 {
     for (size_t i = 0; i < sizeof ranges / sizeof *ranges; ++i) {
-        if (ranges[i] == range_nm) ui->range_index = i;
+        if (ranges[i] == range_tenths_nm) ui->range_index = i;
     }
     ui->photo_mode = photo_mode;
     ui->theme = !!theme;
-    lv_label_set_text_fmt(ui->range_label, "%u NM radius", ranges[ui->range_index]);
+    char text[24];
+    format_range(text, sizeof text, ranges[ui->range_index]);
+    lv_label_set_text(ui->range_label, text);
     lv_label_set_text(ui->mode_label, photo_mode ? "Photo" : "Radar");
     lv_obj_set_style_bg_color(ui->map, lv_color_hex(ui->theme ? 0x241b14 : 0x0b1e24), 0);
     apply_mode(ui);
