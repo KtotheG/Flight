@@ -1,0 +1,85 @@
+Local rehearsal only, tree eb0aeec038df2e26a260a528df77f97b693fea0c. Based on integrated c7953c7 plus #27 5083905 #28 2b6c2d2 #29 fdd5ae9 #32 5f2ca2d #33 368175c. Combined profile CRC, manifest and 18 single-bit rejection controls each passed. No physical acceptance.
+Building rev3
+Sat Dec 12 23:02:41 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+018ee7c4a18f11708b80c6d4b1394762669ac03ca960e8de503a56c0d835d92c  build/airspace_personal.bin
+c8f3c718c066eb042659bdce4318876ddeeb485c12628c02111b6d67233a6b4b  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 23:06:10 UTC 2026
+Building early
+Sat Dec 12 23:06:10 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+51b86a0cebade10c3fe3bc148ad51de664f6d7b6f8adb421d9e4914402476027  build/airspace_personal.bin
+f7180a2116e458147bec836bb583b26ca05705b55c569f080279a3b9d356a224  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed
+early passed
+Sat Dec 12 23:09:34 UTC 2026
+Separate UI probe, identical application tree without #32 mechanical changes
+Sat Dec 12 23:03:18 UTC 2026
+be0442dda75822a3203b576fbf80d6e61270d06a
+09741a35ffe5e78ca33193e5e49e9edaf6c8287e
+SDL dummy 1024x600, stock fixture. ASan+UBSan added to probe, production UI and projection code; prebuilt LVGL and SDL libraries excluded. Simulates production main.c clear of selected_id separately after projection and hidden-detail check. Not a physical, network or production app_main execution.
+SDL pointer workflow passed: range, mode, theme, track details, scroll, expiry, switch, close, five weather tabs, report scrolling, full-screen map, controls toggle, ICAO keyboard, relocation confirmation/cancel, offline view, and ring colors
+card x=620 credit y=47..80 radar y=86..107 source y=436..483
+card x=16 credit y=47..80 radar y=86..107 source y=436..483
+offscreen projection east=-5.1278 north=0.0000
+PASS hidden controls, off-screen and normalized return, explicit reselection
+SDL pointer workflow passed: range, mode, theme, track details, scroll, expiry, switch, close, five weather tabs, report scrolling, full-screen map, controls toggle, ICAO keyboard, relocation confirmation/cancel, offline view, and ring colors
+Source evidence
+695:            if (!strcmp(selected, a->hex) && flight_ui_in_view(east, north, photo))
+734:    if (!detail[0]) selected[0] = 0;
+Probe added after line 470 in host_tests/ui/simulator.c
+    click(800, 570);
+    sim->view.rain = &rain;
+    sim->view.rain_status = "RainViewer.com | Radar 23:59 UTC | STALE | Blank may mean no coverage";
+    sim->view.map_status = FLIGHT_PHOTO_CREDIT " | NASA VIIRS";
+    flight_ui_restore(sim->ui,250,true,0);
+    flight_ui_render(sim->ui,&sim->view); pump();
+    lv_obj_t *source65 = lv_obj_get_child(card,3);
+    for(int i=0;i<2;i++) {
+        sim->tracks[1].east=i?0.8f:-0.8f;
+        flight_ui_render(sim->ui,&sim->view); pump();
+        lv_area_t src65,card65;
+        lv_obj_get_coords(card,&card65);
+        lv_obj_get_coords(caption,&bounds);
+        lv_obj_get_coords(source65,&src65);
+        lv_obj_get_coords(lv_obj_get_child(root,2),&credit);
+        printf("card x=%d credit y=%d..%d radar y=%d..%d source y=%d..%d\n",card65.x1,credit.y1,credit.y2,bounds.y1,bounds.y2,src65.y1,src65.y2);
+        if(!lv_obj_is_visible(source65)||!lv_obj_is_visible(caption)||!lv_obj_is_visible(layer)||credit.y2>=bounds.y1||bounds.y2>=card65.y1) exit(65);
+    }
+    click(950,570);pump();
+    if(lv_obj_is_visible(source65)||!lv_obj_is_visible(caption))exit(66);
+    click(950,570);pump();
+    if(!lv_obj_is_visible(source65)||!lv_obj_is_visible(caption))exit(67);
+    project_fixture(sim,25);
+    printf("offscreen projection east=%.4f north=%.4f\n",sim->tracks[1].east,sim->tracks[1].north);
+    if(flight_ui_in_view(sim->tracks[1].east,sim->tracks[1].north,true))exit(68);
+    flight_ui_restore(sim->ui,25,true,0);
+    flight_ui_render(sim->ui,&sim->view);pump();
+    expect_detail(root,NULL);
+    if(lv_obj_is_visible(west_marker))exit(69);
+    sim->selected_id[0]=0; /* main.c draw clears selected when no in-view detail */
+    project_fixture(sim,250);
+    flight_ui_restore(sim->ui,250,true,0);
+    flight_ui_render(sim->ui,&sim->view);pump();
+    expect_detail(root,NULL);
+    if(!lv_obj_is_visible(west_marker))exit(70);
+    click(512-west_25,300);pump();expect_detail(root,sim->view.detail);
+    events_before++;
+    puts("PASS hidden controls, off-screen and normalized return, explicit reselection");
+set -e
+cc -fsanitize=address,undefined -fno-sanitize-recover=all -std=gnu11 -Wall -Wextra -Werror -DLV_CONF_INCLUDE_SIMPLE -DLV_KCONFIG_IGNORE -DLV_LVGL_H_INCLUDE_SIMPLE -Icomponents/flight_ui/include -Icomponents/flight_data/include -I/workspace/flight-tools/sdl/include/SDL2 -isystem /workspace/flight-tools/lvgl -isystem host_tests/ui -isystem ../detail-ui/lvgl /tmp/probe65.c components/flight_ui/flight_ui.c components/flight_data/flight_map.c -Wl,-rpath,/workspace/flight-tools/sdl/lib ../detail-ui/lvgl/lib/liblvgl.a /workspace/flight-tools/sdl/lib/libSDL2.so -lm -o ../probe65
+SDL_VIDEODRIVER=dummy ../probe65 --test
