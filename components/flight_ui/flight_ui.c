@@ -369,6 +369,8 @@ static void rain_clicked(lv_event_t *e)
                       !ui->rain_level ? "Rain off" : ui->rain_level == 1 ? "Rain 45%" : "Rain 75%");
     lv_obj_set_style_image_opa(ui->rain, ui->rain_level == 1 ? 115 : 191, 0);
     if (!ui->rain_level) {
+        /* The next idle disabled update can release the canvases. */
+        lv_image_set_src(ui->rain, NULL);
         visible(ui->rain, false);
         visible(ui->rain_status, false);
     }

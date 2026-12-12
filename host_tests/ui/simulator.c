@@ -199,7 +199,7 @@ static void test(simulation *sim)
     click(85, 570);
     if (!lv_obj_has_flag(layer, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
     click(800, 570);
-    if (flight_ui_rain_enabled(sim->ui)) exit(EXIT_FAILURE);
+    if (flight_ui_rain_enabled(sim->ui) || lv_image_get_src(layer)) exit(EXIT_FAILURE);
     expect(sim, FLIGHT_UI_RANGE, 300, "", 1);
     lv_obj_get_coords(outer_ring, &ring_after);
     lv_obj_get_coords(west_marker, &marker_after);

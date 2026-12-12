@@ -252,8 +252,23 @@ int main(void)
     before = calls;
     assert(!get(&map, 3599) && calls == before);
     assert(!flight_radar_publish(&other, &observed));
-    free(front.pixels);
-    free(back.pixels);
+    assert(flight_radar_release_idle());
+    assert(!front.pixels && !back.pixels && !ready && !reuse);
+    assert(!get(&other, 0) && calls == before); /* keep 403 cooldown */
+    allocations = 0;
+    status = 200;
+    complete(&map);
+    assert(flight_radar_publish(&map, &observed) && allocations == 1);
+    complete(&other);
+    assert(ready && back.pixels && allocations == 2);
+    assert(!flight_radar_release_idle());
+    assert(front.pixels && !back.pixels && !ready && !back.stamp);
+    assert(!flight_radar_publish(&other, &observed));
+    before = calls;
+    assert(!get(&map, 0) && calls == before);
+    elapsed += INT64_C(300000000);
+    assert(flight_radar_release_idle() && !front.pixels);
+    assert(flight_radar_release_idle());
     lv_free(png);
     lv_deinit();
     puts("Radar passed: manifest, mocked HTTPS, LVGL decode, cache, OOM, 429, invalid depth, viewport switch");

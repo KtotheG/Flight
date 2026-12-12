@@ -308,6 +308,20 @@ static bool decode_tile(const unsigned char *data, size_t size)
     return ok;
 }
 
+bool flight_radar_release_idle(void)
+{
+    /* Cancel even an unpublished complete frame. Keep the last published
+     * image through its normal refresh window so quick toggles don't
+     * trigger new downloads. Never shorten provider cooldowns. */
+    free(back.pixels);
+    back = (image){0};
+    ready = reuse = false;
+    if (front.pixels && esp_timer_get_time() < refresh_us) return false;
+    free(front.pixels);
+    front = (image){0};
+    return true;
+}
+
 static bool reject(int64_t seconds)
 {
     failed_map = requested_map;

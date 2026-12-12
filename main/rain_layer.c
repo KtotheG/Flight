@@ -32,7 +32,7 @@ static void rain_worker(void *context)
 void rain_layer_update(flight_ui_view *view, bool enabled, const flight_map *map,
                        uint32_t generation, int64_t now, bool online)
 {
-    static bool busy, running, failed;
+    static bool busy, running, failed, detached;
     static int64_t observed, next_us;
     static flight_map published;
     static unsigned active;
@@ -44,7 +44,7 @@ void rain_layer_update(flight_ui_view *view, bool enabled, const flight_map *map
         if (map && generation == job.generation && map->radius_tenths_nm == job.map.radius_tenths_nm) {
             failed = job.failed;
             int64_t stamp = 0;
-            const uint8_t *pixels = job.ready ? flight_radar_publish(map, &stamp) : NULL;
+            const uint8_t *pixels = enabled && job.ready ? flight_radar_publish(map, &stamp) : NULL;
             if (pixels) {
                 observed = stamp;
                 published = *map;
@@ -62,7 +62,26 @@ void rain_layer_update(flight_ui_view *view, bool enabled, const flight_map *map
             }
         }
     }
-    if (!enabled || !map) return;
+    if (!enabled) {
+        /* The off click has detached the LVGL source. No worker may be
+         * decoding or queued while we drop references and trim PSRAM. */
+        if (!busy && (!detached || observed)) {
+            if (!detached) {
+                unsigned spare = active ^ 1;
+                if (images[spare].data) lv_image_cache_drop(&images[spare]);
+                images[spare] = (lv_image_dsc_t){0};
+                if (images[active].data) lv_image_cache_drop(&images[active]);
+                detached = true;
+            }
+            if (flight_radar_release_idle()) {
+                images[active] = (lv_image_dsc_t){0};
+                observed = 0;
+            }
+        }
+        return;
+    }
+    detached = false;
+    if (!map) return;
     int64_t mono = esp_timer_get_time();
     if (online && !busy && mono >= next_us) {
         if (!requests) requests = xQueueCreate(1, sizeof job);
