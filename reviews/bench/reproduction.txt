@@ -1,0 +1,52 @@
+Baseline c7953c76cf404124267db449c8e3c3e4f90e6e46 verified 2026-12-12 UTC. Local clean source export with ESP-IDF 5.4.5 and existing locked managed dependencies. First build -B out (different diagnostics paths, differing application hashes), 10 emulator checks each.
+Building rev3
+Sat Dec 12 22:45:33 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+4bbb6b435a0c713f385513106ed763f0acf5e15399e56d65891952c6b94bb73b  out/airspace_personal.bin
+3d6d1e8c7ce547aa6191d884c133063c671757eda4303cfd254a561c53100b06  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 22:49:10 UTC 2026
+Building early
+Sat Dec 12 22:49:10 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+f6f943231deb4a7cacc1b2ae76a61a3a743003d2a88599ba5a5f73c3e4f66dd8  out/airspace_personal.bin
+5e51d1100971448d11a7593b3b2cc5d346de76512f81dc6c0a20ac59739a8fe9  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed
+early passed
+Sat Dec 12 22:52:32 UTC 2026
+Independent local build directory named build, matching GitHub. cmp of both inner ZIPs succeeded against push 49034422658 and pull_request 49034428942. Build directory name remains significant in generated SDIO source paths.
+Building rev3
+Sat Dec 12 22:53:30 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+af175183e96dad4dba9b3b3476303024235d34cf57f6be3f109ff2022eb7ed73  build/airspace_personal.bin
+68677e0dfc36b9bda4371765035895d04ecbfbd65dec1bd149ba7ae31948c94a  ../combined-rev3.zip
+rev3 passed
+Sat Dec 12 22:55:58 UTC 2026
+Building early
+Sat Dec 12 22:55:58 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+f37307f5f5616ebe1c6a4e38359a662e068be7064a6a681a0321435cf85051a1  build/airspace_personal.bin
+d455a9a408e4c077064253e464a36c4ac69c17d9e54efcffe4ef1fbe0699260b  ../combined-early.zip
+early passed
+Sat Dec 12 22:58:09 UTC 2026
+Direct boot of early CI binaries (ESP-EMU 1.4.0, simulated GT911, no companion or SD)
+I (467) ESP32_P4_EV: Display initialized
+I (467) GT911: TouchPad_ID:0x39,0x31,0x31
+I (647) flight: UI ready, home=EMPTY, SD=unavailable
+Direct boot of rev3 CI binaries (ESP-EMU 1.4.0, simulated GT911, no companion or SD)
+I (469) ESP32_P4_EV: Display initialized
+I (469) GT911: TouchPad_ID:0x39,0x31,0x31
+I (629) flight: UI ready, home=EMPTY, SD=unavailable
