@@ -453,9 +453,25 @@ static const char *emergency_label(flight_emergency emergency)
     }
 }
 
+static int64_t awc_backoff, awc_nearest_until;
+
+static int awc_request(const char *url, char **body, size_t *length)
+{
+    flight_http_result info = {.retry_after_s = -1};
+    int status = flight_https_exchange(url, NULL, 7000, body, length, &info);
+    if (status == 429 || (status == 503 && info.retry_after_s > 0)) {
+        int delay = info.retry_after_s;
+        if (status == 429 && delay < 900) delay = 900;
+        /* All three AWC endpoints share this deadline. Round completion
+           upward so integer-second scheduling never shortens Retry-After. */
+        awc_backoff = (esp_timer_get_time() + 999999) / 1000000 + delay;
+    }
+    return status;
+}
+
 static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
 {
-    if (monotonic < next_nearest) return;
+    if (monotonic < next_nearest || monotonic < awc_backoff) return;
     next_nearest = monotonic + 900;
     double width = fmin(8.0, 1.25 / cos(saved.lat * 0.017453292519943295));
     char url[170];
@@ -465,10 +481,12 @@ static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
              fmin(90.0, saved.lat + 1.25), fmin(180.0, saved.lon + width));
     char *body;
     size_t length;
-    int status = flight_https_text(url, NULL, &body, &length);
+    int status = awc_request(url, &body, &length);
     if (status == 200 && flight_weather_nearest(body, length, saved.lat, saved.lon, now, nearest)) {
-        if (!station[0] || strcmp(station, nearest) == 0)
-            flight_weather_parse(&reports[0], FLIGHT_METAR, nearest, body, length, now);
+        if ((!station[0] || strcmp(station, nearest) == 0) &&
+            flight_weather_parse(&reports[FLIGHT_METAR], FLIGHT_METAR, nearest, body, length, now)
+                == FLIGHT_PARSE_OK)
+            awc_nearest_until = monotonic + WX_INTERVAL;
     } else if (status == 200 || status == 204) {
         nearest[0] = 0;
     }
@@ -478,14 +496,19 @@ static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
 static void refresh_awc(flight_report_type index, const char *active_station,
                         int64_t monotonic, int64_t now)
 {
+    if (monotonic < awc_backoff) return;
+    /* The area response already contains the selected METAR. Only reuse it
+       while current, for that station, and never in place of a TAF. */
+    if (index == FLIGHT_METAR && monotonic < awc_nearest_until &&
+        flight_weather_status(&reports[index], active_station, index, now) == FLIGHT_CURRENT)
+        return;
     next_weather[index] = monotonic + WX_INTERVAL;
     char url[96];
     snprintf(url, sizeof url, "https://aviationweather.gov/api/data/%s?ids=%s&format=json",
              index == 0 ? "metar" : "taf", active_station);
     char *body;
     size_t length;
-    int status = flight_https_text(url, NULL, &body, &length);
-    if (status == 429) next_weather[index] = monotonic + 900;
+    int status = awc_request(url, &body, &length);
     if (status == 204) {
         flight_weather_parse(&reports[index], index, active_station, "[]", 2, now);
     } else if (status != 200 ||
