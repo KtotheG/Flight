@@ -54,7 +54,8 @@ static QueueHandle_t commands;
 static SemaphoreHandle_t display_wake;
 static nvs_handle_t settings;
 static bool settings_open;
-static unsigned range_nm = 25;
+/* Tenths of an NM; values remain exact in the UI, cache key, and map bounds. */
+static unsigned range_tenths_nm = 250;
 static unsigned theme;
 static unsigned ring_color = FLIGHT_RING_WHITE;
 static bool photo;
@@ -227,7 +228,7 @@ static bool phone_submit(flight_ui_action action, unsigned value, const char *te
 static void save_settings(void)
 {
     if (!settings_open ||
-        nvs_set_u16(settings, "range", range_nm) != ESP_OK ||
+        nvs_set_u16(settings, "range_t10", range_tenths_nm) != ESP_OK ||
         nvs_set_u8(settings, "theme", theme) != ESP_OK ||
         nvs_set_u8(settings, "ring_color", ring_color) != ESP_OK ||
         nvs_set_u8(settings, "photo", photo) != ESP_OK ||
@@ -241,7 +242,7 @@ static void handle_command(const command *cmd)
 {
     switch (cmd->action) {
     case FLIGHT_UI_RANGE:
-        range_nm = cmd->value;
+        range_tenths_nm = cmd->value;
         next_map[0] = next_map[1] = 0;
         traffic_expedite_pending = true;
         save_settings();
@@ -674,7 +675,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
         double oldest = 0;
         const char *credit = flight_provider_credit_url(shown.provider);
         const char *provider = shown.provider[0] ? shown.provider : "aircraft feed";
-        bool stale = traffic_state == FLIGHT_STALE || !online || shown_range != range_nm;
+        bool stale = traffic_state == FLIGHT_STALE || !online || shown_range != range_tenths_nm;
         for (size_t i = 0; i < shown.count; ++i) {
             double age = flight_aircraft_position_age_s(&shown, &shown.aircraft[i], now);
             if (age > oldest) oldest = age;
@@ -687,7 +688,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
                      "%s | oldest position %" PRId64 "s%s%s\n%zu positions%s\n%s",
                      provider, (int64_t)ceil(oldest), stale ? " | stale" : "",
                      shown.truncated ? " | capped" : "", shown.count,
-                     shown_range != range_nm ? " (previous range)" : "", credit);
+                     shown_range != range_tenths_nm ? " (previous range)" : "", credit);
         for (size_t i = 0; i < shown.count && count < FLIGHT_UI_TRACKS; ++i) {
             const flight_aircraft *a = &shown.aircraft[i];
             const char *emergency = emergency_label(a->emergency);
@@ -757,7 +758,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
                                    : sd_ready ? "Aerial imagery unavailable" : "SD unavailable"
     };
     if (bsp_display_lock(100)) {
-        flight_ui_restore(ui, range_nm, photo, theme);
+        flight_ui_restore(ui, range_tenths_nm, photo, theme);
         flight_ui_set_ring_color(ui, ring_color);
         flight_ui_render(ui, &view);
         bsp_display_unlock();
@@ -785,8 +786,9 @@ void app_main(void)
             uint16_t saved_range = 0;
             uint8_t saved_theme = 0, saved_photo = 0;
             uint8_t saved_ring_color = FLIGHT_RING_WHITE;
+
             size_t size = sizeof station;
-            nvs_get_u16(settings, "range", &saved_range);
+            esp_err_t range_status = nvs_get_u16(settings, "range_t10", &saved_range);
             nvs_get_u8(settings, "theme", &saved_theme);
             nvs_get_u8(settings, "photo", &saved_photo);
             nvs_get_u8(settings, "ring_color", &saved_ring_color);
@@ -798,8 +800,16 @@ void app_main(void)
                     if (!flight_icao_parse(favorites[i], favorites[i])) favorites[i][0] = 0;
                 }
             }
-            if (saved_range == 10 || saved_range == 25 || saved_range == 50 || saved_range == 100)
-                range_nm = saved_range;
+            if (range_status == ESP_ERR_NVS_NOT_FOUND) {
+                /* Legacy key is never overwritten: interrupted upgrades cannot mix units. */
+                if (nvs_get_u16(settings, "range", &saved_range) == ESP_OK &&
+                    (saved_range == 10 || saved_range == 25 || saved_range == 50 || saved_range == 100))
+                    range_tenths_nm = (unsigned)saved_range * 10;
+            } else if (range_status == ESP_OK) {
+                static const unsigned supported[] = {10,25,50,100,250,300,400,500,1000};
+                for (size_t i = 0; i < sizeof supported / sizeof supported[0]; ++i)
+                    if (saved_range == supported[i]) range_tenths_nm = saved_range;
+            }
             {
                 size_t quota_bytes = 0;
                 unsigned char quota_raw[FLIGHT_FEED_QUOTA_V2_BYTES];
@@ -839,7 +849,7 @@ void app_main(void)
     }
     ui = flight_ui_create(lv_display_get_screen_active(display), ui_action, NULL);
     if (ui) {
-        flight_ui_restore(ui, range_nm, photo, theme);
+        flight_ui_restore(ui, range_tenths_nm, photo, theme);
         flight_ui_set_ring_color(ui, ring_color);
     }
     bsp_display_unlock();
@@ -849,8 +859,8 @@ void app_main(void)
     if (sd_ready && mkdir(CACHE_DIR, 0777) != 0 && errno != EEXIST) sd_ready = false;
     ESP_LOGI("flight", "UI ready, home=%s, SD=%s", core_boot_name(home.boot),
              sd_ready ? "mounted" : "unavailable");
-    ESP_LOGI("flight", "Display settings: range=%u, mode=%s, theme=%u, ring=%u",
-             range_nm, photo ? "photo" : "radar", theme, ring_color);
+    ESP_LOGI("flight", "Display settings: range=%.1f NM, mode=%s, theme=%u, ring=%u",
+             range_tenths_nm / 10.0, photo ? "photo" : "radar", theme, ring_color);
     if (xTaskCreate(start_wifi, "flight_wifi", 6144, NULL, 4, NULL) != pdPASS)
         ESP_LOGW("flight", "Could not start Wi-Fi task");
     traffic_lock = xSemaphoreCreateMutex();
@@ -869,7 +879,7 @@ void app_main(void)
         flight_map map;
         core_geo_t saved;
         bool located = core_loc_get_home(&home, &saved, &generation) &&
-                       flight_map_init(&map, home.home.lat_e6, home.home.lon_e6, range_nm);
+                       flight_map_init(&map, home.home.lat_e6, home.home.lon_e6, range_tenths_nm);
         int64_t now = time(NULL);
         int64_t monotonic = esp_timer_get_time() / 1000000;
         bool online = flight_wifi_online() && now >= CORE_SOLAR_MIN_SYNCED_UTC;
@@ -877,23 +887,21 @@ void app_main(void)
             flight_phone_stop();
             phone_expires = 0;
         }
-        if (last_generation != generation || last_range != range_nm) {
+        if (last_generation != generation || last_range != range_tenths_nm) {
             memset(image_sources, 0, sizeof image_sources);
             last_generation = generation;
-            last_range = range_nm;
+            last_range = range_tenths_nm;
         }
         bool rendered = draw(located ? &map : NULL, generation, now);
         if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
             bool expedite = traffic_expedite_pending || traffic_fix.expedite;
-            unsigned query_nm = 1;
+            unsigned radius_nm = located ? flight_map_traffic_radius_nm(&map) : 0;
             traffic_expedite_pending = false;
-            if (located)
-                query_nm = flight_feed_query_radius_nm(flight_map_traffic_radius_nm(&map));
             /* range_nm stays the raw selection for identity, stale, and previous-range.
                The provider request uses the whole-NM viewport bound, never the tenths value. */
             flight_feed_fix_publish(&traffic_fix, home.home.lat_e6, home.home.lon_e6, generation,
-                                    range_nm, located, online);
-            traffic_fix.query_nm = query_nm;
+                                    range_tenths_nm, located && radius_nm > 0, online);
+            traffic_fix.query_nm = radius_nm ? flight_feed_query_radius_nm(radius_nm) : 0;
             if (expedite) traffic_fix.expedite = true;
             xSemaphoreGive(traffic_lock);
         }

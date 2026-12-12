@@ -61,7 +61,12 @@ around the saved home. Photo mode uses [Sentinel-2 cloudless](https://s2maps.eu)
 GmbH (contains modified Copernicus Sentinel data 2024,
 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)) and
 NASA VIIRS City Lights 2012. The firmware requests only the current map extent
-and caches the response on-device for personal, noncommercial use. The map cache is keyed by confirmed coordinates and
+and caches the response on-device for personal, noncommercial use. The map uses
+Web Mercator so aircraft and imagery align. Radar rings show the scale at the
+saved home. Their ground distance varies with bearing, increasingly at high
+latitudes and wider ranges. Aircraft queries round up a spherical bound on the
+entire visible viewport, including the corners outside the outer ring.
+The map cache is keyed by confirmed coordinates and
 view range. Current implementations omit wrapped imagery at the antimeridian.
 
 The user enters and confirms a home on the touchscreen. There is no location
