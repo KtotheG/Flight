@@ -38,7 +38,6 @@ def validate_table(data):
 def validate_image(data, descriptor, revisions):
     # Unsigned ESP-IDF P4 images with an appended SHA-256 digest.
     if (len(data) < 24 or data[0] != 0xe9 or not 1 <= data[1] <= 16
-            or data[32:36] != descriptor
             or data[12:14] != b"\x12\x00" or data[23] != 1):
         raise ValueError("Invalid ESP32-P4 image header")
     # ESP image header bytes 2 and 3 encode DIO, 32 MB and 80 MHz.
@@ -47,13 +46,15 @@ def validate_image(data, descriptor, revisions):
     if struct.unpack_from("<HH", data, 15) != revisions:
         raise ValueError("Image revision range differs from configured ESP32-P4 profile")
     pos, checksum = 24, 0xef
-    for _ in range(data[1]):
+    for index in range(data[1]):
         if pos + 8 > len(data):
             raise ValueError("Truncated segment header")
         size = struct.unpack_from("<I", data, pos + 4)[0]
         pos += 8
         if size % 4 or pos + size > len(data):
             raise ValueError("Invalid segment size")
+        if index == 0 and (size < len(descriptor) or data[pos:pos + len(descriptor)] != descriptor):
+            raise ValueError("Missing descriptor in first image segment")
         checksum = reduce(xor, memoryview(data)[pos:pos + size], checksum)
         pos += size
     end = (pos + 16) & ~15

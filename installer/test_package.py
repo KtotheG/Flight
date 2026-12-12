@@ -50,6 +50,26 @@ class PackageTests(unittest.TestCase):
             "PARTITION_TABLE_FILENAME": "partitions.csv", "ESPTOOLPY_FLASHSIZE": "32MB"}))
         self.write_flash()
 
+    def test_descriptor_must_belong_to_first_segment(self):
+        self.output.write_bytes(b"previous")
+        for offset in (0x2000, 0x10000):
+            with self.subTest(offset=offset):
+                path = self.build / FILES[offset][0]
+                original = path.read_bytes()
+                image = bytearray(original[:24])
+                image[1] = 2
+                # Empty first segment, then a load address matching the magic.
+                image += struct.pack("<II", 0x40000000, 0)
+                image += original[32:36] + struct.pack("<I", 4)
+                image += bytes(4) + bytes(3) + bytes([0xef])
+                path.write_bytes(image + hashlib.sha256(image).digest())
+                try:
+                    with self.assertRaises(ValueError):
+                        package(self.build, self.output)
+                    self.assertEqual(self.output.read_bytes(), b"previous")
+                finally:
+                    path.write_bytes(original)
+
     def test_spi_header_with_valid_digest(self):
         self.output.write_bytes(b"previous")
         for offset in (0x2000, 0x10000):
