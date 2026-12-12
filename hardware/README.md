@@ -12,11 +12,16 @@ microSD accessible. Use electrically isolating standoffs and preserve about
 antenna region and retain clearance behind both vent banks.
 [Waveshare dimensions and board documentation](https://docs.waveshare.com/ESP32-P4-WIFI6-Touch-LCD-7B).
 
-Each low and high vent bank has eight nominal 40 × 4 mm slots in two rows.
-Their centroids are 100 mm apart. Rounded slots yield about 1,253 mm² open
-area per bank. The model uses 1,280 mm² nominal and also computes half-open
-and blocked cases. The enclosure is designed for vertical use. A single
-independent USB-meter measurement on this board reported 3.1 W at full
+Revision B moves the vents clear of all four board mounting centers.
+Each bank has four outer 42 × 4 mm slots and four inner 32 × 5 mm slots.
+The rounded ends yield 1,276.81 mm² per bank with centroid separation
+100.31 mm. The blue circles reserve 6 mm radius around each center.
+Minimum center-to-vent clearance is 8 mm. Verify actual standoff and
+fastener diameters before cutting. These guides are not toolpaths.
+Run `python3 hardware/check_panel.py` to verify the drawing and
+`python3 hardware/thermal.py` to compare open, half-open and blocked vents.
+
+A single independent USB-meter measurement on this board reported 3.1 W at full
 brightness, 1.56 W in the author's ordinary home-screen setup, and 1.2 W with
 the panel off. The load did not characterize Flight's concurrent Wi-Fi and
 SD workload. The model treats the full 2/4/6/8 W as enclosure heat and sweeps

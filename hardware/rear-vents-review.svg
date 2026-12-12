@@ -1,27 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="190mm" height="134mm" viewBox="0 0 190 134">
-<title>Airspace Personal rear vent panel, revision A</title>
-<desc>Outline 190 by 134 mm. Eight 40 by 4 mm slots per bank. Bank centers 100 mm apart. Verify fit prior to machining.</desc>
+<title>Airspace Personal rear vent panel, revision B</title>
+<desc>Outline 190 by 134 mm. Four 42 by 4 mm and four 32 by 5 mm slots per bank. Blue circles reserve a 6 mm radius around mount centers. Verify fit prior to machining.</desc>
 <g fill="none" stroke="#d00000" stroke-width=".15">
 <rect x=".1" y=".1" width="189.8" height="133.8" rx="2"/>
-<rect x="9" y="10" width="40" height="4" rx="2"/>
-<rect x="53" y="10" width="40" height="4" rx="2"/>
-<rect x="97" y="10" width="40" height="4" rx="2"/>
-<rect x="141" y="10" width="40" height="4" rx="2"/>
-<rect x="9" y="20" width="40" height="4" rx="2"/>
-<rect x="53" y="20" width="40" height="4" rx="2"/>
-<rect x="97" y="20" width="40" height="4" rx="2"/>
-<rect x="141" y="20" width="40" height="4" rx="2"/>
-<rect x="9" y="110" width="40" height="4" rx="2"/>
-<rect x="53" y="110" width="40" height="4" rx="2"/>
-<rect x="97" y="110" width="40" height="4" rx="2"/>
-<rect x="141" y="110" width="40" height="4" rx="2"/>
-<rect x="9" y="120" width="40" height="4" rx="2"/>
-<rect x="53" y="120" width="40" height="4" rx="2"/>
-<rect x="97" y="120" width="40" height="4" rx="2"/>
-<rect x="141" y="120" width="40" height="4" rx="2"/>
+<rect x="5" y="10" width="42" height="4" rx="2"/>
+<rect x="51" y="10" width="42" height="4" rx="2"/>
+<rect x="97" y="10" width="42" height="4" rx="2"/>
+<rect x="143" y="10" width="42" height="4" rx="2"/>
+<rect x="25" y="19.5" width="32" height="5" rx="2.5"/>
+<rect x="61" y="19.5" width="32" height="5" rx="2.5"/>
+<rect x="97" y="19.5" width="32" height="5" rx="2.5"/>
+<rect x="133" y="19.5" width="32" height="5" rx="2.5"/>
+<rect x="25" y="109.5" width="32" height="5" rx="2.5"/>
+<rect x="61" y="109.5" width="32" height="5" rx="2.5"/>
+<rect x="97" y="109.5" width="32" height="5" rx="2.5"/>
+<rect x="133" y="109.5" width="32" height="5" rx="2.5"/>
+<rect x="5" y="120" width="42" height="4" rx="2"/>
+<rect x="51" y="120" width="42" height="4" rx="2"/>
+<rect x="97" y="120" width="42" height="4" rx="2"/>
+<rect x="143" y="120" width="42" height="4" rx="2"/>
 </g>
 <g fill="none" stroke="#1259a0" stroke-width=".17" stroke-dasharray="1 .6">
 <rect x="13" y="18.5" width="164" height="97"/>
 <path d="M17 22.5h156v89H17z"/>
+<circle cx="17" cy="22.5" r="6"/>
+<circle cx="17" cy="111.5" r="6"/>
+<circle cx="173" cy="22.5" r="6"/>
+<circle cx="173" cy="111.5" r="6"/>
 </g>
 </svg>
