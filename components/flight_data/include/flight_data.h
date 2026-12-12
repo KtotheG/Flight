@@ -107,6 +107,10 @@ typedef struct {
     int64_t provider_skew_ms;
     bool provider_time_known;
     char provider[16];
+    /* RAM only. Clock origin is shared with the feed scheduler. */
+    int64_t received_mono_ms;
+    int64_t elapsed_ms;
+    bool has_mono_clock;
 } flight_traffic;
 
 typedef struct {
@@ -139,6 +143,10 @@ flight_parse_result flight_traffic_parse(flight_traffic *out, const char *json, 
    positions with seen_pos above FLIGHT_POSITION_STALE_S. */
 flight_parse_result flight_traffic_parse_near(flight_traffic *out, const char *json, size_t length,
                                              const flight_traffic_query *query);
+/* Sample at publication and before rendering. Parser-only snapshots without
+   a monotonic receipt continue using their UTC receipt. */
+void flight_traffic_sample_clock(flight_traffic *traffic, int64_t mono_ms);
+
 /* Provider-derived age: seen_pos plus elapsed time since receipt. */
 double flight_aircraft_position_age_s(const flight_traffic *traffic, const flight_aircraft *aircraft,
                                      int64_t device_now_s);

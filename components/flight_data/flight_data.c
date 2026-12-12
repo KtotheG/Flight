@@ -337,6 +337,14 @@ flight_parse_result flight_traffic_parse_near(flight_traffic *out, const char *j
     return out->count ? FLIGHT_PARSE_OK : FLIGHT_PARSE_EMPTY;
 }
 
+void flight_traffic_sample_clock(flight_traffic *traffic, int64_t mono_ms)
+{
+    if (!traffic || !traffic->has_mono_clock || traffic->received_mono_ms < 0 ||
+        mono_ms < traffic->received_mono_ms) return;
+    int64_t elapsed = mono_ms - traffic->received_mono_ms;
+    if (elapsed > traffic->elapsed_ms) traffic->elapsed_ms = elapsed;
+}
+
 double flight_aircraft_position_age_s(const flight_traffic *traffic, const flight_aircraft *aircraft,
                                      int64_t device_now_s)
 {
@@ -344,8 +352,12 @@ double flight_aircraft_position_age_s(const flight_traffic *traffic, const fligh
     if (!traffic || !aircraft || !aircraft->positioned ||
         !isfinite(aircraft->latitude) || !isfinite(aircraft->longitude))
         return INFINITY;
+    if (traffic->fetched_at <= 0) return INFINITY;
     if (device_now_s > traffic->fetched_at)
         elapsed = (double)(device_now_s - traffic->fetched_at);
+    /* UTC and uptime measure the same interval. Never add them together. */
+    if (traffic->has_mono_clock)
+        elapsed = fmax(elapsed, traffic->elapsed_ms / 1000.0);
     if (traffic->provider_time_known && traffic->provider_now_ms > 0 &&
         aircraft->position_time_ms > 0) {
         double at_receipt = (double)(traffic->provider_now_ms - aircraft->position_time_ms) / 1000.0;
@@ -381,6 +393,9 @@ bool flight_traffic_accept_snapshot(flight_traffic *next, const flight_traffic *
         if (previous->fetched_at > next->fetched_at) return false;
         next->fetched_at = previous->fetched_at;
         next->provider_skew_ms = previous->provider_skew_ms;
+        next->received_mono_ms = previous->received_mono_ms;
+        next->elapsed_ms = previous->elapsed_ms;
+        next->has_mono_clock = previous->has_mono_clock;
     }
     return true;
 }
@@ -528,6 +543,7 @@ flight_availability flight_traffic_status(const flight_traffic *traffic, int64_t
 {
     if (!traffic || traffic->fetched_at <= 0) return FLIGHT_UNAVAILABLE;
     return traffic->refresh_failed || now < traffic->fetched_at ||
+           (traffic->has_mono_clock && traffic->elapsed_ms > 120000) ||
            now - traffic->fetched_at > 120 ? FLIGHT_STALE : FLIGHT_CURRENT;
 }
 

@@ -401,6 +401,7 @@ static void traffic_task(void *arg)
                     !flight_traffic_accept_snapshot(&parsed, &traffic_published)) {
                     traffic_published.refresh_failed = true;
                 } else {
+                    flight_traffic_sample_clock(&parsed, esp_timer_get_time() / 1000);
                     flight_traffic_expire(&parsed, time(NULL), FLIGHT_POSITION_STALE_S);
                     traffic_published = parsed;
                     traffic_published.refresh_failed = false;
@@ -619,6 +620,7 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
         shown_valid = true;
         xSemaphoreGive(traffic_lock);
     }
+    flight_traffic_sample_clock(&shown, esp_timer_get_time() / 1000);
     flight_traffic_expire(&shown, now, FLIGHT_POSITION_STALE_S);
     flight_availability traffic_state = flight_traffic_status(&shown, now);
     if (map && shown_valid && traffic_state != FLIGHT_UNAVAILABLE && shown_generation == generation) {

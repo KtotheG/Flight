@@ -394,8 +394,11 @@ flight_feed_class flight_feed_observe(flight_feed *feed, const flight_feed_plan 
             class = FLIGHT_FEED_PARSE;
         else {
             class = FLIGHT_FEED_OK;
-            if (out)
+            if (out) {
+                out->received_mono_ms = mono_ms;
+                out->has_mono_clock = mono_ms >= 0;
                 snprintf(out->provider, sizeof out->provider, "%s", flight_provider_name(provider));
+            }
         }
     } else if (response->status == 0)
         class = FLIGHT_FEED_TRANSPORT;

@@ -808,6 +808,41 @@ static void test_replayed_snapshot(void)
     assert(next.fetched_at == DEVICE_NOW + 304);
 }
 
+static void test_snapshot_clock_correction(void)
+{
+    flight_feed feed;
+    flight_feed_plan plan;
+    flight_traffic held, replay;
+    split_http http = {.fi_status = 200, .lol_status = 200, .retry_after_s = -1,
+                       .elapsed_ms = 100, .completed_unix_s = DEVICE_NOW, .body = fixture_body};
+    flight_feed_init(&feed);
+    assert(flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http,
+                            &plan, &held) == FLIGHT_FEED_OK);
+    const flight_aircraft *a = find_hex(&held, "a1b2c3");
+    assert(a);
+    flight_traffic_sample_clock(&held, 26850);
+    assert(flight_aircraft_alert_eligible(&held, a, DEVICE_NOW));
+    flight_traffic_sample_clock(&held, 26851);
+    assert(!flight_aircraft_alert_eligible(&held, a, DEVICE_NOW));
+    assert(flight_aircraft_position_age_s(&held, a, DEVICE_NOW + 27) == 30.25);
+
+    /* Exact replay after a clock step must retain the initial transport completion. */
+    http.completed_unix_s = DEVICE_NOW + 1;
+    assert(flight_feed_poll(&feed, 56000, DEVICE_NOW + 1, HOME_LAT, HOME_LON, 25, split_get,
+                            &http, &plan, &replay) == FLIGHT_FEED_OK);
+    assert(flight_traffic_accept_snapshot(&replay, &held));
+    flight_traffic_sample_clock(&replay, 56850);
+    flight_traffic_expire(&replay, DEVICE_NOW - 120, FLIGHT_POSITION_STALE_S);
+    assert(find_hex(&replay, "a1b2c3"));
+    flight_traffic_sample_clock(&replay, 56851);
+    flight_traffic_expire(&replay, DEVICE_NOW - 120, FLIGHT_POSITION_STALE_S);
+    assert(!find_hex(&replay, "a1b2c3"));
+    flight_traffic_sample_clock(&replay, 120101);
+    assert(flight_traffic_status(&replay, DEVICE_NOW + 1) == FLIGHT_STALE);
+    flight_traffic_sample_clock(&replay, 1000);
+    assert(flight_traffic_status(&replay, DEVICE_NOW + 1) == FLIGHT_STALE);
+}
+
 int main(void)
 {
     assert(FLIGHT_AIRCRAFT_LIMIT == 64);
@@ -821,6 +856,7 @@ int main(void)
     test_fix_snapshot_interleaving();
     test_response_retry_after_and_v1_blob();
     test_same_second_fetch_is_current();
+    test_snapshot_clock_correction();
     test_metered_reserve_and_commit_faults();
     test_provider_retry_deadlines();
     test_tenths_selection_uses_whole_nm_query();
