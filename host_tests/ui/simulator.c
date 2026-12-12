@@ -36,6 +36,11 @@ static void dispatch(flight_ui_action action, unsigned value, const char *text, 
     ++sim->events;
     snprintf(sim->text, sizeof sim->text, "%s", text ? text : "");
     if (action == FLIGHT_UI_RANGE) {
+        lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
+        lv_obj_t *map = lv_obj_get_child(root, 0);
+        if (!lv_obj_has_flag(lv_obj_get_child(map, 3), LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+        sim->view.rain = NULL;
+        sim->view.rain_status = NULL;
         project_fixture(sim, value);
     } else if (action == FLIGHT_UI_WEATHER) {
         const char *const reports[] = {
@@ -164,7 +169,7 @@ static void test(simulation *sim)
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
     expect_controls(root, false);
     lv_obj_t *map = lv_obj_get_child(root, 0);
-    lv_obj_t *outer_ring = lv_obj_get_child(map, 5);
+    lv_obj_t *outer_ring = lv_obj_get_child(map, 6);
     lv_obj_t *west_marker = lv_obj_get_child(map, -1);
     lv_area_t ring_before, ring_after, marker_before, marker_after;
     lv_obj_get_coords(outer_ring, &ring_before);
@@ -174,7 +179,27 @@ static void test(simulation *sim)
     if (range_25_capture) capture(range_25_capture);
     click(950, 570);
     expect_controls(root, true);
+    /* Exercise the precipitation controls with a bounded synthetic overlay. */
+    static uint32_t rain_pixels[FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT];
+    static const lv_image_dsc_t rain = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+                   .w = FLIGHT_UI_WIDTH, .h = FLIGHT_UI_HEIGHT, .stride = FLIGHT_UI_WIDTH * 4},
+        .data_size = sizeof rain_pixels, .data = (const uint8_t *)rain_pixels
+    };
+    lv_obj_t *layer = lv_obj_get_child(map, 3);
+    click(800, 570);
+    if (!flight_ui_rain_enabled(sim->ui)) exit(EXIT_FAILURE);
+    sim->view.rain = &rain;
+    sim->view.rain_status = "Simulated precipitation | STALE";
+    flight_ui_render(sim->ui, &sim->view);
+    if (lv_obj_has_flag(layer, LV_OBJ_FLAG_HIDDEN) || lv_image_get_src(layer) != &rain)
+        exit(EXIT_FAILURE);
+    click(800, 570);
+    if (lv_obj_get_style_image_opa(layer, 0) != 191) exit(EXIT_FAILURE);
     click(85, 570);
+    if (!lv_obj_has_flag(layer, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+    click(800, 570);
+    if (flight_ui_rain_enabled(sim->ui) || lv_image_get_src(layer)) exit(EXIT_FAILURE);
     expect(sim, FLIGHT_UI_RANGE, 300, "", 1);
     lv_obj_get_coords(outer_ring, &ring_after);
     lv_obj_get_coords(west_marker, &marker_after);
@@ -332,7 +357,7 @@ static void test(simulation *sim)
         expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", 12);
         expect_controls(root, true);
     }
-    for (int i = 3; i <= 5; ++i) {
+    for (int i = 4; i <= 6; ++i) {
         if (lv_obj_has_flag(lv_obj_get_child(map, i), LV_OBJ_FLAG_HIDDEN)) {
             fputs("Range rings must remain visible with the satellite imagery\n", stderr);
             exit(EXIT_FAILURE);
