@@ -20,4 +20,7 @@ int flight_https_exchange(const char *url, const char *payload, int timeout_ms,
 /* Returns HTTP status or zero on a transport, size or allocation error. */
 int flight_https_text(const char *url, const char *payload, char **out, size_t *length);
 bool flight_https_image(const char *url, const char *path, bool png);
+#ifdef FLIGHT_FRAME_TRIAL
+void flight_end_tiles(void);
+#endif
 #endif

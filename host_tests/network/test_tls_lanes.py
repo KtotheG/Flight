@@ -21,9 +21,14 @@ static int xSemaphoreTake(int slot,int ms) {if(held[slot]) return 0; held[slot]=
 static void xSemaphoreGive(int slot) {assert(held[slot]);held[slot]=0;}
 static int exchange_body(const char *url,const char *payload,int ms,char **out,size_t *len,flight_http_result *info) {return 200;}
 static bool download_image(const char *url,const char *path,bool png) {return true;}
-""" + s[s.index('static bool reusable_query'):s.index('#endif',s.index('static bool reusable_query'))] + s[s.index('#ifdef FLIGHT_FRAME_TRIAL\nstatic bool take_tls_slot'):] + r"""
+""" + s[s.index('static bool tile_query'):s.index('void flight_end_tiles')] + s[s.index('static bool reusable_query'):s.index('#endif',s.index('static bool reusable_query'))] + s[s.index('#ifdef FLIGHT_FRAME_TRIAL\nstatic bool take_tls_slot'):] + r"""
 int main(void) {
     const char *air="https://opendata.adsb.fi/api/";
+    const char *tile="https://tilecache.rainviewer.com/v2/radar/opaque/256/7/1/1/2/1_1.png";
+    assert(tile_query(tile,NULL) && !tile_query(tile,"POST"));
+    assert(!tile_query("https://tilecache.rainviewer.com.example/v2/radar/a",NULL));
+    assert(!tile_query("https://tilecache.rainviewer.com/v2/radarX/a",NULL));
+    assert(!tile_query(air,NULL));
     char *out=NULL;
     size_t len=0;
     flight_http_result info;

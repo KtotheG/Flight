@@ -146,6 +146,21 @@ static esp_err_t on_http_event(esp_http_client_event_t *event)
 static esp_http_client_handle_t idle;
 static char idle_url[192];
 static int64_t idle_since;
+/* Only the single rain worker requests these fixed-origin tiles. Release
+ * the client after each batch, including partial download/decode failure. */
+static esp_http_client_handle_t tile_idle;
+static bool tile_query(const char *url, const char *payload)
+{
+    const char prefix[] = "https://tilecache.rainviewer.com/v2/radar/";
+    return !payload && !strncmp(url, prefix, sizeof prefix - 1);
+}
+
+void flight_end_tiles(void)
+{
+    if (tile_idle) esp_http_client_cleanup(tile_idle);
+    tile_idle = NULL;
+}
+
 static bool reusable_query(const char *url, const char *payload)
 {
     return !payload && strlen(url) < sizeof idle_url &&
@@ -177,6 +192,16 @@ static esp_http_client_handle_t open_client(const char *url, const char *payload
         else
             esp_http_client_cleanup(idle);
         idle = NULL;
+    }
+    if (tile_query(url, payload)) {
+        if (tile_idle && esp_http_client_set_url(tile_idle, url) == ESP_OK &&
+            esp_http_client_set_user_data(tile_idle, headers) == ESP_OK) {
+            client = tile_idle;
+            tile_idle = NULL;
+        } else {
+            flight_end_tiles();
+        }
+        ESP_LOGI("trial", "TILE_OPEN reused=%d", client != NULL);
     }
     if (aircraft) ESP_LOGI("trial", "OPEN reused=%d", client != NULL);
 #endif
@@ -241,7 +266,11 @@ static int exchange_body(const char *url, const char *payload, int timeout_ms,
         if (!*out) status = 0;
     }
 #ifdef FLIGHT_FRAME_TRIAL
-    if (status == 200 && reusable_query(url, payload) &&
+    if (status == 200 && tile_query(url, payload) &&
+        esp_http_client_is_persistent_connection(client) &&
+        esp_http_client_set_user_data(client, NULL) == ESP_OK) {
+        tile_idle = client;
+    } else if (status == 200 && reusable_query(url, payload) &&
         esp_http_client_is_persistent_connection(client) &&
         esp_http_client_set_user_data(client, NULL) == ESP_OK) {
         strcpy(idle_url, url);

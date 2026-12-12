@@ -142,6 +142,7 @@ static void worker(void *arg)
         if (xQueueReceive(requests, &job, portMAX_DELAY) != pdTRUE) continue;
         job.success = download(&job);
 #ifdef FLIGHT_FRAME_TRIAL
+        flight_end_tiles();
         ESP_LOGI("trial", "RAIN_RESULT success=%d observed=%lld", job.success, (long long)job.observed);
 #endif
         xQueueSend(results, &job, portMAX_DELAY);
