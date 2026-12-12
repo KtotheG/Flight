@@ -414,7 +414,7 @@ static void test_retry_after_starts_at_completion(void)
     /* 4 s of transport plus 10 s of Retry-After, measured from completion. */
     assert(flight_feed_not_before_ms(&feed, FLIGHT_PROV_ADSB_FI) == 1000 + 4000 + 10000);
     flight_feed_export_quota(&feed, &saved);
-    assert(saved.cooldown_until_s[FLIGHT_PROV_ADSB_FI] == DEVICE_NOW + 4 + 10);
+    assert(saved.cooldown_until_s[FLIGHT_PROV_ADSB_FI] == DEVICE_NOW + 4 + 10 + 1);
     assert(http.lol_calls == 0);
 }
 
@@ -691,7 +691,16 @@ static void test_provider_retry_deadlines(void)
     assert(flight_feed_poll_committed(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http,
                                       durable_commit, &store, &plan, NULL) == FLIGHT_FEED_HTTP_5XX);
     assert(flight_feed_not_before_ms(&feed, FLIGHT_PROV_ADSB_FI) == 60100);
-    assert(store.saved.cooldown_until_s[FLIGHT_PROV_ADSB_FI] == DEVICE_NOW + 60);
+    assert(store.saved.cooldown_until_s[FLIGHT_PROV_ADSB_FI] == DEVICE_NOW + 61);
+    /* Completion at UTC S + 999 ms is stored as S. Reboot at S + 2 s.
+       At least 58999 ms of the 60 s cooldown must remain. */
+    flight_feed_init(&feed);
+    assert(flight_feed_import_quota(&feed, &store.saved, DEVICE_NOW + 2, 0) == FLIGHT_FEED_QUOTA_APPLIED);
+    assert(flight_feed_not_before_ms(&feed, FLIGHT_PROV_ADSB_FI) == 59000);
+    assert(flight_feed_import_quota(&feed, &store.saved, DEVICE_NOW + 60, 0) == FLIGHT_FEED_QUOTA_APPLIED);
+    assert(flight_feed_not_before_ms(&feed, FLIGHT_PROV_ADSB_FI) == 1000);
+    assert(flight_feed_import_quota(&feed, &store.saved, DEVICE_NOW + 61, 0) == FLIGHT_FEED_QUOTA_APPLIED);
+    assert(flight_feed_not_before_ms(&feed, FLIGHT_PROV_ADSB_FI) == 0);
     flight_feed_init(&feed);
     http.retry_after_s = 1;
     assert(flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http,

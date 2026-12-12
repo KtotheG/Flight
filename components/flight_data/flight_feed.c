@@ -422,7 +422,10 @@ flight_feed_class flight_feed_observe(flight_feed *feed, const flight_feed_plan 
         feed->not_before_ms[provider] = mono_ms + delay;
         if (response->device_now_s >= FLIGHT_FEED_MIN_TRUSTED_UTC) {
             int64_t delay_s = (delay + 999) / 1000;
-            feed->cooldown_until_s[provider] = response->device_now_s + delay_s;
+            /* time(NULL) truncates the completion instant. Round its upper
+               bound up for reboot only. Keep the live monotonic deadline exact. */
+            feed->cooldown_until_s[provider] = response->device_now_s > INT64_MAX - delay_s - 1
+                                                   ? INT64_MAX : response->device_now_s + delay_s + 1;
         }
     }
     feed->last_status = response->status;
