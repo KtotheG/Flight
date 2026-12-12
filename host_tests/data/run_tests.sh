@@ -27,3 +27,8 @@ trap 'rm -f "$out" "$out2" "$out3"' EXIT
     components/flight_data/flight_http_headers.c "$CJSON_DIR/cJSON.c" \
     host_tests/data/test_aircraft_pipeline.c -lm -o "$out3"
 "$out3"
+"${CC:-cc}" -std=c11 -pedantic -Werror -Wall -Wextra -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -Icomponents/flight_data/include \
+    components/flight_data/flight_radar_tiles.c components/flight_data/flight_map.c \
+    host_tests/data/test_radar_tiles.c -lm -o "$out"
+"$out"

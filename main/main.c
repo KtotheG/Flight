@@ -797,7 +797,16 @@ static void monitor_companion(void)
         bool reply = result == ESP_OK && version.major1 != 0;
         bool restart = flight_companion_sample(&state, ended / 1000, reply, timeout);
         if (!state.locked) recovery_lock = 0;
-        atomic_store(&restart_requested, restart);
+        if (restart) {
+            ESP_LOGW("resetprobe", "slave_reset rc=%d", (int)esp_hosted_slave_reset());
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            version = (esp_hosted_coprocessor_fwver_t){0};
+            esp_err_t checked = esp_hosted_get_coprocessor_fwversion(&version);
+            ESP_LOGW("resetprobe", "version rc=%d major=%u", (int)checked, (unsigned)version.major1);
+            if (checked != ESP_OK || !version.major1)
+                atomic_store(&restart_requested, true);
+            return;
+        }
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
 }

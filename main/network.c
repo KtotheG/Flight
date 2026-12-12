@@ -151,7 +151,15 @@ static esp_http_client_handle_t open_client(const char *url, const char *payload
         esp_http_client_set_header(client, "Content-Type", "application/json");
         esp_http_client_set_header(client, "Accept", "application/json, text/event-stream");
     }
+#ifdef FLIGHT_FRAME_TRIAL
+    bool aircraft = strstr(url, "https://opendata.adsb.fi/") == url ||
+                    strstr(url, "https://api.adsb.lol/") == url;
+    if (aircraft) ESP_LOGI("trial", "OPEN");
+#endif
     err = esp_http_client_open(client, size);
+#ifdef FLIGHT_FRAME_TRIAL
+    if (aircraft && err == ESP_OK) ESP_LOGI("trial", "CONNECTED");
+#endif
     if (err != ESP_OK ||
         (size && esp_http_client_write(client, payload, size) != (int)size) ||
         esp_http_client_fetch_headers(client) < 0) {
@@ -159,6 +167,9 @@ static esp_http_client_handle_t open_client(const char *url, const char *payload
         esp_http_client_cleanup(client);
         return NULL;
     }
+#ifdef FLIGHT_FRAME_TRIAL
+    if (aircraft) ESP_LOGI("trial", "HEADERS");
+#endif
     *status = esp_http_client_get_status_code(client);
     return client;
 }

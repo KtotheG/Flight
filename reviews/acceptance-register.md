@@ -50,3 +50,12 @@ companion restart, radar, physical and independent review gates open.
 4790456 paired CI completed. Only 1/19 source-to-UART ages within 5 s.
 [Stage analysis and limits](chatgpt/2026-12-12-paired.md). Radar timing
 policy has synthetic tests only. Preserve the live and physical holds.
+
+December 12 follow-up from f17452b. Host data suite passed 108 XYZ viewport
+cases including wrap, tile budget and complete masks under ASan/UBSan.
+Three host stage tests passed (python3 -B -m unittest test_stages inside
+host_tests/emulator/network). Map planning does not provide live radar.
+The companion-only experiment filters replies without waiting UIDs
+before the three-slot RX queue. This does not address simultaneous
+waiter ordering, UID reuse or the timeout race after the check.
+No production restart or automatic merge authorized by this evidence.

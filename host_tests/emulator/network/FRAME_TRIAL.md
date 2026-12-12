@@ -32,3 +32,12 @@ includes serial and pipe delays and depends on runner/provider clock
 agreement. Check for buffered bursts. Compare against device time and
 never interpret simulated seconds as wall seconds without calibration.
 Exclude -1 identity changes from the same-track denominator.
+
+On an error-free embedded run the host comparison issues at most six
+requests to each existing public source at least five seconds apart.
+A failure ends that provider sample. No redirects or retries. Do not
+run on an exhausted or cooling-down IP. Compare warm and cold host
+connections separately. This is an independent set of observations at
+the same public airport, not simultaneous aircraft or a panel test.
+OPEN to CONNECTED includes DNS, TCP, TLS and sending the request.
+HEADERS to FETCH includes response reading and cleanup.

@@ -39,3 +39,8 @@ bash "$root/host_tests/emulator/boot.sh" "$build" saved
 grep -F 'sta ip:' "$FLIGHT_EMU_LOG"
 python3 "$root/host_tests/emulator/network/frame_stats.py" "$FLIGHT_EMU_LOG"
 python3 "$root/host_tests/emulator/network/stages.py" "$FLIGHT_EMU_LOG"
+# Separate host baseline. Skip if the embedded feed encountered a failure.
+if ! grep 'trial: FETCH ' "$FLIGHT_EMU_LOG" | grep -v 'status=200 ' >/dev/null; then
+    sleep 5
+    python3 "$root/host_tests/emulator/network/compare.py" | tee "$out/host-comparison.log"
+fi

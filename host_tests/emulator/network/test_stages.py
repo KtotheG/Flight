@@ -18,3 +18,21 @@ class StageTest(unittest.TestCase):
             measure(rows[:-1] + ["mono_ms=139 trial: FRAME seq=1"])
         repeated = [s.replace("req=5", "req=6").replace("seq=1", "seq=2") for s in rows]
         self.assertEqual(measure(rows + repeated)["provider_snapshot_step"], [0])
+
+    def test_http_phases(self):
+        rows = ["BEGIN req=5", "OPEN", "CONNECTED", "HEADERS", "FETCH req=5 status=200",
+                "PUBLISH req=5 seq=1 provider_ms=1000 position_ms=900 feed=0",
+                "SUBMIT seq=1", "FRAME seq=1"]
+        result = measure(f"mono_ms={i * 10} runner_ms=2000 trial: {event}"
+                         for i, event in enumerate(rows))
+        for phase in ("open_including_dns_tcp_tls_write", "response_headers", "body_and_cleanup"):
+            self.assertEqual(result[phase], [10])
+
+    def test_snapshot(self):
+        from compare import snapshot
+        for now in (1700000000, 1700000000000):
+            stamp, tracks = snapshot({"now": now, "ac": [
+                {"hex": "a", "lat": 0, "lon": 0, "seen_pos": 1.25},
+                {"hex": "b", "lat": 0, "lon": 0, "seen_pos": 61}]})
+            self.assertEqual(stamp, 1700000000000)
+            self.assertEqual(tracks, {"a": stamp - 1250})

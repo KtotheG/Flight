@@ -10,7 +10,14 @@ def measure(lines):
     events = defaultdict(dict)
     results = defaultdict(list)
     last = {}
+    request = None
     for line in lines:
+        phase = re.search(r"trial: (OPEN|CONNECTED|HEADERS)\b", line)
+        if phase and request is not None:
+            stamp = re.search(r"mono_ms=(\d+)", line)
+            if stamp:
+                events[phase[1]][request] = int(stamp[1])
+            continue
         match = re.search(r"trial: (BEGIN|FETCH|PUBLISH|SUBMIT|FRAME) ", line)
         if not match:
             continue
@@ -20,6 +27,8 @@ def measure(lines):
             continue
         if stage != "FRAME":
             key = row["req" if stage in ("BEGIN", "FETCH") else "seq"]
+            if stage == "BEGIN":
+                request = key
             events[stage][key] = row
             continue
         seq = row["seq"]
@@ -37,6 +46,11 @@ def measure(lines):
             raise ValueError("Inconsistent event order")
         for name, a, b in zip(("request", "processing", "ui_wait", "display"), times, times[1:]):
             results[name].append(b - a)
+        phases = [events[k].get(req) for k in ("OPEN", "CONNECTED", "HEADERS")]
+        if None not in phases and times[0] <= phases[0] <= phases[1] <= phases[2] <= times[1]:
+            results["open_including_dns_tcp_tls_write"].append(phases[1] - phases[0])
+            results["response_headers"].append(phases[2] - phases[1])
+            results["body_and_cleanup"].append(times[1] - phases[2])
         source, position, feed = pub["provider_ms"], pub["position_ms"], pub["feed"]
         if source > 0:
             if feed in last:

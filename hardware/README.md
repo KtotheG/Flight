@@ -72,3 +72,10 @@ exceeds the cap. With that cable and tax assumption shipping must stay
 at or below $20.30. No destination quote, current stock, mounting kit
 or enclosure fabrication price is verified. Confirm 5 V input at the
 board under combined display, SD and radio load before physical signoff.
+
+Independent cross-check against the [Waveshare 7B repository](https://github.com/waveshareteam/ESP32-P4-WIFI6-Touch-LCD-7B/tree/452e998af0fdf200f9ce154efb1f5509854b8b6b)
+supports 32 MB NOR, 32 MB PSRAM, C6 over SDIO and 1024 × 600
+GT911/EK79007 setup with 52 MHz pixel clock and two 1 Gbit/s lanes.
+The vendor Wi-Fi example uses esp_wifi_remote 1.2.5. Flight locks 0.14.5.
+Matching panel parameters do not establish factory C6 firmware compatibility.
+Do not combine the newer adapter-based BSP with the existing LVGL port.

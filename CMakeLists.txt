@@ -62,3 +62,26 @@ if(FLIGHT_COMPANION_TRIAL)
     idf_component_get_property(companion_target main COMPONENT_LIB)
     target_compile_definitions(${companion_target} PRIVATE FLIGHT_COMPANION_TRIAL=1)
 endif()
+if(FLIGHT_COMPANION_TRIAL)
+    set(rpc_source "${hosted_dir}/host/drivers/rpc/core/rpc_core.c")
+    file(READ "${rpc_source}" rpc_text)
+    set(anchor "/* Allocate app struct for response */")
+    set(guard [=[
+        ctrl_cmd_t key = {.uid = proto_msg->uid, .msg_id = proto_msg->msg_id};
+        if (!key.uid || (CALLBACK_AVAILABLE != is_sync_resp_sem_available(key.uid) &&
+                         CALLBACK_AVAILABLE != is_async_resp_callback_available(&key))) {
+            ESP_LOGW(TAG, "Drop orphan response uid=%lu", (unsigned long)key.uid);
+            rpc__free_unpacked(proto_msg, NULL);
+            return SUCCESS;
+        }
+    ]=])
+    string(FIND "${rpc_text}" "${anchor}" found)
+    if(found EQUAL -1)
+        message(FATAL_ERROR "ESP-Hosted RPC trial hook not found")
+    endif()
+    string(REPLACE "${anchor}" "${guard}" rpc_text "${rpc_text}")
+    set(rpc_trial "${CMAKE_CURRENT_BINARY_DIR}/trial_rpc_core.c")
+    file(CONFIGURE OUTPUT "${rpc_trial}" CONTENT "${rpc_text}" @ONLY)
+    set_source_files_properties("${rpc_source}" TARGET_DIRECTORY "${hosted}" PROPERTIES HEADER_FILE_ONLY TRUE)
+    target_sources("${hosted}" PRIVATE "${rpc_trial}")
+endif()
