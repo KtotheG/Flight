@@ -244,6 +244,10 @@ The signal does not preempt weather or photo work already running on the UI task
 
 The host dispatch stand-in passed all 32 combinations of location, link, image deferral, area due, and image due, for six draws each, with exactly one mocked call when the link is up and none when it is down. The map test now shows one download per call and separate retry deadlines. The aircraft poll is unchanged.
 
+## No foreground transfer after a missed draw
+
+`14591a8f77e41b0d35eb585e97cf712aec29ba13` on `feee19d`. `draw` returns false when `bsp_display_lock(100)` fails. The aircraft fix is still published. Area, map, and weather exchanges are skipped for that pass when the draw missed the lock or a command is already queued. The next pass can draw and then perform one exchange. A request already in progress still runs to completion. If the display lock or the command queue stays busy, weather and imagery wait. The host stand-in passed 128 states over six draws, including a lock miss and a queued command on the first draw. The aircraft poll is unchanged.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.
