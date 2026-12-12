@@ -1,0 +1,12 @@
+ms                         N    min    median    p95    max  in band
+position age at source   175      0       868  27171  57113      152
+snapshot age at FETCH    175    336      2547   4305   5385      171
+position age at FETCH    175    827      3935  29163  59853      127
+FETCH to FRAME           175    630      1552   3471   9749      171
+snapshot age at FRAME    175   1224      4179   7599  13574      122
+position age at FRAME    175   1813      5857  30047  61429       68
+snapshot step            175   6000     10000  16000  18001        0
+same-track step          130      0      9783  17121  39540        2
+Fresh snapshot with older position (>5 s): 54
+Same-track repeats: 14
+Same-track step 3–5 s and position age 0–5 s: 0
