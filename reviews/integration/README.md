@@ -117,3 +117,24 @@ after a simulated reset. Corrected result 59,000 ms. Tested the delta on
 #10 with host_tests/data/run_tests.sh. Combined source with that delta passed
 52 core and 14 installer tests, data, aircraft, phone, lost-IP and LVGL SDL
 pointer checks. This does not establish live freshness or C6 reset recovery.
+
+## 06:46 UTC · Repeated aircraft snapshots
+
+On #10 f701e0ed65a26f6793abf74424f6f5cd1fbcb702 the no-guard negative
+control failed the first-receipt assertion at the second poll. Fix
+3fb52c4d4ed5cea5acf8f8503d20ffe93bb38f3b preserves the anchor on duplicates
+and rejects regressing timestamps. Run host_tests/data/run_tests.sh with
+CJSON_DIR pointing to cJSON v1.7.19. An additional ASan/UBSan host exercise
+extracted the main.c publication block and injected time. It passed 21,600
+receptions of one fixed timestamp at four-second steps, a backward timestamp,
+recovery, a superseded response and a new range. This is simulated elapsed
+time. A sustained rollback can suppress updates until the clock catches up.
+Unknown timestamps and different providers cannot be compared this way.
+
+Applied the f701e0e..3fb52c4 source delta to the corrected preview described
+above, retaining the #25 reproducible setting. Repeated the same two profile
+build and boot procedures once per profile. All 12 ordinary and eight mounted
+boots passed. [Build hashes and boot cases](aircraft-replay.txt). Combined
+core, aircraft, data, phone, 14 installer tests, simulated lost-IP callback
+and LVGL SDL pointer workflow passed. No new double-build comparison, live
+provider cadence, real display latency, C6 restart or physical acceptance.
