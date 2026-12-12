@@ -440,7 +440,24 @@ static void test(simulation *sim)
         fputs("Selection highlight did not follow ring color\n", stderr);
         exit(EXIT_FAILURE);
     }
-    click(340, 145);
+    /* East/west jitter should not move Close out from under the finger when
+     * the selected marker is clear of both possible card locations. */
+    const float positions[] = {0.17f, 0.19f, -0.19f, -0.17f, 0.19f};
+    const int sides[] = {16, 16, 620, 620, 16};
+    for (size_t i = 0; i < sizeof positions / sizeof positions[0]; ++i) {
+        sim->tracks[1].east = positions[i];
+        flight_ui_render(sim->ui, &sim->view);
+        pump();
+        if (lv_obj_get_x(card) != sides[i]) {
+            fprintf(stderr, "Inspector changed sides incorrectly at east %.2f\n", positions[i]);
+            exit(EXIT_FAILURE);
+        }
+    }
+    pointer_button(340, 145, SDL_MOUSEBUTTONDOWN);
+    sim->tracks[1].east = 0.17f;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    pointer_button(340, 145, SDL_MOUSEBUTTONUP);
     expect(sim, FLIGHT_UI_TRACK, 0, "", events_before + 3);
     expect_detail(root, NULL);
     expect_controls(root, true);

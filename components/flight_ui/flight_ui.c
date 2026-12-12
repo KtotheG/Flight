@@ -63,6 +63,7 @@ struct flight_ui {
     lv_obj_t *detail;
     lv_obj_t *detail_source;
     char selected_id[7];
+    bool detail_left;
     lv_obj_t *header;
     lv_obj_t *toolbar;
     lv_obj_t *controls;
@@ -563,8 +564,14 @@ static void render_detail(flight_ui *ui, const flight_ui_view *view,
             memcpy(ui->selected_id, selected->id, sizeof ui->selected_id);
             lv_label_set_text_fmt(ui->detail_title, "AIRCRAFT  /  %s", selected->id);
         }
-        /* Keep the marker visible and leave photo credits above either position. */
-        lv_obj_set_x(ui->detail_panel, selected->east > 0.18f ? 16 : 620);
+        /* Either side clears the 94 px marker by at least 7 px within
+         * +/-54 px of center. Keep Close still while a track jitters here. */
+        bool left = selected->east > 0.18f ||
+                    (!changed && ui->detail_left && selected->east >= -0.18f);
+        if (left != ui->detail_left) {
+            ui->detail_left = left;
+            lv_obj_set_x(ui->detail_panel, left ? 16 : 620);
+        }
         if (changed || strcmp(lv_label_get_text(ui->detail), view->detail)) {
             lv_label_set_text(ui->detail, view->detail);
             lv_obj_t *body = lv_obj_get_parent(ui->detail);
@@ -572,7 +579,9 @@ static void render_detail(flight_ui *ui, const flight_ui_view *view,
             if (changed) lv_obj_scroll_to_y(body, 0, LV_ANIM_OFF);
             else lv_obj_readjust_scroll(body, LV_ANIM_OFF);
         }
-        lv_label_set_text(ui->detail_source, lv_label_get_text(ui->traffic));
+        const char *source = lv_label_get_text(ui->traffic);
+        if (strcmp(lv_label_get_text(ui->detail_source), source))
+            lv_label_set_text(ui->detail_source, source);
     } else if (ui->selected_id[0]) {
         ui->selected_id[0] = 0;
         lv_label_set_text(ui->detail, "");
