@@ -1,0 +1,50 @@
+Local rehearsal only. Tree 7441674a5aa2bd2f2cd961f4ddaee3518de61204 from b6dc3ce with #27 10d89bd #28 6e1fd52 #29 c9ec92e #30 f88fb30 #31 4277ca0
+Building rev3
+Sat Dec 12 18:30:35 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+0334c10f49b1db12fcba9d351630b7155fc8c6bfb9dce55df0a9212b65419609  out/airspace_personal.bin
+a4bc3ff59b1c442f0a739d084a7e3b0b7f90f44c91be7b2677bc05f98d5e010b  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 18:34:20 UTC 2026
+Building early
+Sat Dec 12 18:34:20 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+a6ac696823455eb1e1d39099b0ee338e0e82e970bd38244a382783aa7837391a  out/airspace_personal.bin
+3dd11e46ed5b0919a0ea64fc0323b30f0b836b9ffda86e46fac57e021811c553  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed
+early passed
+Sat Dec 12 18:37:48 UTC 2026
+Additional temporary sanitizer test diff against combined host_tests/radar/test.c. Passed 144 alternating viewport publications using simulated time and HTTP fixtures.
+--- original
++++ extended
+@@ -252,6 +252,17 @@
+     before = calls;
+     assert(!get(&map, 3599) && calls == before);
+     assert(!flight_radar_publish(&other, &observed));
++    status = 200;
++    for (int i = 0; i < 144; ++i) {
++        stamp += 600;
++        elapsed += INT64_C(600000000);
++        const flight_map *v = i % 2 ? &other : &map;
++        complete(v);
++        const uint8_t *p = flight_radar_publish(v, &observed);
++        assert(p && observed == stamp && allocations == 2);
++        assert(p == (i % 2 ? first : second));
++    }
++    puts("144 simulated alternating radar frames after HTTP 403 cooldown, two canvas allocations");
+     free(front.pixels);
+     free(back.pixels);
+     lv_free(png);
