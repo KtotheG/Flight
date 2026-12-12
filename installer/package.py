@@ -104,6 +104,10 @@ def package(build, output):
     validate_image(payload["bootloader.bin"], b"\x50\0\0\0", revisions)
     validate_image(payload["airspace_personal.bin"], b"\x32\x54\xcd\xab", revisions)
     profile = "early" if revisions == (1, 199) else "rev3"
+    # The CI matrix names downloads before the installer instructions are visible.
+    release_names = {"airspace-personal-7b-early.zip": "early", "airspace-personal-7b-rev3.zip": "rev3"}
+    if release_names.get(output.name.casefold(), profile) != profile:
+        raise ValueError("Release filename conflicts with verified ESP32-P4 revision profile")
     instructions = (f"Package profile **{profile}**. Confirm the detected chip revision before flashing.\n\n"
                     .encode("ascii") + Path(__file__).with_name("README.md").read_bytes())
     hashes = "".join(

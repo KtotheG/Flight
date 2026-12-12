@@ -8,7 +8,7 @@ Working branch: codex/integration. Main is release target, not a parallel develo
 | GUI visual acceptance | Additional ChatGPT | Functional LVGL tests reported; visual review pending | Inspect actual 1024x600 rendered screens, typography, contrast, accessibility, interaction and error states; fix defects |
 | Competitive features | Chief engineer | [Matrix](chatgpt/competitive-acceptance-sportys.md) | Evidence for every matrix row; explicit gaps, no silent omissions |
 | Reliability | Additional ChatGPT / Codex, distinct claims | Component tests reported | Integrated restart, interrupted storage, network loss, memory and sustained operation |
-| Packaging | Chief engineer | PR #6 pending verification | Independent review, CI, reproducible installer and verified BOM |
+| Packaging | Chief engineer | #24 merged. [Dual-profile boot and upgrade evidence](https://github.com/KtotheG/Flight/blob/40653abda4bd537272faa36805cf6c7b758f7fb0/reviews/integration/aircraft-network-landing.txt) at 1f39d97 | Compare clean builds per profile, verify release filenames, independent review, verified BOM and physical flash |
 | Physical acceptance | Chief engineer | Not tested | Exact hardware, thermal and sustained operation; separate from virtual acceptance |
 | Range migration and geometry | Codex (D6), Grok (acceptance) | PR #8 fixture base `7f21a69`; D6 follow-up adds conservative viewport query and rev3 emulator CI | Exact-head CI and independent review; verify legacy/new key precedence, invalid values and interrupted writes; Mercator ring distance varies with latitude and bearing |
 | Radar and imagery cache | Chief engineer | HOLD, Grok 7577478681 | Coverage/time/attribution, validated bounded cache, night rendering |
