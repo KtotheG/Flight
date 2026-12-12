@@ -23,6 +23,8 @@ else
     git -C "$root" archive HEAD | tar -x -C "$scratch/app"
     cd "$scratch/app"
     cat sdkconfig.rev3 >> sdkconfig.defaults
+    # Release idle TLS record buffers while keeping key material in internal RAM.
+    echo CONFIG_MBEDTLS_DYNAMIC_BUFFER=y >> sdkconfig.defaults
     idf.py -DFLIGHT_FRAME_TRIAL=ON build
     build="$scratch/app/build"
 fi

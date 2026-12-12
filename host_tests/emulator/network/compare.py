@@ -13,7 +13,7 @@ SOURCES = (
 
 def snapshot(data):
     value = data["now"]
-    if not isinstance(value, (float, int)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
         raise ValueError("Missing provider timestamp")
     stamp = round(value * 1000 if value < 1e11 else value)
     if not 1e12 <= stamp < 1e14:
@@ -21,10 +21,18 @@ def snapshot(data):
     positions = {}
     for ac in data["ac"]:
         age = ac.get("seen_pos")
-        if (isinstance(age, (int, float)) and math.isfinite(age) and 0 <= age <= 60
+        if (not isinstance(age, bool) and isinstance(age, (int, float)) and math.isfinite(age) and 0 <= age <= 60
                 and ac.get("hex") and ac.get("lat") is not None and ac.get("lon") is not None):
             positions[ac["hex"]] = stamp - round(age * 1000)
     return stamp, positions
+
+
+def age_summary(received, positions):
+    ages = sorted(received - p for p in positions.values())
+    return (statistics.median(ages) if ages else None,
+            ages[math.ceil(.95 * len(ages)) - 1] if ages else None,
+            sum(0 <= age <= 5000 for age in ages),
+            sum(age < 0 for age in ages))
 
 
 def compare(host, path):
@@ -47,11 +55,12 @@ def compare(host, path):
             if len(body) > 262144:
                 raise ValueError("Oversize")
             stamp, positions = snapshot(json.loads(body))
+            middle, tail, fresh, future = age_summary(received, positions)
             changes = [positions[k] - previous[k] for k in positions.keys() & previous.keys()]
             print("BENCH", host, index, "cold", cold, "http_ms", elapsed,
                   "snapshot_step", stamp - last if last else None,
                   "receipt_lag", received - stamp, "tracks", len(positions),
-                  "median_age", statistics.median(received - p for p in positions.values()) if positions else None,
+                  "median_age", middle, "p95_age", tail, "age_0_5", fresh, "future", future,
                   "matched", len(changes), "steps_3_5", sum(3000 <= d <= 5000 for d in changes))
             previous, last = positions, stamp
     except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError, AttributeError) as error:

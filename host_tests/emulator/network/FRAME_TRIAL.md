@@ -42,3 +42,18 @@ connections separately. This is an independent set of observations at
 the same public airport, not simultaneous aircraft or a panel test.
 OPEN to CONNECTED includes DNS, TCP, TLS and sending the request.
 HEADERS to FETCH includes response reading and cleanup.
+
+The frame-only clean build enables IDF dynamic TLS record buffers.
+Check CONFIG_MBEDTLS_DYNAMIC_BUFFER in a supplied build before comparing.
+TLS allocations stay internal. Check RAIN_HEAP, RAIN_HTTP, RAIN_RESULT
+and RAIN_FLUSH in order. The low watermark covers the entire boot.
+A successful fetch alone does not establish that a tile reached LVGL.
+Check the underlying certificate and allocation logs on HTTP status zero.
+
+Compare device_begin_gap with runner_begin_gap across all consecutive
+request starts, including failed requests. The former is based on ESP log
+ticks and the latter on the receiving process monotonic clock. Missing
+ticks or non-increasing device time break the pair. runner_minus_device_gap
+includes transport jitter. Host age_0_5 counts receipt ages in [0,5000] ms
+among tracks with usable positions and seen_pos in [0,60] seconds.
+Future positions are counted separately. p95_age uses nearest rank.

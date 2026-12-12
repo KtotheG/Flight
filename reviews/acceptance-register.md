@@ -63,3 +63,8 @@ No production restart or automatic merge authorized by this evidence.
 [Precipitation and recovery](chatgpt/2026-12-12-radar.md). Verified synthetic
 compositing and controls plus individual paired faults in isolated firmware.
 Require live imagery, repeated recovery, exact-head review and physical checks.
+
+December 12 live replay at b94c6f0: 0/15 frames within five seconds of
+source at runner UART, radar failed closed during signature verification
+after MPI allocation failure. [Diagnosis and follow-up tests](chatgpt/2026-12-12-radar.md#live-paired-baseline-and-recovery-diagnostics).
+Keep freshness, live precipitation and sustained radio recovery open.

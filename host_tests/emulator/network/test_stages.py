@@ -36,3 +36,25 @@ class StageTest(unittest.TestCase):
                 {"hex": "b", "lat": 0, "lon": 0, "seen_pos": 61}]})
             self.assertEqual(stamp, 1700000000000)
             self.assertEqual(tracks, {"a": stamp - 1250})
+
+    def test_separate_clocks(self):
+        result = measure([
+            "mono_ms=20 I (10) trial: BEGIN req=1",
+            "mono_ms=25 trial: FETCH req=1 status=0",
+            "mono_ms=16020 I (4010) trial: BEGIN req=2",
+            "mono_ms=17020 I (10) trial: BEGIN req=1",
+            "mono_ms=18020 trial: BEGIN req=2",
+            "mono_ms=19020 I (2010) trial: BEGIN req=3",
+        ])
+        self.assertEqual(result["device_begin_gap"], [4000])
+        self.assertEqual(result["runner_begin_gap"], [16000])
+        self.assertEqual(result["runner_minus_device_gap"], [12000])
+
+    def test_age_summary(self):
+        from compare import age_summary, snapshot
+        self.assertEqual(age_summary(0, {}), (None, None, 0, 0))
+        self.assertEqual(age_summary(6000, dict(a=6001, b=6000, c=1000, d=999)),
+                         (2500, 5001, 2, 1))
+        _, tracks = snapshot({"now": 1700000000, "ac": [
+            {"hex": "x", "lat": 0, "lon": 0, "seen_pos": False}]})
+        self.assertEqual(tracks, {})

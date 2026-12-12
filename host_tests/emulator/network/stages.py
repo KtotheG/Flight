@@ -11,6 +11,7 @@ def measure(lines):
     results = defaultdict(list)
     last = {}
     request = None
+    previous_begin = None
     for line in lines:
         phase = re.search(r"trial: (OPEN|CONNECTED|HEADERS)\b", line)
         if phase and request is not None:
@@ -29,6 +30,19 @@ def measure(lines):
             key = row["req" if stage in ("BEGIN", "FETCH") else "seq"]
             if stage == "BEGIN":
                 request = key
+                # ESP log ticks and host monotonic timestamps share units,
+                # but emulation need not run at wall speed. Include failed
+                # attempts here so HTTP success cannot bias scheduling data.
+                tick = re.search(r"\bI \((\d+)\) trial: BEGIN ", line)
+                current = (int(tick[1]), row["mono_ms"]) if tick else None
+                if current and previous_begin:
+                    device = current[0] - previous_begin[0]
+                    host = current[1] - previous_begin[1]
+                    if device > 0 and host >= 0:
+                        results["device_begin_gap"].append(device)
+                        results["runner_begin_gap"].append(host)
+                        results["runner_minus_device_gap"].append(host - device)
+                previous_begin = current
             events[stage][key] = row
             continue
         seq = row["seq"]

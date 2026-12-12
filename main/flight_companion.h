@@ -11,7 +11,14 @@ typedef struct {
     bool locked;
     unsigned timeouts;
     int64_t healthy_since_ms;
+    int64_t last_reply_ms;
 } flight_companion;
+
+static inline bool flight_companion_rearmed(const flight_companion *state)
+{
+    return state->healthy_since_ms > 0 &&
+           state->last_reply_ms - state->healthy_since_ms >= 600000;
+}
 
 static inline bool flight_companion_sample(flight_companion *state, int64_t now_ms,
                                            bool replied, bool timed_out)
@@ -19,8 +26,13 @@ static inline bool flight_companion_sample(flight_companion *state, int64_t now_
     if (replied) {
         state->seen_reply = true;
         state->timeouts = 0;
-        if (!state->healthy_since_ms) state->healthy_since_ms = now_ms;
-        if (now_ms - state->healthy_since_ms >= 600000) state->locked = false;
+        /* A stalled monitor is not evidence of continuous health. Allow
+         * the 5 s poll delay and up to one 5 s RPC deadline. */
+        if (!state->healthy_since_ms || now_ms <= state->last_reply_ms ||
+            now_ms - state->last_reply_ms > 10000)
+            state->healthy_since_ms = now_ms;
+        state->last_reply_ms = now_ms;
+        if (flight_companion_rearmed(state)) state->locked = false;
         return false;
     }
     state->healthy_since_ms = 0;

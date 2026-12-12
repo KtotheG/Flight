@@ -34,6 +34,11 @@ static bool fetch(rain_job *job, const char *url, char **data, size_t *size)
     flight_http_result info;
     int status = flight_https_exchange(url, NULL, 7000, data, size, &info);
 #ifdef FLIGHT_FRAME_TRIAL
+    const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    ESP_LOGI("trial", "RAIN_HEAP internal=%u largest=%u low=%u",
+             (unsigned)heap_caps_get_free_size(caps),
+             (unsigned)heap_caps_get_largest_free_block(caps),
+             (unsigned)heap_caps_get_minimum_free_size(caps));
     ESP_LOGI("trial", "RAIN_HTTP status=%d bytes=%u", status, (unsigned)*size);
 #endif
     if (status == 429 || status == 403) job->cooldown = 3600;

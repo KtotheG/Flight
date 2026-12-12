@@ -816,7 +816,7 @@ static void monitor_companion(void)
         bool timeout = result == ESP_FAIL && ended - started >= 4900000;
         bool reply = result == ESP_OK && version.major1 != 0;
         bool restart = flight_companion_sample(&state, ended / 1000, reply, timeout);
-        if (state.healthy_since_ms && ended / 1000 - state.healthy_since_ms >= 600000) recovery_lock = 0;
+        if (flight_companion_rearmed(&state)) recovery_lock = 0;
         if (restart) {
             ESP_LOGW("resetprobe", "slave_reset rc=%d", (int)esp_hosted_slave_reset());
             vTaskDelay(pdMS_TO_TICKS(2000));
