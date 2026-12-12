@@ -138,3 +138,39 @@ boots passed. [Build hashes and boot cases](aircraft-replay.txt). Combined
 core, aircraft, data, phone, 14 installer tests, simulated lost-IP callback
 and LVGL SDL pointer workflow passed. No new double-build comparison, live
 provider cadence, real display latency, C6 restart or physical acceptance.
+
+## 07:47 UTC · Installer and aircraft integration
+
+[Installer #24 de41614](https://github.com/KtotheG/Flight/actions/runs/48948171621)
+passed all six GitHub checks. Before the correction, four valid-digest SPI header
+variants and four contradictory manifest/config variants were accepted. Afterward
+all 17 installer tests passed. Two retained IDF builds packaged twice each gave
+identical same-input ZIPs. Extracted instructions identify the profile.
+
+[Combined preview boots](installer-boots.txt) use the preceding aircraft preview
+plus the 3fb52c4..4e4d6bb header and test delta and de41614 installer scripts.
+Both P4 builds, six ordinary and four mounted ESP-EMU starts per profile, core,
+aircraft, cache, phone, lost-IP callback, SDL and installer tests passed. This is
+one build per profile, no clean repeatability result for this delta, live network
+or physical acceptance. No changes to workflows or integration.
+
+### Source conflict resolution for the chief
+
+[Source resolution candidate](aircraft-resolution.diff), SHA256
+3f0158dcb0056b14847ed5e1c3a13793ad2cb834aa5b5860092d9c563cfdfaab,
+is a partial resolution for #12 08f6cfffdf45110bd056c05ef08d4a91821a8d1b
+and #10 4e4d6bbc8440a4734f577e1f655ede32e1b4a8a3 only. Recheck actual
+landing files before applying. The patch assumes the automatic combination
+with the following seven conflicted paths initially taken from #12.
+
+- components/flight_data/CMakeLists.txt, flight_map.c and include/flight_map.h
+- host_tests/data/run_tests.sh and test_data.c
+- main/main.c and sdkconfig.rev3
+
+Keep test_aircraft_pipeline.c from #10 before applying. The header and rev3
+defaults stay at #12, retaining tenths and the ECC workaround. The other five
+conflicts and the geometry test are covered by the patch. The host data suite
+passed after git apply --check and git apply on an isolated export. Components,
+main/main.c and host data files matched the combined preview byte for byte.
+The latter preview separately includes #11 lost-IP handling. Preserve both
+CI suites and rerun review and CI on the actual reconciled commit.
