@@ -21,6 +21,10 @@
 
 GitHub places the firmware ZIP inside a download archive. Extract the outer layer first. If you already have the inner ZIP, skip that step. On Windows, open PowerShell in its folder and run `Get-FileHash -Algorithm SHA256 .\airspace-personal-7b-early.zip | Format-List` or substitute the rev3 filename. Compare every character with the corresponding row, ignoring case. Extract the verified ZIP to a fresh folder. Check the first line of README.md for the matching profile. Run `Get-FileHash -Algorithm SHA256 .\*.bin | Format-List` inside the extracted folder and compare all three hashes by filename with SHA256SUMS. Stop on any mismatch.
 
+### Optional offline preparation with Python 3.9 or newer
+
+Extract the bench kit into a fresh folder and leave the two inner archives beside `prepare.py`. Confirm the detected P4 silicon revision and 32 MB capacity first. In that folder run `python prepare.py REVISION`, replacing REVISION with the actual dotted silicon revision, including the minor number. The script checks the matching c7953c7 archive digest and all three binaries, creates a new profile folder, checks readback and prints the three offsets. It cannot detect the connected board. Use the files only if it reports **Verified three files**. On any error stop and use a fresh extraction. This optional path requires no network or device access.
+
 ## Flash once
 
 Open Espressif's [Windows Flash Download Tool](https://www.espressif.com/en/support/download/other-tools). Choose **ESP32-P4 → Develop → UART**, the board's COM port, 115200 baud, DIO, 80 MHz and 32 MB. Check exactly these three rows from that same folder.
