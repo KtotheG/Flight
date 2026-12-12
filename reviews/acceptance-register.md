@@ -3,23 +3,30 @@ Working branch: codex/integration. Main is release target, not a parallel develo
 
 ## Product scorecard · 12 December 2026 UTC
 
-Baseline [2fd8fc3](https://github.com/KtotheG/Flight/commit/2fd8fc389e696386488aa8dad4d128c498f4b506). No gate closed here. PR numbers identify unmerged candidates. Independent review is separate from host tests, CI and emulation. [Acceptance criteria](chatgpt/competitive-acceptance-sportys.md) · [Interactive simulator captures](screens/README.md) · [Review queue](https://github.com/KtotheG/Flight/issues/1#issuecomment-7643245495).
+Baseline [c7953c7](https://github.com/KtotheG/Flight/commit/c7953c76cf404124267db449c8e3c3e4f90e6e46). No gate closed here. The integration column separates landed changes and candidates. Independent review is separate from host tests, CI and emulation. [Acceptance criteria](chatgpt/competitive-acceptance-sportys.md) · [Interactive simulator captures](screens/README.md) · [Review queue](https://github.com/KtotheG/Flight/issues/1#issuecomment-7661067165).
 
 | Capability | Implementation evidence | Independent review | Integration | Remaining blocker | Physical test |
 |---|---|---|---|---|---|
-| Native Wi-Fi and recovery | [50-minute repeat passed, three controlled resets](screens/companion.txt) | Partial #11 callback review | #7, #11, trial #25 | Rapid third outage lockout, WAN loss and restoration, startup race | Factory C6, router loss and reboot |
-| Live aircraft and freshness | [Six paired clock traces](timing/README.md) | Pending | #10 and #25 | Sustained 3–5 s source updates and age, quota and clock alignment | Compare provider timestamps with actual panel |
-| Selection and details | [SIM100 selected](screens/selection.png) | Pending | #25 | Complete fields, missing values and expired tracks | Touch targets and readability |
+| Native Wi-Fi and recovery | [50-minute repeat passed, three controlled resets](screens/companion.txt) | Earlier #27 HOLD, fixes awaiting review | #7 and #11 landed, #27 pending | Rapid third outage lockout, WAN loss and restoration, startup race | Factory C6, router loss and reboot |
+| Live aircraft and freshness | [175-frame timing analysis](aircraft-sensitivity/README.md) | #31 CLEAR for dispatch only | #10 and #31 landed | Sustained 3–5 s source updates and age, quota and clock alignment | Compare provider timestamps with actual panel |
+| Selection and details | [Combined inspector simulation](integration/inspector-radar.png) | #28 corrections awaiting re-review | #28 pending | Complete fields, missing values and expired tracks | Touch targets and readability |
 | Finder, follow, history and routes | Partial selection only demonstrated | Pending | Open | Search coverage, bounded history and corroborated endpoints | Exercise real traffic and track loss |
 | Alerts and audio | Squawk parsing tested | Pending | Open | Fresh-only events, deduplication, mute and test | Board audio or documented gap |
 | Weather and airports | [Five tabs](screens/taf.png) and [keyboard](screens/keyboard.png) | Pending | Candidate UI | Live sources, favorites, regional gaps and stale behavior | Online and offline checks |
-| Precipitation | Four live tiles reached LVGL in trial, [synthetic control](screens/rain.png) | Pending | #25 trial | Sustained refresh, legend, stale cache and release port | Verify alignment, refresh and touch |
-| Aerial imagery and cache | Both profiles passed mounted synthetic cache boots | Static review complete | #21 | SD I/O faults, coverage, attribution and night transition | Removable SD and power loss |
+| Precipitation | Four live tiles reached LVGL in trial, [synthetic control](screens/rain.png) | Pending | #29 pending | Sustained refresh, legend, stale cache and release port | Verify alignment, refresh and touch |
+| Aerial imagery and cache | Both profiles passed mounted synthetic cache boots | Static review complete | #21 landed | SD I/O faults, coverage, attribution and night transition | Removable SD and power loss |
 | Aircraft photos and uploads | Fallback shown | Pending | Open | Licensing, upload validation and secure LAN workflow | Phone upload and SD recovery |
-| Range and persistence | [25](screens/map25.png) to [30 NM](screens/map30.png), migration fixtures | Older review only | #12 and #25 | Range geometry, interrupted writes and exact-head review | Cold boot and power cycle |
+| Range and persistence | [25](screens/map25.png) to [30 NM](screens/map30.png), migration fixtures | Migration reviewed | #12 landed | Range geometry, interrupted writes and exact-head review | Cold boot and power cycle |
 | Touch, LAN and visual design | [Settings](screens/settings.png), [offline](screens/offline.png), phone mocks | Pending | Candidate UI | Contrast, keyboard, relocation and concurrent controls | Panel, phone and daylight |
-| Installer and integrity | [Mixed revision fix](https://github.com/KtotheG/Flight/blob/a47aff9fde9fb01c65f4b8ece0f14c53e17bf03c/reviews/chatgpt/2026-12-12-profile-replay.md), early clean rebuilds matched | #6 findings, fixes pending review | #6, #24 and #25 | Rev3 clean comparison, independent install validation | Flash correct profile and restore |
-| Endurance and hardware | SDL cycles, thermal model, paired fault trial | Pending | Open | [Delivered BOM under $125](../hardware/README.md), fit, thermal and extended integrated soak | Power, temperature, RF and long run |
+| Installer and integrity | [Mixed revision fix](https://github.com/KtotheG/Flight/blob/a47aff9fde9fb01c65f4b8ece0f14c53e17bf03c/reviews/chatgpt/2026-12-12-profile-replay.md), early clean rebuilds matched | #30 CLEAR for descriptors | #24, #26 and #30 landed | Rev3 clean comparison, independent install validation | Flash correct profile and restore |
+| Endurance and hardware | SDL cycles, thermal model, paired fault trial | Pending | Open | [Delivered BOM under $125 unverified](integration/bom-55.md), fit, thermal and extended integrated soak | Power, temperature, RF and long run |
+
+### Critical path after the trial
+
+- Dec 12, Codex integrated [#30](https://github.com/KtotheG/Flight/actions/runs/49033709555) and [#31](https://github.com/KtotheG/Flight/actions/runs/49034428942). [Two-profile rehearsal](integration/combined-62.txt) includes pending work. The [1,200-update synthetic soak](integration/soak-61.txt) predates the latest GUI and credit fixes.
+- Dec 13, ChatGPT to decide each pending head separately. Codex to reproduce each HOLD or integrate after exact clearance and verify post-merge CI. Run stored-range and pressed-Close cases alongside the two-line imagery credit.
+- Dec 14–16 is a conditional first bench candidate window. At two cleared integrations this cycle, allow at least two comparable review cycles for three revised heads. Codex to measure provider age through panel flush, radar peak memory with mounted storage and repeated companion outages. No physical pass assumed.
+- Final delivery still depends on remaining capability rows, verified delivered pricing, board availability, physical function checks, a minimum 24-hour default-network soak and owner acceptance. There is no measured completion rate for these gates yet.
 
 ### Evidence and ownership
 

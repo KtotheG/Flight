@@ -1,0 +1,30 @@
+Rehearsal tree d9b9cb91eb06376500ca5517c843acbe14615dea. Integrated c7953c7 plus pending #27 5083905 #28 2b6c2d2 #29 8075241.
+Building rev3
+Sat Dec 12 22:22:31 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+b0795a96d42dd1ce649ac023f8591bd1e73e4680e4219734f06e7cce900e4ac2  out/airspace_personal.bin
+d4830157a9add8c89d6d5b397937cab9fe2f96d2acc744676ad790c6de61ce0b  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 22:25:59 UTC 2026
+Building early
+Sat Dec 12 22:25:59 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+413e2f8f2cd08211928f34abe5d35bc3cbe49f1aff2ac77366dc83464ef6ccba  out/airspace_personal.bin
+c66e5796251e675cff56575224cef75be7b406e1165b29892977a1ce36df88b1  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed
+early passed
+Sat Dec 12 22:29:27 UTC 2026
+Each archive passed CRC, manifest and 18 negative single-bit controls. No independent clean rebuild or physical flash claim.
