@@ -823,9 +823,11 @@ static void monitor_companion(void)
             version = (esp_hosted_coprocessor_fwver_t){0};
             esp_err_t checked = esp_hosted_get_coprocessor_fwversion(&version);
             ESP_LOGW("resetprobe", "version rc=%d major=%u", (int)checked, (unsigned)version.major1);
-            if (checked != ESP_OK || !version.major1)
+            if (checked != ESP_OK || !version.major1) {
                 atomic_store(&restart_requested, true);
-            return;
+                return;
+            }
+            flight_companion_sample(&state, esp_timer_get_time() / 1000, true, false);
         }
         vTaskDelay(pdMS_TO_TICKS(5000));
     }

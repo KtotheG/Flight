@@ -42,6 +42,11 @@ int main(void) {
     static unsigned char pixels[256*256*4];
     for(unsigned i=0;i<sizeof pixels;i+=4){pixels[i]=24;pixels[i+1]=19;pixels[i+2]=101;pixels[i+3]=129;}
     assert(!lodepng_encode32(&png,&pnglen,pixels,256,256));
+    assert(rain_tile_header(png,pnglen));
+    unsigned char depth=png[24];
+    png[24]=16;
+    assert(!rain_tile_header(png,pnglen));
+    png[24]=depth;
     rain_job job={0};
     assert(flight_map_init(&job.map,40641300,-73778100,250));
     assert(download(&job));

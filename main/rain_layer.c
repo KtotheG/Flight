@@ -41,6 +41,18 @@ static bool fetch(rain_job *job, const char *url, char **data, size_t *size)
     return status == 200;
 }
 
+static bool rain_tile_header(const unsigned char *bytes, size_t size)
+{
+    /* Pinned LVGL decodes native scanlines into a 4-byte-per-pixel
+     * draw buffer before color conversion. Reject 16-bit samples. */
+    static const unsigned char expected[] = {
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R',
+        0, 0, 1, 0, 0, 0, 1, 0
+    };
+    return bytes && size >= 33 && !memcmp(bytes, expected, sizeof expected) &&
+           (bytes[24] == 1 || bytes[24] == 2 || bytes[24] == 4 || bytes[24] == 8);
+}
+
 static bool download(rain_job *job)
 {
     flight_radar_plan plan;
@@ -67,18 +79,33 @@ static bool download(rain_job *job)
         lv_draw_buf_t *decoded_tile = NULL;
         unsigned w = 0, h = 0;
         /* Bound dimensions before allowing the decoder to allocate pixels. */
-        bool ok = fetch(job, url, &data, &size) && size >= 33 &&
-            !memcmp(data + 16, "\0\0\1\0\0\0\1\0", 8) &&
+        bool ok = fetch(job, url, &data, &size) &&
+            rain_tile_header((const unsigned char *)data, size) &&
             bsp_display_lock(100);
         if (ok) {
-            ok = !lodepng_decode32((unsigned char **)&decoded_tile, &w, &h,
-                                    (const unsigned char *)data, size) &&
-                 w == 256 && h == 256 && decoded_tile && decoded_tile->data &&
+            LodePNGState decoder;
+            lodepng_state_init(&decoder);
+            decoder.decoder.zlibsettings.max_output_size = FLIGHT_RADAR_RGBA_BYTES + 512;
+#ifdef LODEPNG_COMPILE_ANCILLARY_CHUNKS
+            decoder.decoder.read_text_chunks = 0;
+            decoder.decoder.max_icc_size = 32768;
+#endif
+            unsigned char *raw = NULL;
+            unsigned error = lodepng_decode(&raw, &w, &h, &decoder,
+                                             (const unsigned char *)data, size);
+            lodepng_state_cleanup(&decoder);
+            decoded_tile = (lv_draw_buf_t *)raw;
+            ok = !error && w == 256 && h == 256 && decoded_tile && decoded_tile->data &&
                  decoded_tile->header.stride == 1024 &&
-                 decoded_tile->data_size >= FLIGHT_RADAR_RGBA_BYTES &&
-                 flight_radar_paint(*target, &plan, i, decoded_tile->data);
-            if (decoded_tile) lv_draw_buf_destroy(decoded_tile);
+                 decoded_tile->data_size >= FLIGHT_RADAR_RGBA_BYTES;
             bsp_display_unlock();
+            /* This unpublished buffer belongs solely to the worker. */
+            if (ok) ok = flight_radar_paint(*target, &plan, i, decoded_tile->data);
+            if (decoded_tile) {
+                while (!bsp_display_lock(100)) vTaskDelay(pdMS_TO_TICKS(10));
+                lv_draw_buf_destroy(decoded_tile);
+                bsp_display_unlock();
+            }
         }
         free(data);
         if (!ok) return false;
@@ -156,7 +183,7 @@ void rain_layer_update(flight_ui_view *view, bool enabled, const flight_map *map
     time_t stamp = state.observed;
     struct tm utc;
     if (!gmtime_r(&stamp, &utc)) return;
-    snprintf(caption, sizeof caption, "Precipitation %02d:%02d UTC%s | RainViewer.com | Regional resolution",
+    snprintf(caption, sizeof caption, "Precipitation %02d:%02d UTC%s | RainViewer.com | Regional\nBlank areas may lack coverage.",
              utc.tm_hour, utc.tm_min, status == FLIGHT_STALE ? " STALE" : "");
     view->rain = &images[active];
     view->rain_status = caption;

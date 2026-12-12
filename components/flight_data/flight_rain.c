@@ -75,7 +75,7 @@ int64_t flight_rain_latest(const char *body, size_t len, int64_t now)
         char expected[32];
         snprintf(expected, sizeof expected, RAIN_PATH, t);
         if (strcmp(path->valuestring, expected)) goto done;
-        if (t <= now && now - t <= 1800 && t > best) best = t;
+        if (t <= now && now - t < 1800 && t > best) best = t;
     }
     cJSON_Delete(root);
     return best;

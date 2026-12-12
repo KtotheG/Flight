@@ -19,7 +19,8 @@ int main(void)
         "\"nowcast\":[" FRAME(1800000000) "]}}\r\n";
     assert(LATEST(mixed) == 1799999999);
     assert(LATEST(PAST(FRAME(1800000000))) == 1800000000);
-    assert(LATEST(PAST(FRAME(1799998200))) == 1799998200);
+    assert(!LATEST(PAST(FRAME(1799998200))));
+    assert(LATEST(PAST(FRAME(1799998201))) == 1799998201);
     assert(!LATEST(PAST(FRAME(1799998199))));
     assert(!LATEST(PAST(FRAME(1800000001))));
     assert(!LATEST(PAST("")));
