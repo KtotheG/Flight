@@ -593,6 +593,14 @@ static void refresh_weather(int64_t monotonic, int64_t now)
     else refresh_surface(weather_type, icao, monotonic, now);
 }
 
+/* A snapshot may arrive after draw() copied the previous one, or during SD
+   access. Leave its wake pending for wait_for_display() instead of sleeping
+   behind a new HTTPS request. This cannot interrupt a request in progress. */
+static bool redraw_pending(void)
+{
+    return uxQueueMessagesWaiting(commands) || (display_wake && uxSemaphoreGetCount(display_wake));
+}
+
 static bool refresh_map(const flight_map *map, int64_t monotonic, bool can_download)
 {
     /* Both cached layers are hidden in radar mode. Avoid blocking the
@@ -629,7 +637,7 @@ static bool refresh_map(const flight_map *map, int64_t monotonic, bool can_downl
                 modified[i] = info.st_mtime;
             }
         }
-        if (!exists && can_download && !requested && monotonic >= next_map[i]) {
+        if (!exists && can_download && !requested && monotonic >= next_map[i] && !redraw_pending()) {
             requested = true;
             exists = flight_https_image(url, path, png);
             sizes[i] = -1;
@@ -907,9 +915,9 @@ void app_main(void)
         }
         /* At most one foreground HTTPS exchange between draws. Alternate
            image attempts with weather opportunities even on a faulty SD. */
-        if (!rendered || uxQueueMessagesWaiting(commands)) continue;
+        if (!rendered || redraw_pending()) continue;
         if (located && online && refresh_nearest(saved, monotonic, now)) continue;
         defer_image = located && refresh_map(&map, monotonic, online && !defer_image);
-        if (online && !defer_image) refresh_weather(monotonic, now);
+        if (online && !defer_image && !redraw_pending()) refresh_weather(monotonic, now);
     }
 }
