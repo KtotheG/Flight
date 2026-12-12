@@ -318,8 +318,13 @@ int main(int argc, char **argv)
     run_worker();
     assert(!flight_wifi_online() && connects == 40);
     ap_up = address = true;
+    /* CONNECTED and GOT_IP can both precede the first AP snapshot. */
+    fail_ap = true;
     associate();
     emit(IP_EVENT_STA_GOT_IP);
+    run_worker();
+    assert(!flight_wifi_online() && notified && connects == 40);
+    fail_ap = false;
     run_worker();
     assert(flight_wifi_online() && connects == 40);
     fail_ip = true;

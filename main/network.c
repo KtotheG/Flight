@@ -73,7 +73,7 @@ static void reconcile_link(void)
     bool have_ap = accepted && esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
     /* One failed hosted read does not establish that a working station
      * dropped. Confirm once while the local interface still reports up. */
-    if (!have_ap && accepted && associated && !ap_unconfirmed &&
+    if (!have_ap && accepted && (associated || ip_seen) && !ap_unconfirmed &&
         esp_netif_is_netif_up(station)) {
         atomic_store(&online, false);
         ap_unconfirmed = check_pending = true;
