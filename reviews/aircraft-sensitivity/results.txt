@@ -1,0 +1,14 @@
+scenario   median_ms <=5s both_step_and_age longest_fresh_streak
+observed 5857 68 0 11
+half_wait 5473 75 0 12
+no_wait 4963 88 0 13
+host_replay 3949 127 1 17
+no_delay 3935 127 1 17
+source 868 152 2 24
+scenario counts per trial
+b94c6f0 15 0 0 0 8 8 13
+fd45333 36 7 10 13 24 24 33
+1d3c70e 27 6 8 10 22 22 26
+90c71f6 30 14 15 18 23 23 26
+0832401 36 21 21 24 26 26 28
+9cb73e8 31 20 21 23 24 24 26
