@@ -395,11 +395,17 @@ static void traffic_task(void *arg)
             flight_feed_fix current = traffic_fix;
             /* Identity, not a second read of the separate fields, decides publication. */
             if (result == FLIGHT_FEED_OK && flight_feed_fix_same(&req, &current)) {
-                flight_traffic_expire(&parsed, time(NULL), FLIGHT_POSITION_STALE_S);
-                traffic_published = parsed;
-                traffic_published.refresh_failed = false;
-                traffic_published_generation = req.generation;
-                traffic_published_range = req.range_nm;
+                if (traffic_published_generation == req.generation &&
+                    traffic_published_range == req.range_nm &&
+                    !flight_traffic_accept_snapshot(&parsed, &traffic_published)) {
+                    traffic_published.refresh_failed = true;
+                } else {
+                    flight_traffic_expire(&parsed, time(NULL), FLIGHT_POSITION_STALE_S);
+                    traffic_published = parsed;
+                    traffic_published.refresh_failed = false;
+                    traffic_published_generation = req.generation;
+                    traffic_published_range = req.range_nm;
+                }
             } else if (result != FLIGHT_FEED_OK) {
                 traffic_published.refresh_failed = true;
                 ESP_LOGW("flight", "aircraft provider %s failed http=%d class=%d",

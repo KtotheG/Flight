@@ -751,10 +751,42 @@ static void test_empty_sky_is_success(void)
     assert(flight_feed_failures(&feed, FLIGHT_PROV_ADSB_FI) == 0);
 }
 
+static void test_replayed_snapshot(void)
+{
+    flight_traffic previous = {0}, next;
+    for (int sec = 0; sec <= 180; sec += 4) {
+        assert(flight_traffic_parse(&next, fixture_body, strlen(fixture_body),
+                                    DEVICE_NOW + sec) == FLIGHT_PARSE_OK);
+        strcpy(next.provider, "adsb.fi");
+        assert(flight_traffic_accept_snapshot(&next, &previous));
+        flight_traffic_expire(&next, DEVICE_NOW + sec, FLIGHT_POSITION_STALE_S);
+        assert(next.fetched_at == DEVICE_NOW);
+        if (!sec) assert(next.count);
+        if (sec >= 60) assert(!next.count);
+        previous = next;
+    }
+    next.fetched_at = DEVICE_NOW + 184;
+    --next.provider_now_ms;
+    assert(!flight_traffic_accept_snapshot(&next, &previous));
+    assert(previous.fetched_at == DEVICE_NOW && !previous.count);
+    next.provider_now_ms += 2;
+    assert(flight_traffic_accept_snapshot(&next, &previous));
+    assert(next.fetched_at == DEVICE_NOW + 184);
+    --next.provider_now_ms;
+    strcpy(next.provider, "adsb.lol");
+    assert(flight_traffic_accept_snapshot(&next, &previous));
+    assert(next.fetched_at == DEVICE_NOW + 184);
+    strcpy(next.provider, "adsb.fi");
+    next.provider_time_known = false;
+    assert(flight_traffic_accept_snapshot(&next, &previous));
+    assert(next.fetched_at == DEVICE_NOW + 184);
+}
+
 int main(void)
 {
     assert(FLIGHT_AIRCRAFT_LIMIT == 64);
     test_contract_fields();
+    test_replayed_snapshot();
     test_nearest_and_stale();
     test_cadence_is_provider_poll();
     test_quota_backoff_failover();

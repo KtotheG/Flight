@@ -368,6 +368,23 @@ bool flight_aircraft_alert_eligible(const flight_traffic *traffic, const flight_
     return isfinite(age) && age >= 0 && age <= FLIGHT_ALERT_FRESH_S;
 }
 
+bool flight_traffic_accept_snapshot(flight_traffic *next, const flight_traffic *previous)
+{
+    if (!next) return false;
+    if (!previous || !next->provider_time_known || !previous->provider_time_known ||
+        next->provider_now_ms <= 0 || previous->provider_now_ms <= 0 ||
+        !next->provider[0] || strcmp(next->provider, previous->provider) != 0)
+        return true;
+    if (next->provider_now_ms < previous->provider_now_ms) return false;
+    if (next->provider_now_ms == previous->provider_now_ms && previous->fetched_at > 0) {
+        /* Retain the anchor even after all positions have expired. */
+        if (previous->fetched_at > next->fetched_at) return false;
+        next->fetched_at = previous->fetched_at;
+        next->provider_skew_ms = previous->provider_skew_ms;
+    }
+    return true;
+}
+
 void flight_traffic_expire(flight_traffic *traffic, int64_t device_now_s, double max_age_s)
 {
     size_t kept = 0;
