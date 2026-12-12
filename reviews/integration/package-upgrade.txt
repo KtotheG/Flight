@@ -1,0 +1,51 @@
+Local ESP-IDF 5.4.5 and ESP-EMU 1.4.0, no hardware or post-merge claim.
+Old #24 landing tree 4b70022380d597133945f2f132c78dc69f23dc20
+Proposed #12 after #24 tree cef80cc36a1cd7d912e1e5de1879946b880dda36
+Building rev3
+Sat Dec 12 15:28:54 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+22daeafd9c79dd6de48612375436264b65972d6214e9e9c82b1a3ef3ab6db09a  out/airspace_personal.bin
+04809d255efb4bcd6cf05e87655723a3347e847ca04354b6cfe1006892d52ce0  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 15:32:29 UTC 2026
+Building early
+Sat Dec 12 15:32:29 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+0b37ce0cd0716a0ea799ffa13f2f2afac15780b37bbe9991a9c045113b24a3e3  out/airspace_personal.bin
+8fa24487e0cae5f311ec87b3651ddec8a0b34d35b2fd320bacbf7eb0c36b4870  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed
+early passed
+Sat Dec 12 15:35:56 UTC 2026
+Additional upgrade replay from extracted ZIPs without ELF. Boot #24 with saved-ui fixture.
+Overlay SHA256SUMS-verified #12 files at 0x2000, 0x8000, 0x10000 rounding erase ends to 4096.
+Assert bytes [0x9000,0x10000) unchanged. Boot the same upgraded image twice.
+This checks interpretation of stored settings, not persistence of runtime writes or power loss.
+rev3
+I (627) flight: UI ready, home=READY, SD=unavailable
+I (627) flight: Display settings: range=50, mode=photo, theme=1, ring=3
+NVS SHA256 3e609e90b022b693d3c282a52172bfff0ee2eb4b6da3c753ed71962b6bdb35b2
+I (628) flight: UI ready, home=READY, SD=unavailable
+I (628) flight: Display settings: range=50.0 NM, mode=photo, theme=1, ring=3
+I (628) flight: UI ready, home=READY, SD=unavailable
+I (628) flight: Display settings: range=50.0 NM, mode=photo, theme=1, ring=3
+early
+I (646) flight: UI ready, home=READY, SD=unavailable
+I (646) flight: Display settings: range=50, mode=photo, theme=1, ring=3
+NVS SHA256 3e609e90b022b693d3c282a52172bfff0ee2eb4b6da3c753ed71962b6bdb35b2
+I (656) flight: UI ready, home=READY, SD=unavailable
+I (656) flight: Display settings: range=50.0 NM, mode=photo, theme=1, ring=3
+I (656) flight: UI ready, home=READY, SD=unavailable
+I (656) flight: Display settings: range=50.0 NM, mode=photo, theme=1, ring=3
