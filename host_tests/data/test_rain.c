@@ -61,6 +61,24 @@ int main(void)
     CHECK("bad", "parse");
     CHECK("", "input");
 #undef CHECK
+    char frame[FLIGHT_RAIN_PATH], tile[160];
+    const char token[] = PAST("{\"time\":1800000000,\"path\":\"/v2/radar/a0123456789_Z-\"}");
+    assert(!LATEST(token));
+    assert(flight_rain_frame(token, sizeof token - 1, 1800000000, &reason, frame) == 1800000000);
+    assert(!strcmp(frame, "/v2/radar/a0123456789_Z-"));
+    assert(flight_rain_frame_url(tile, sizeof tile, frame, 1800000000, 7, 10, 11));
+    assert(!strcmp(tile, HOST "/v2/radar/a0123456789_Z-/256/7/10/11/2/1_1.png"));
+    const char *invalid[] = {
+        "/v2/radar/1799999999", "/v2/radar/1799999999-ab", "/v2/radar/a0123456789/",
+        "/v2/radar/a0123456789?", "/v2/radar/a0123456789%", "/v2/radar/a0123456789.",
+        "/v2/radar/../../a0123456789", "//example.net/0123456789abcd", "/v2/radar/123456789012",
+        "/v2/radar/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    };
+    for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+        assert(!flight_rain_frame_url(tile, sizeof tile, invalid[i], 1800000000, 7, 10, 11));
+        assert(!tile[0]);
+    }
+    assert(!flight_rain_frame(mixed, sizeof mixed - 1, 1, &reason, frame) && !*frame);
     char url[sizeof EXPECT];
     assert(flight_rain_url(url, sizeof url, 1800000000, 7, 127, 0));
     assert(!strcmp(url, EXPECT));

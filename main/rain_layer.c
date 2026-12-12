@@ -62,12 +62,15 @@ static bool download(rain_job *job)
 {
     flight_radar_plan plan;
     if (!flight_radar_plan_tiles(&job->map, 0, 7, 8, &plan)) return false;
+#ifdef FLIGHT_FRAME_TRIAL
+    char frame[FLIGHT_RAIN_PATH];
+#endif
     char *data = NULL;
     size_t size = 0;
     if (fetch(job, "https://api.rainviewer.com/public/weather-maps.json", &data, &size)) {
 #ifdef FLIGHT_FRAME_TRIAL
         const char *reason;
-        job->observed = flight_rain_inspect(data, size, time(NULL), &reason);
+        job->observed = flight_rain_frame(data, size, time(NULL), &reason, frame);
         ESP_LOGI("trial", "RAIN_METADATA reason=%s", reason);
 #else
         job->observed = flight_rain_latest(data, size, time(NULL));
@@ -83,9 +86,14 @@ static bool download(rain_job *job)
     uint64_t decoded = 0;
     for (unsigned i = 0; i < plan.count; ++i) {
         char url[160];
-        if (!flight_wifi_online() ||
-            !flight_rain_url(url, sizeof url, job->observed, plan.zoom, plan.tiles[i].x, plan.tiles[i].y))
-            return false;
+        if (!flight_wifi_online()) return false;
+#ifdef FLIGHT_FRAME_TRIAL
+        if (!flight_rain_frame_url(url, sizeof url, frame, job->observed, plan.zoom,
+                                   plan.tiles[i].x, plan.tiles[i].y)) return false;
+#else
+        if (!flight_rain_url(url, sizeof url, job->observed, plan.zoom,
+                             plan.tiles[i].x, plan.tiles[i].y)) return false;
+#endif
         vTaskDelay(pdMS_TO_TICKS(1000));
         /* LVGL 9.3's bundled lodepng returns a draw buffer, not raw pixels. */
         lv_draw_buf_t *decoded_tile = NULL;

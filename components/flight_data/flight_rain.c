@@ -60,6 +60,30 @@ int64_t flight_rain_latest(const char *body, size_t len, int64_t now)
 
 int64_t flight_rain_inspect(const char *body, size_t len, int64_t now, const char **reason)
 {
+    return flight_rain_frame(body, len, now, reason, NULL);
+}
+
+#define PREFIX "/v2/radar/"
+
+/* Preserve the strict timestamp check for numeric names. The optional
+ * trial path accepts only a single URL-safe opaque identifier. */
+static bool allowed(const char *path, int64_t stamp, bool opaque)
+{
+    char expected[32];
+    snprintf(expected, sizeof expected, RAIN_PATH, stamp);
+    if (!strcmp(path, expected)) return true;
+    if (!opaque || strncmp(path, PREFIX, sizeof PREFIX - 1)) return false;
+    const char *id = path + sizeof PREFIX - 1;
+    size_t n = strlen(id);
+    if (n < 12 || n > 64 || strspn(id, "0123456789") == n) return false;
+    if (strspn(id, "0123456789") == 10 && strncmp(path, expected, strlen(expected))) return false;
+    return strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == n;
+}
+
+int64_t flight_rain_frame(const char *body, size_t len, int64_t now, const char **reason,
+                          char selected[FLIGHT_RAIN_PATH])
+{
+    if (selected) selected[0] = 0;
     if (!reason) return 0;
     *reason = "input";
     if (!body || !len || len > 32768 || now <= 0 || !sane_json(body, len)) return 0;
@@ -68,6 +92,7 @@ int64_t flight_rain_inspect(const char *body, size_t len, int64_t now, const cha
     cJSON *root = cJSON_ParseWithLengthOpts(body, len, &end, false);
     if (!root) return 0;
     int64_t best = 0;
+    const char *chosen = NULL;
     while (end < body + len && strchr(" \t\r\n", *end)) ++end;
     const cJSON *host = unique(root, "host");
     const cJSON *past = unique(unique(root, "radar"), "past");
@@ -87,14 +112,28 @@ int64_t flight_rain_inspect(const char *body, size_t len, int64_t now, const cha
         if (!cJSON_IsNumber(stamp) || !cJSON_IsString(path) ||
             !(stamp->valuedouble >= 1 && stamp->valuedouble <= 9999999999.0)) goto done;
         int64_t t = (int64_t)stamp->valuedouble;
-        char expected[32];
-        snprintf(expected, sizeof expected, RAIN_PATH, t);
         *reason = "path";
-        if (strcmp(path->valuestring, expected)) goto done;
+        if (!allowed(path->valuestring, t, selected != NULL)) {
+            if (selected) {
+                const char *v = path->valuestring;
+                if (strncmp(v, PREFIX, sizeof PREFIX - 1)) *reason = "prefix";
+                else {
+                    v += sizeof PREFIX - 1;
+                    *reason = strchr(v, '/') ? "nested" :
+                              strspn(v, "0123456789") == strlen(v) ? "numeric-mismatch" :
+                              "invalid-token";
+                }
+            }
+            goto done;
+        }
         if (t > now) future = true;
         else if (now - t >= 1800) expired = true;
-        else if (t > best) best = t;
+        else if (t > best) {
+            best = t;
+            chosen = path->valuestring;
+        }
     }
+    if (chosen && selected) strcpy(selected, chosen);
     *reason = best ? "selected" : expired && future ? "outside-window" :
               expired ? "expired" : future ? "future" : "empty";
     cJSON_Delete(root);
@@ -113,6 +152,19 @@ bool flight_rain_url(char *out, size_t size, int64_t observed, unsigned z, unsig
     int length = snprintf(out, size, RAIN_HOST RAIN_PATH "/256/%u/%u/%u/2/1_1.png",
                           observed, z, x, y);
     if (length > 0 && (size_t)length < size) return true;
+    out[0] = 0;
+    return false;
+}
+
+bool flight_rain_frame_url(char *out, size_t size, const char *path, int64_t observed,
+                           unsigned z, unsigned x, unsigned y)
+{
+    if (!out || !size) return false;
+    out[0] = 0;
+    if (!path || observed <= 0 || observed > INT64_C(9999999999) ||
+        z > 7 || x >= (1u << z) || y >= (1u << z) || !allowed(path, observed, true)) return false;
+    int n = snprintf(out, size, RAIN_HOST "%s/256/%u/%u/%u/2/1_1.png", path, z, x, y);
+    if (n > 0 && (size_t)n < size) return true;
     out[0] = 0;
     return false;
 }

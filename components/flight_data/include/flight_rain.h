@@ -17,4 +17,10 @@ int64_t flight_rain_inspect(const char *body, size_t len, int64_t now, const cha
  * Failure clears out[0] when storage is provided. */
 bool flight_rain_url(char *out, size_t size, int64_t observed, unsigned z, unsigned x, unsigned y);
 
+/* Optional trial identifier, bounded to the fixed radar namespace. */
+#define FLIGHT_RAIN_PATH 75
+int64_t flight_rain_frame(const char *body, size_t len, int64_t now, const char **reason,
+                          char selected[FLIGHT_RAIN_PATH]);
+bool flight_rain_frame_url(char *out, size_t size, const char *path, int64_t observed,
+                           unsigned z, unsigned x, unsigned y);
 #endif

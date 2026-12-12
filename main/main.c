@@ -34,6 +34,15 @@
 #include <time.h>
 #ifdef FLIGHT_FRAME_TRIAL
 #include <sys/time.h>
+#include "cJSON.h"
+#include "esp_heap_caps.h"
+
+/* Trial only. Keep short-lived public JSON trees out of the internal
+ * allocator used for TLS. Install once before starting application tasks. */
+static void *trial_json_alloc(size_t bytes)
+{
+    return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
 #endif
 #include <unistd.h>
 
@@ -855,6 +864,10 @@ void app_main(void)
     /* Also checked in the packaged image, independently of the build cache. */
 #if defined(FLIGHT_FRAME_TRIAL) || defined(FLIGHT_COMPANION_TRIAL)
     puts("FLIGHT:SIMULATOR:1");
+#ifdef FLIGHT_FRAME_TRIAL
+    cJSON_Hooks hooks = {.malloc_fn = trial_json_alloc, .free_fn = free};
+    cJSON_InitHooks(&hooks);
+#endif
 #else
     puts("FLIGHT:DEVICE:1");
 #endif
