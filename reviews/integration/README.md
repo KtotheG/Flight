@@ -157,10 +157,10 @@ or physical acceptance. No changes to workflows or integration.
 ### Updated conflict resolution after #10 incorporated 128f534
 
 [Source resolution candidate](aircraft-resolution.diff), SHA256
-46bb631e15bc3805e60ca27ef87c30444b5dbb546069a0a14a425eee5acace0e,
+e806fcce2f1a132ff1dd14585677cb4cdd3389b1eefea4ddb8555824efa1d822,
 supersedes the earlier four-file candidate at 042b3f5. Use only for #12
 08f6cfffdf45110bd056c05ef08d4a91821a8d1b and #10
-feee19de3aee955fc13b9b2168d686019d2c1c42. Recheck actual landing files.
+6873d019769693bc29af9614b5b7530818d220a8. Recheck actual landing files.
 Start with the automatic combination and the following four conflicted files
 initially taken from #12.
 
@@ -169,7 +169,7 @@ initially taken from #12.
 
 The header stays at #12. The patch reconciles the other three. It applied
 to an isolated export and the data, aircraft, ICAO and cache tests passed.
-The resolved main.c, components and host data sources match the 13:38
+The resolved main.c, components and host data sources match the 14:35
 preview. Require fresh CI and review on the actual integration candidate.
 
 ### 08:40 UTC · Radar view and aircraft refresh
@@ -287,7 +287,7 @@ builds. Physical and clean repeat-build results remain separate.
 
 [Reviewed change](https://github.com/KtotheG/Flight/pull/10#issuecomment-7652604308)
 591096b8de6dba5ecf9bb113ea0e52f50e2ed66a has identical product and test
-files to feee19d. The preview used the range reconciliation above, #24
+files to feee19d. The preview used the resolution at 1a9745b, #24
 de41614 installer, #11 0360b7f network delta from 2fd8fc3 and #25
 8b6b2dd defaults. Reapplying the patch to a separate export matched
 main/main.c, components and host data tests byte for byte.
@@ -306,3 +306,22 @@ do not establish hardware behavior or companion restart recovery.
 [PR firmware CI](https://github.com/KtotheG/Flight/actions/runs/48981092204)
 and [network CI](https://github.com/KtotheG/Flight/actions/runs/48981092131)
 exercise #10 separately from this preview.
+
+### 2026-12-12 14:35 UTC display contention preview
+
+[Reviewed fix](https://github.com/KtotheG/Flight/pull/10#issuecomment-7653420405)
+14591a8f77e41b0d35eb585e97cf712aec29ba13 differs from 6873d01 only in
+review notes. The same #12, #24, #11 and defaults inputs as 13:38
+were used with the updated resolution. The original dispatch failed the
+mocked no-request assertion. The revised loop publishes the aircraft fix
+but skips foreground transfers after a missed display lock or when
+commands are queued. Sustained contention can delay weather and images.
+An in-flight request can still block. No physical latency was measured.
+
+128 mocked states × six passes, 52 core tests, data and phone suites,
+17 installer tests, mocked IP recovery and SDL pointer workflow passed.
+[Two builds and 20 simulated boots](contention-boots.txt) include four
+mounted SD cases per profile. All eight #10 checks passed including
+[firmware](https://github.com/KtotheG/Flight/actions/runs/48986515570)
+and [network](https://github.com/KtotheG/Flight/actions/runs/48986515466).
+The combined landing still requires its own review and CI.

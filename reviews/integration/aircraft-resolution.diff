@@ -36,7 +36,7 @@ index 517a290..6982c7f 100644
      assert(!flight_map_url(&map, FLIGHT_AERIAL, day_url, sizeof day_url));
      assert(flight_map_project(&map, 0, -179.99, &x, &y) && x > 0 && x < 0.1f);
 diff --git a/main/main.c b/main/main.c
-index 8367a06..84e8aa4 100644
+index 8367a06..e197ff0 100644
 --- a/main/main.c
 +++ b/main/main.c
 @@ -5,11 +5,13 @@
@@ -415,7 +415,8 @@ index 8367a06..84e8aa4 100644
 +    return requested;
  }
  
- static void draw(const flight_map *map, uint32_t generation, int64_t now)
+-static void draw(const flight_map *map, uint32_t generation, int64_t now)
++static bool draw(const flight_map *map, uint32_t generation, int64_t now)
  {
      static flight_ui_track tracks[FLIGHT_UI_TRACKS];
      static char weather[FLIGHT_REPORT_CAPACITY + 240];
@@ -499,7 +500,17 @@ index 8367a06..84e8aa4 100644
      const char *lights = timed && photo_source && image_sources[1][0] ? image_sources[1] : NULL;
      flight_ui_view view = {
          .status = status, .location = location, .traffic = aircraft_status, .weather = weather,
-@@ -602,12 +808,24 @@ void app_main(void)
+@@ -556,7 +762,9 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
+         flight_ui_set_ring_color(ui, ring_color);
+         flight_ui_render(ui, &view);
+         bsp_display_unlock();
++        return true;
+     }
++    return false;
+ }
+ 
+ static void start_wifi(void *arg)
+@@ -602,12 +810,24 @@ void app_main(void)
                  for (size_t i = 0; i < sizeof supported / sizeof supported[0]; ++i)
                      if (saved_range == supported[i]) range_tenths_nm = saved_range;
              }
@@ -524,7 +535,7 @@ index 8367a06..84e8aa4 100644
      /* Match the pinned 7B BSP defaults except for the LVGL task stack.
       * SD-backed JPEG decoding nests FatFS calls inside the draw task. */
      bsp_display_cfg_t cfg = {
-@@ -643,12 +861,17 @@ void app_main(void)
+@@ -643,12 +863,17 @@ void app_main(void)
               range_tenths_nm / 10.0, photo ? "photo" : "radar", theme, ring_color);
      if (xTaskCreate(start_wifi, "flight_wifi", 6144, NULL, 4, NULL) != pdPASS)
          ESP_LOGW("flight", "Could not start Wi-Fi task");
@@ -543,10 +554,11 @@ index 8367a06..84e8aa4 100644
              handle_command(&cmd);
          uint32_t generation = 0;
          flight_map map;
-@@ -668,13 +891,22 @@ void app_main(void)
+@@ -667,14 +892,24 @@ void app_main(void)
+             last_generation = generation;
              last_range = range_tenths_nm;
          }
-         draw(located ? &map : NULL, generation, now);
+-        draw(located ? &map : NULL, generation, now);
 -        if (located) refresh_map(&map, monotonic, online);
 -        if (online) {
 -            if (located) {
@@ -554,6 +566,7 @@ index 8367a06..84e8aa4 100644
 -                refresh_nearest(saved, monotonic, now);
 -            }
 -            refresh_weather(monotonic, now);
++        bool rendered = draw(located ? &map : NULL, generation, now);
 +        if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
 +            bool expedite = traffic_expedite_pending || traffic_fix.expedite;
 +            unsigned radius_nm = located ? flight_map_traffic_radius_nm(&map) : 0;
@@ -568,6 +581,7 @@ index 8367a06..84e8aa4 100644
          }
 +        /* At most one foreground HTTPS exchange between draws. Alternate
 +           image attempts with weather opportunities even on a faulty SD. */
++        if (!rendered || uxQueueMessagesWaiting(commands)) continue;
 +        if (located && online && refresh_nearest(saved, monotonic, now)) continue;
 +        defer_image = located && refresh_map(&map, monotonic, online && !defer_image);
 +        if (online && !defer_image) refresh_weather(monotonic, now);
