@@ -1,0 +1,29 @@
+Local combined rehearsal 2bdb9df4e8a590aa59637e016e8f666807cbef49 on b6dc3ce with #27 f50b4d8 #28 9bc2a79 #29 092ba1c #30 f88fb30 #31 4277ca0
+Building rev3
+Sat Dec 12 18:46:07 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+42216ccf7a0cf748fe428d1602c0b31b8ef931f45df9588e61aa30c59309fd02  out/airspace_personal.bin
+743fe85f2fa51063a4ac714f01ce28940d76bfb364a2281d5f8082c45cf8ed73  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 18:49:45 UTC 2026
+Building early
+Sat Dec 12 18:49:45 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+ec235cb6451cf16e45248616fac3d63b41274e598ff132e292e747962c4f270a  out/airspace_personal.bin
+99ecae8d538c0bbe835c0dd8770f4275e16e2d0f83ebb965af528667396b4069  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed
+early passed
+Sat Dec 12 18:53:16 UTC 2026
