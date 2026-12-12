@@ -20,8 +20,9 @@ for ext in ("jpg", "png"):
     if (case == "jpeg" and ext == "png") or (case == "png" and ext == "jpg"):
         continue
     # Keep the name synchronized with flight_map_key and boot.sh saved-ui.
-    path = Path(sys.argv[2]) / ("v3_40639160_-73763940_50." + ext)
-    Image.new("RGB", (1024, 600), (12, 34, 55)).save(path)
+    path = Path(sys.argv[2]) / ("v4_40639160_-73763940_25." + ext)
+    size = (1024, 600) if ext == "jpg" else (128, 75)
+    Image.new("RGB", size, (12, 34, 55)).save(path)
     if case == "truncated":
         path.write_bytes(path.read_bytes()[:-25])
 PY
@@ -31,5 +32,5 @@ PY
         --fat_type 16 --fat_count 2 "$scratch/$scenario"
     export FLIGHT_EMU_LOG="$scratch/$scenario.log"
     bash "$here/boot.sh" "$build" saved-ui || { cat "$FLIGHT_EMU_LOG"; exit 1; }
-    grep -F 'range=50, mode=photo' "$FLIGHT_EMU_LOG"
+    grep -F 'range=2.5 NM, mode=photo' "$FLIGHT_EMU_LOG"
 done

@@ -17,10 +17,10 @@ typedef struct {
     flight_ui_track tracks[2];
 } simulation;
 
-static void project_fixture(simulation *sim, unsigned range_nm)
+static void project_fixture(simulation *sim, unsigned range_tenths_nm)
 {
     flight_map map;
-    if (!flight_map_init(&map, 40639160, -73763940, range_nm) ||
+    if (!flight_map_init(&map, 40639160, -73763940, range_tenths_nm) ||
         !flight_map_project(&map, 40.63916, -74.045,
                             &sim->tracks[1].east, &sim->tracks[1].north)) {
         fputs("Could not project the fixed aircraft fixture\n", stderr);
@@ -51,10 +51,19 @@ static void dispatch(flight_ui_action action, unsigned value, const char *text, 
     flight_ui_render(sim->ui, &sim->view);
 }
 
+static uint32_t test_tick;
+static bool deterministic_clock;
+
+static uint32_t test_clock(void)
+{
+    return test_tick;
+}
+
 static void pump(void)
 {
     for (int i = 0; i < 4; ++i) {
-        SDL_Delay(12);
+        if (deterministic_clock) test_tick += 12;
+        else SDL_Delay(12);
         lv_timer_handler();
     }
 }
@@ -163,7 +172,7 @@ static void test(simulation *sim)
     click(950, 570);
     expect_controls(root, true);
     click(85, 570);
-    expect(sim, FLIGHT_UI_RANGE, 50, "", 1);
+    expect(sim, FLIGHT_UI_RANGE, 300, "", 1);
     lv_obj_get_coords(outer_ring, &ring_after);
     lv_obj_get_coords(west_marker, &marker_after);
     int width = FLIGHT_UI_WIDTH < FLIGHT_UI_HEIGHT ? FLIGHT_UI_WIDTH : FLIGHT_UI_HEIGHT;
@@ -173,7 +182,7 @@ static void test(simulation *sim)
         ring_before.y2 - ring_before.y1 + 1 != width ||
         ring_before.x1 != ring_after.x1 || ring_before.x2 != ring_after.x2 ||
         ring_before.y1 != ring_after.y1 || ring_before.y2 != ring_after.y2 ||
-        west_50 <= 0 || abs(west_25 - 2 * west_50) > 1) {
+        west_50 <= 0 || abs(5 * west_25 - 6 * west_50) > 6) {
         fputs("Range change must reproject aircraft and keep the largest ring fixed\n", stderr);
         exit(EXIT_FAILURE);
     }
@@ -269,7 +278,7 @@ static void test(simulation *sim)
         sim->view.weather = "AWOS unavailable\nSimulator fixture";
         const char *range_env = getenv("FLIGHT_SIM_RANGE");
         unsigned radius = range_env ? (unsigned)atoi(range_env) : 25;
-        flight_ui_restore(sim->ui, radius, true, 1);
+        flight_ui_restore(sim->ui, radius * 10, true, 1);
         sim->view.status = "Photo fixture from public imagery";
         sim->view.location = "New York area";
         sim->view.map_status = FLIGHT_PHOTO_CREDIT " | NASA VIIRS";
@@ -340,7 +349,13 @@ static void test(simulation *sim)
 int main(int argc, char **argv)
 {
     lv_init();
+    bool testing = argc == 2 && strcmp(argv[1], "--test") == 0;
     lv_sdl_window_create(FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    if (testing) {
+        deterministic_clock = true;
+        test_tick = lv_tick_get();
+        lv_tick_set_cb(test_clock);
+    }
     lv_sdl_mouse_create();
     simulation sim = {.tracks = {{"abcdef", "SIM100", 0, 0}, {"bcdef0", "SIM204", 0, 0}}, .view = {
         .status = "Simulator fixture",
@@ -351,12 +366,13 @@ int main(int argc, char **argv)
         .track_count = 2
     }};
     sim.view.tracks = sim.tracks;
-    project_fixture(&sim, 25);
+    project_fixture(&sim, 250);
     sim.ui = flight_ui_create(lv_screen_active(), dispatch, &sim);
     if (!sim.ui) return EXIT_FAILURE;
+    flight_ui_restore(sim.ui, 250, false, 0);
     flight_ui_render(sim.ui, &sim.view);
     pump();
-    if (argc == 2 && strcmp(argv[1], "--test") == 0) {
+    if (testing) {
         test(&sim);
         flight_ui_destroy(sim.ui);
         lv_deinit();

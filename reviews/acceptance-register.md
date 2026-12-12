@@ -4,12 +4,15 @@ Working branch: codex/integration. Main is release target, not a parallel develo
 | Gate | Owner | Evidence / current state | Required closure |
 |---|---|---|---|
 | Production native Wi-Fi and live data | Codex | Reference only: https://github.com/KtotheG/Flight/actions/runs/48084503297/job/147541225001 | Production application association, DHCP, DNS, TLS, aircraft/weather/imagery retrieval, LAN controls, disconnect/recovery |
-| Aircraft refresh | Grok | 180 s reported by independent audit; verify configuration | Compare lawful free providers and quota budgets; aim 5–15 s where feasible; label estimated positions and actual age |
+| Aircraft refresh | Grok | 180 s reported by independent audit; verify configuration | Compare lawful free providers and quota budgets; mandatory genuine source position updates every 3–5 s; measure source-to-display age and quota including retries; async fetch, per-aircraft seen_pos, nearest-first, stale removal, bounded backoff and explicit estimated positions; no paid service or quota evasion |
 | GUI visual acceptance | Additional ChatGPT | Functional LVGL tests reported; visual review pending | Inspect actual 1024x600 rendered screens, typography, contrast, accessibility, interaction and error states; fix defects |
 | Competitive features | Chief engineer | [Matrix](chatgpt/competitive-acceptance-sportys.md) | Evidence for every matrix row; explicit gaps, no silent omissions |
 | Reliability | Additional ChatGPT / Codex, distinct claims | Component tests reported | Integrated restart, interrupted storage, network loss, memory and sustained operation |
 | Packaging | Chief engineer | PR #6 pending verification | Independent review, CI, reproducible installer and verified BOM |
 | Physical acceptance | Chief engineer | Not tested | Exact hardware, thermal and sustained operation; separate from virtual acceptance |
+| Range migration and geometry | Codex (D6), Grok (acceptance) | PR #8 fixture base `7f21a69`; D6 follow-up adds conservative viewport query and rev3 emulator CI | Exact-head CI and independent review; verify legacy/new key precedence, invalid values and interrupted writes; Mercator ring distance varies with latitude and bearing |
+| Radar and imagery cache | Chief engineer | HOLD, Grok 7577478681 | Coverage/time/attribution, validated bounded cache, night rendering |
+| Routes, alerts, search and photos | Chief engineer | HOLD, Grok 7579391925 | Lawful data, explicit scheduled route label, fresh positioned alerts, search/follow/history, photo attribution and decoder |
 
 ## Review protocol
 Every gate closure must record commit SHA, exact run/job or artifact URL, test scope, observed result and independent reviewer. No self-approved unsupported claims. While CI runs advance a distinct claimed task. No repeated reference Wi-Fi experiments unless a changed dependency or regression requires them. No paid services or purchases. Quality outranks deadline. Independent reviewer remains read-only unless explicitly assigned implementation. Routine coordination stays in issue #1; owner notified only for indispensable action or final deliverable.
