@@ -7,13 +7,13 @@ Baseline [2fd8fc3](https://github.com/KtotheG/Flight/commit/2fd8fc389e696386488a
 
 | Capability | Implementation evidence | Independent review | Integration | Remaining blocker | Physical test |
 |---|---|---|---|---|---|
-| Native Wi-Fi and recovery | [Four associations, harness failed](screens/companion.txt) | Partial #11 callback review | #7, #11, trial #25 | Repeated faults, WAN loss and restoration, startup race | Factory C6, router loss and reboot |
+| Native Wi-Fi and recovery | [50-minute repeat passed, three controlled resets](screens/companion.txt) | Partial #11 callback review | #7, #11, trial #25 | Rapid third outage lockout, WAN loss and restoration, startup race | Factory C6, router loss and reboot |
 | Live aircraft and freshness | Provider to LVGL measured | Pending | #10 and #25 | Sustained 3–5 s source updates and age, quota and clock alignment | Compare provider timestamps with actual panel |
 | Selection and details | [SIM100 selected](screens/selection.png) | Pending | #25 | Complete fields, missing values and expired tracks | Touch targets and readability |
 | Finder, follow, history and routes | Partial selection only demonstrated | Pending | Open | Search coverage, bounded history and corroborated endpoints | Exercise real traffic and track loss |
 | Alerts and audio | Squawk parsing tested | Pending | Open | Fresh-only events, deduplication, mute and test | Board audio or documented gap |
 | Weather and airports | [Five tabs](screens/taf.png) and [keyboard](screens/keyboard.png) | Pending | Candidate UI | Live sources, favorites, regional gaps and stale behavior | Online and offline checks |
-| Precipitation | Four live tiles reached LVGL in trial, [synthetic control](screens/rain.png) | Pending | #25 trial | TLS scheduling, refresh, legend, stale cache and release port | Verify alignment, refresh and touch |
+| Precipitation | Four live tiles reached LVGL in trial, [synthetic control](screens/rain.png) | Pending | #25 trial | Sustained refresh, legend, stale cache and release port | Verify alignment, refresh and touch |
 | Aerial imagery and cache | Both profiles passed mounted synthetic cache boots | Requested | #21 | SD I/O faults, coverage, attribution and night transition | Removable SD and power loss |
 | Aircraft photos and uploads | Fallback shown | Pending | Open | Licensing, upload validation and secure LAN workflow | Phone upload and SD recovery |
 | Range and persistence | [25](screens/map25.png) to [30 NM](screens/map30.png), migration fixtures | Older review only | #12 and #25 | Range geometry, interrupted writes and exact-head review | Cold boot and power cycle |
@@ -25,9 +25,14 @@ Baseline [2fd8fc3](https://github.com/KtotheG/Flight/commit/2fd8fc389e696386488a
 
 Codex owns native connectivity and integration. ChatGPT owns independent visual review and a separate reliability check. Interim chief engineering covers the aircraft, competitive, packaging and physical gates. [Earlier reference probe](https://github.com/KtotheG/Flight/actions/runs/48084503297/job/147541225001) covers neither the full application nor a device. Verify production association, DNS, time synchronization, TLS, retrieval and LAN controls together. Keep estimated positions explicitly labeled and display true age.
 
-[90c71f6 paired run](https://github.com/KtotheG/Flight/actions/runs/48918853492/job/150452652992) measured a 4.000 s median device request interval versus 9.423 s observed on the runner. Only 1/29 frame intervals and 14/30 source ages met target. Simulation substantially affects elapsed time. Hardware timing remains unknown. [Rehearsal evidence](https://github.com/KtotheG/Flight/blob/8b6b2dd83eae00ac1925d4c8d7d6f770718dfa3a/reviews/chatgpt/2026-12-12-radar.md) includes installer and cache limitations.
+[Isolated comparison](https://github.com/KtotheG/Flight/actions/runs/48924697476) and [repeat with #21 stack sizing](https://github.com/KtotheG/Flight/actions/runs/48926303228) each fetched four live tiles, reused one verified connection three times and reached LVGL flush. The earlier single-slot configuration timed out an aircraft request. Both separate-slot runs avoided that timeout. These are trials without mounted SD, independent review or physical validation. [Earlier evidence](https://github.com/KtotheG/Flight/blob/8b6b2dd83eae00ac1925d4c8d7d6f770718dfa3a/reviews/chatgpt/2026-12-12-radar.md).
 
-[8b6b2dd combined run](https://github.com/KtotheG/Flight/actions/runs/48920699589/job/150458892869), artifact 16593953997. The paired trial selected a live RainViewer observation and fetched four tiles (14,448, 334, 582 and 5,430 bytes). RAIN_RESULT success=1 and RAIN_FLUSH followed. No physical display or live screenshot was captured. The smallest internal low watermark sampled after these requests was 96,671 bytes. Aircraft request 8 timed out after 7,003 ms waiting for the shared slot. Do not promote that serialization scheme. Median start interval was 4.000 s device vs 9.409 s runner. Only 2/31 runner frame intervals and 13/32 source ages met target. Median processing was 271 ms, UI wait 920 ms and display 435 ms on runner time.
+| Trial | Request start median, device / runner | Runner frames 3–5 s | Source age at UART ≤5 s | Sampled internal low |
+|---|---|---|---|---|
+| 0832401 | 4.000 / 9.019 s | 0/35 | 21/36 | 101,575 bytes |
+| 9cb73e8 | 4.000 / 8.976 s | 1/30 | 20/31 | 88,699 bytes |
+
+The latter had 0/25 same-aircraft position steps in band. Median request, processing, UI wait and display times were 863, 184, 623 and 382 ms on the runner. Source age ranged from 2.021 to 61.429 seconds. Emulator slowdown is substantial. Neither a slower simulated wall clock nor a favorable median excuses stale positions. Hardware cadence remains unknown.
 
 [PR #7](https://github.com/KtotheG/Flight/pull/7) at f69dd6a and [PR #21](https://github.com/KtotheG/Flight/pull/21) at ce9136f passed all listed checks. Both await independent disposition. Neither is integrated. The combined rehearsal is frozen for review.
 

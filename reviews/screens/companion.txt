@@ -28,3 +28,29 @@ I (629) flight: UI ready, home=READY, SD=unavailable
 I (629) flight: Display settings: range=2.5 NM, mode=photo, theme=1, ring=3
 I (4799) esp_netif_handlers: sta ip: [simulated DHCP], mask: 255.255.255.0, gw: 192.168.4.1
 ESP-EMU exited with status 1 after 3000s wall time
+
+Corrected repeat, 2026-12-12 UTC. Same instrumented firmware, separate
+disposable C6 flash. The secondary output now uses the resolved absolute
+log path. Full 3000-second paired emulator run exited 0. Two 5 s outages
+followed by a third after continuous healthy replies for 600167 device ms.
+Three controlled P4 resets. Four saved settings checks, associations and
+DHCP leases passed. This is neither uninterrupted WAN service nor a 24 h
+test. Three closely spaced faults before rearm still cause lockout.
+Application SHA256 a7d368dfae81380bd4787925e2d798d9c7df7f4023dedfc914e6faadae37f3bd
+Radio SHA256 206cf461598ee625855a328667c3bbcd30530f9d18846df7a345f674ffb99a0c
+I (629) flight: UI ready, home=READY, SD=unavailable
+I (629) flight: Display settings: range=2.5 NM, mode=photo, theme=1, ring=3
+I (4799) esp_netif_handlers: sta ip: [simulated DHCP], mask: 255.255.255.0, gw: 192.168.4.1
+W (45049) flight: Repeated local C6 timeouts, restarting to restore SDIO
+I (629) flight: UI ready, home=READY, SD=unavailable
+I (629) flight: Display settings: range=2.5 NM, mode=photo, theme=1, ring=3
+I (4739) esp_netif_handlers: sta ip: [simulated DHCP], mask: 255.255.255.0, gw: 192.168.4.1
+W (45039) flight: Repeated local C6 timeouts, restarting to restore SDIO
+I (629) flight: UI ready, home=READY, SD=unavailable
+I (629) flight: Display settings: range=2.5 NM, mode=photo, theme=1, ring=3
+I (4779) esp_netif_handlers: sta ip: [simulated DHCP], mask: 255.255.255.0, gw: 192.168.4.1
+I (602979) soak: REARM elapsed_ms=600167
+W (640329) flight: Repeated local C6 timeouts, restarting to restore SDIO
+I (629) flight: UI ready, home=READY, SD=unavailable
+I (629) flight: Display settings: range=2.5 NM, mode=photo, theme=1, ring=3
+I (4839) esp_netif_handlers: sta ip: [simulated DHCP], mask: 255.255.255.0, gw: 192.168.4.1
