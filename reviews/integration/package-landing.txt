@@ -1,0 +1,54 @@
+PR #24 proposed landing 4b70022380d597133945f2f132c78dc69f23dc20
+Parents 128f534486c4444f27a8689bcd21537b574981a7 and 11c98317160f4b8d45412fa61f41ea861e38be74
+Local ESP-IDF 5.4.5 and ESP-EMU 1.4.0. CI downloads denied. No physical validation.
+Building rev3
+Sat Dec 12 15:11:10 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+f159bf08a393e812a67fd9deaf2ea38c4fb6df5e34c91c092598f16eeabbecb3  out/airspace_personal.bin
+b9b397acbf0fc08b87e790bc9163d6ea46726b3d9e13eac47aa9a468d1369ccf  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 15:14:40 UTC 2026
+Building early
+Sat Dec 12 15:14:40 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+a47b48e286860d71f009c0a49f28f685df0aabece2239be0938bbe02f374a148  out/airspace_personal.bin
+5ccdfc9c7faa3d13a1841804895dbadc9b4a6c9c53b07973d476d46044ef65bd  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed
+early passed
+Sat Dec 12 15:18:13 UTC 2026
+combined-early.zip airspace_personal.bin 1421568 bytes a47b48e286860d71f009c0a49f28f685df0aabece2239be0938bbe02f374a148 PASS
+combined-early.zip bootloader.bin 22848 bytes 4b4ec30baef6c534307aecee831eb065687267c93517ccf4483da58aef8ffa8e PASS
+combined-rev3.zip airspace_personal.bin 1420848 bytes f159bf08a393e812a67fd9deaf2ea38c4fb6df5e34c91c092598f16eeabbecb3 PASS
+combined-rev3.zip bootloader.bin 22848 bytes b1b5f0c20744c69968535cce2a81144b62de9a1c40255ebe6d1fb7e0a7a95b58 PASS
+Extracted ZIP only, SHA256SUMS checked, DIO 80 MHz 32 MB, no ELF.
+bootloader 0x2000, partition table 0x8000, application 0x10000.
+rev3
+I (467) ESP32_P4_EV: Display initialized
+I (467) GT911: TouchPad_ID:0x39,0x31,0x31
+I (627) flight: UI ready, home=EMPTY, SD=unavailable
+early
+I (466) ESP32_P4_EV: Display initialized
+I (466) GT911: TouchPad_ID:0x39,0x31,0x31
+I (646) flight: UI ready, home=EMPTY, SD=unavailable
+Proposed #12 following #24 tree cef80cc36a1cd7d912e1e5de1879946b880dda36
+core_location: 29 tests, 3157 checks, 0 failed
+core_location_nvs: 7 tests, 71 checks, 0 failed
+core_solar: 12 tests, 23088 checks, 0 failed
+baseline_compat: 4 tests, 10516 checks, 0 failed
+ICAO parser short-input bounds checks passed
+Map cache framing and truncation checks passed
+Production phone handlers passed with simulated HTTP and network interfaces
+Installer 18/18 passed. SDL pointer workflow passed. No post-merge claim.
