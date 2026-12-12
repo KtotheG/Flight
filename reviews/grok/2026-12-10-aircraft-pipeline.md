@@ -210,6 +210,12 @@ Hold on `4e4d6bb` (https://github.com/KtotheG/Flight/pull/10#issuecomment-764743
 
 Host data tests on this merge, with gcc and cJSON 1.7.19, passed the parser, ICAO, pipeline, and cache framing checks. Flash metadata for the two firmware profiles was not compared here.
 
+## Radar view does not touch hidden map layers
+
+Follow-up `9616c2e20f45868732905f7e2305b026558a0591` on `5808b30`. `refresh_map` returns before `stat` and HTTPS when photo mode is off or the card is absent, and clears the two source paths. The draw path passes a photo only while photo mode is on. The map-status label is already hidden outside photo mode.
+
+The host test extracts the production function. Six hundred one-second radar calls with a mounted card, missing files, and failed HTTPS make 0 `stat` calls and 0 downloads. The previous path made 1200 `stat` calls and 4 downloads. Returning to photo mode keeps the 300 s retry deadline, re-inspects a cached pair while offline, and clears the paths again in radar mode. Host data tests passed locally with gcc and cJSON 1.7.19, including that case.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.
