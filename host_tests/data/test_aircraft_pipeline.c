@@ -704,8 +704,54 @@ static void test_viewport_queries(void)
     }
 }
 
+/* Virtual clock and synthetic responses. Exercises scheduler and expiry only. */
+static void test_virtual_day(int error)
+{
+    flight_feed feed;
+    durable_store store = {0};
+    flight_traffic snapshot = {0}, parsed;
+    flight_feed_plan plan;
+    char payload[160];
+    split_http http = {.retry_after_s = -1, .body = payload, .elapsed_ms = 100};
+    int last_ok = -1, recovered = -1, successes = 0;
+    const int loss = 3600, restored = loss + 600;
+    flight_feed_init(&feed);
+    flight_feed_seed(&feed, 12345);
+    for (int sec = 0; sec < 86400; ++sec) {
+        int64_t now = DEVICE_NOW + sec;
+        bool failed = sec >= loss && sec < restored;
+        http.fi_status = http.lol_status = failed ? error : 200;
+        http.completed_unix_s = now;
+        snprintf(payload, sizeof payload, "{\"now\":%lld,\"ac\":[{\"hex\":\"abcdef\","
+                 "\"lat\":33.46,\"lon\":-112.08,\"seen_pos\":1}]}", (long long)now * 1000);
+        flight_feed_class result = flight_feed_poll_committed(&feed, sec * 1000LL, now,
+            HOME_LAT, HOME_LON, 25, split_get, &http, durable_commit, &store, &plan, &parsed);
+        if (result == FLIGHT_FEED_OK) {
+            assert(!failed && parsed.count == 1);
+            assert(parsed.aircraft[0].position_time_ms == (now - 1) * 1000);
+            if (last_ok >= 0 && (sec < loss || last_ok >= restored))
+                assert(sec - last_ok >= 3 && sec - last_ok <= 5);
+            if (sec >= restored && recovered < 0) recovered = sec - restored;
+            snapshot = parsed;
+            last_ok = sec;
+            ++successes;
+        } else {
+            flight_feed_class expected = error ? FLIGHT_FEED_HTTP_5XX : FLIGHT_FEED_TRANSPORT;
+            assert(result == FLIGHT_FEED_WAIT || (failed && result == expected));
+        }
+        flight_traffic_expire(&snapshot, now, FLIGHT_POSITION_STALE_S);
+        if (failed && sec > loss + FLIGHT_POSITION_STALE_S) assert(!snapshot.count);
+    }
+    assert(recovered >= 0 && recovered <= FLIGHT_FEED_BACKOFF_CAP_MS * 11 / 10000 + 1);
+    assert(last_ok >= 86395 && successes > 21000);
+    printf("Synthetic day: %d successes, %d requests, %d quota saves, %ds recovery after 600s %s\n",
+           successes, http.calls, store.commits, recovered, error ? "503" : "transport loss");
+}
+
 int main(void)
 {
+    test_virtual_day(503);
+    test_virtual_day(0);
     test_viewport_queries();
     assert(FLIGHT_AIRCRAFT_LIMIT == 64);
     test_contract_fields();
