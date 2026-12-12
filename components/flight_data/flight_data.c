@@ -540,7 +540,11 @@ flight_availability flight_weather_status(const flight_weather *report, const ch
         memcmp(report->icao, station, sizeof station) ||
         type >= FLIGHT_REPORT_TYPES)
         return FLIGHT_UNAVAILABLE;
-    return report->refresh_failed || report->fetched_at > now ||
+    /* A forecast may remain valid long after we missed an amendment.
+     * Keep the cached text visible, but flag a missed refresh interval. */
+    int interval = type == FLIGHT_ATIS ? FLIGHT_ATIS_INTERVAL_S : FLIGHT_WX_INTERVAL_S;
+    return report->refresh_failed || report->fetched_at <= 0 || report->fetched_at > now ||
+           now - report->fetched_at > interval ||
            report->reported_at <= 0 || report->reported_at > now ||
            (type == FLIGHT_METAR && now - report->reported_at > 90 * 60) ||
            (type == FLIGHT_ATIS && now - report->reported_at > 45 * 60) ||

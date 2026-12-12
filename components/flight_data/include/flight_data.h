@@ -6,6 +6,8 @@
 #include <stdint.h>
 
 #define FLIGHT_REPORT_CAPACITY 2048
+#define FLIGHT_WX_INTERVAL_S 300
+#define FLIGHT_ATIS_INTERVAL_S 1200
 #define FLIGHT_AIRCRAFT_LIMIT 64
 /* Parser still accepts a position this old. seen_pos of 121 is rejected. */
 #define FLIGHT_SEEN_POS_MAX_S 120.0

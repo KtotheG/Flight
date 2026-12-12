@@ -40,7 +40,6 @@ _Static_assert(FLIGHT_FEED_MIN_TRUSTED_UTC == CORE_SOLAR_MIN_SYNCED_UTC,
                "Quota import and the solar clock gate must share one trusted epoch");
 
 #define CACHE_DIR BSP_SD_MOUNT_POINT "/flight"
-#define WX_INTERVAL 300
 #define IMG_RETRY_INTERVAL 300
 
 typedef struct {
@@ -487,7 +486,7 @@ static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
 static void refresh_awc(flight_report_type index, const char *active_station,
                         int64_t monotonic, int64_t now)
 {
-    next_weather[index] = monotonic + WX_INTERVAL;
+    next_weather[index] = monotonic + FLIGHT_WX_INTERVAL_S;
     char url[96];
     snprintf(url, sizeof url, "https://aviationweather.gov/api/data/%s?ids=%s&format=json",
              index == 0 ? "metar" : "taf", active_station);
@@ -520,7 +519,7 @@ static int relay_request(const char *tool, const char *icao, int64_t monotonic,
 static void refresh_atis(const char *icao, int64_t monotonic, int64_t now)
 {
     if (monotonic < relay_backoff) return;
-    next_weather[FLIGHT_ATIS] = monotonic + 1200;
+    next_weather[FLIGHT_ATIS] = monotonic + FLIGHT_ATIS_INTERVAL_S;
     char *body;
     size_t length;
     int status = relay_request("get_datis", icao, monotonic, &body, &length);
@@ -550,7 +549,7 @@ static void refresh_surface(flight_report_type type, const char *icao,
     if (catalog_type != type || strcmp(catalog_station, icao) != 0 ||
         monotonic >= catalog_expires) return;
 
-    next_weather[type] = monotonic + WX_INTERVAL;
+    next_weather[type] = monotonic + FLIGHT_WX_INTERVAL_S;
     char url[240];
     snprintf(url, sizeof url,
              "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=%s"
@@ -707,7 +706,7 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
                      weather_state == FLIGHT_STALE || !online ? " | stale" : "",
                      weather_type == FLIGHT_ATIS ? "\nNOT FOR OPERATIONAL USE" : "", r->text);
         else
-            snprintf(weather, sizeof weather, "%s %s | %s\nAge unavailable%s\n\n%s",
+            snprintf(weather, sizeof weather, "%s %s | %s\nAge unavailable | stale%s\n\n%s",
                      active_station, report_names[weather_type], source,
                      weather_type == FLIGHT_ATIS ? "\nNOT FOR OPERATIONAL USE" : "", r->text);
     } else {

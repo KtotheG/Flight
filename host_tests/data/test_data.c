@@ -44,6 +44,12 @@ int main(void)
     assert(WEATHER(&report, FLIGHT_TAF, "KJFK", taf, 1796601600) == FLIGHT_PARSE_OK);
     assert(report.reported_at == 1796599980);
     assert(flight_weather_status(&report, "KJFK", FLIGHT_TAF, 1796601600) == FLIGHT_CURRENT);
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_TAF, 1796601900) == FLIGHT_CURRENT);
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_TAF, 1796601901) == FLIGHT_STALE);
+    assert(strcmp(report.text, "TAF KJFK 062333Z 0700/0806") == 0);
+    assert(WEATHER(&report, FLIGHT_TAF, "KJFK", taf, 1796601902) == FLIGHT_PARSE_OK);
+    assert(flight_weather_status(&report, "KJFK", FLIGHT_TAF, 1796601902) == FLIGHT_CURRENT);
+    report.fetched_at = 1796709599;
     assert(flight_weather_status(&report, "KJFK", FLIGHT_TAF, 1796709600) == FLIGHT_STALE);
 
     const char *atis = "{\"result\":{\"isError\":false,\"structuredContent\":{"
