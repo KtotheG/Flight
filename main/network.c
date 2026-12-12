@@ -10,6 +10,9 @@
 #include "esp_netif_sntp.h"
 #include "esp_wifi.h"
 #include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,21 +21,133 @@
 
 #define MAX_TEXT (256U * 1024U)
 
-static atomic_bool online;
-static atomic_bool configured;
+static atomic_bool online, started;
+static esp_netif_t *station;
+static bool verify_link, check_pending, accepted, ip_seen;
+/* All station transitions and RPC submission share wifi_lock. Only the
+ * public online snapshot is read outside it. */
+static bool retry_requested, associated, configured;
+static unsigned generation;
+static uint8_t target[32];
+static size_t target_len;
+static unsigned retry_delay_s;
+static TaskHandle_t retry_task;
+static SemaphoreHandle_t wifi_lock;
+
+static void set_target(const wifi_config_t *config)
+{
+    memcpy(target, config->sta.ssid, sizeof target);
+    target_len = strnlen((const char *)target, sizeof target);
+    configured = true;
+}
+
+static void request_retry(void)
+{
+    if (!retry_requested) {
+        retry_requested = true;
+        xTaskNotifyGive(retry_task);
+    }
+}
+
+/* Caller holds wifi_lock. A rejected request may never emit DISCONNECTED. */
+static esp_err_t connect_station(void)
+{
+    /* After GOT_IP the first disconnect is serviced immediately. Failed
+     * attempts then wait 1, 2, 4, 4... seconds, even under event storms. */
+    unsigned delay = retry_delay_s;
+    retry_delay_s = delay == 0 ? 1 : delay < 4 ? delay * 2 : 4;
+    esp_err_t err = esp_wifi_connect();
+    accepted = err == ESP_OK;
+    if (!accepted) request_retry();
+    return err;
+}
+
+/* Same-SSID events carry no credential generation. Treat them as hints,
+ * never as proof. Only the worker queries the companion, under wifi_lock.
+ * A rejected connect cannot be rescued by a previous session's events. */
+static void reconcile_link(void)
+{
+    wifi_ap_record_t ap = {0};
+    esp_netif_ip_info_t info = {0};
+    check_pending = false;
+    if (accepted && esp_wifi_sta_get_ap_info(&ap) == ESP_OK &&
+        strnlen((const char *)ap.ssid, sizeof ap.ssid) == target_len &&
+        !memcmp(ap.ssid, target, target_len)) {
+        associated = true;
+        retry_requested = false;
+        bool ready = ip_seen && esp_netif_is_netif_up(station) &&
+                     esp_netif_get_ip_info(station, &info) == ESP_OK && info.ip.addr;
+        atomic_store(&online, ready);
+        if (ready) retry_delay_s = 0;
+    } else {
+        associated = ip_seen = false;
+        atomic_store(&online, false);
+        retry_requested = true;
+    }
+}
+
+/* Keep potentially blocking hosted Wi-Fi RPCs out of timer/event callbacks.
+ * Coalesce disconnect bursts, leaving DHCP and WAN recovery to their own layers. */
+static void retry_wifi(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        xSemaphoreTake(wifi_lock, portMAX_DELAY);
+        if (check_pending) reconcile_link();
+        bool pending = retry_requested;
+        unsigned ticket = generation;
+        unsigned delay = retry_delay_s;
+        xSemaphoreGive(wifi_lock);
+        if (!pending) continue;
+        if (delay) vTaskDelay(pdMS_TO_TICKS(delay * 1000));
+        /* Leave the request latched across backoff to coalesce bursts.
+         * Consume only this generation, under the same lock as CONNECTED. */
+        xSemaphoreTake(wifi_lock, portMAX_DELAY);
+        if (ticket == generation && !check_pending && retry_requested && configured && !associated) {
+            retry_requested = false;
+            connect_station();
+        }
+        xSemaphoreGive(wifi_lock);
+    }
+}
 
 static void wifi_event(void *context, esp_event_base_t event, int32_t id, void *data)
 {
     (void)context;
-    (void)data;
-    if (event == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+    xSemaphoreTake(wifi_lock, portMAX_DELAY);
+    if (!configured) goto done;
+    if (verify_link) {
+        if (event == IP_EVENT) ip_seen = id == IP_EVENT_STA_GOT_IP;
+        if (!check_pending) {
+            check_pending = true;
+            xTaskNotifyGive(retry_task);
+        }
+        goto done;
+    }
+    if (event == IP_EVENT && id == IP_EVENT_STA_GOT_IP && associated) {
         atomic_store(&online, true);
+        retry_delay_s = 0;
+    } else if (event == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+        const wifi_event_sta_connected_t *ev = data;
+        if (ev && (ev->ssid_len != target_len || memcmp(ev->ssid, target, target_len)))
+            goto done;
+        ++generation;
+        associated = true;
+        retry_requested = false;
     } else if (event == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
         atomic_store(&online, false);
     } else if (event == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        const wifi_event_sta_disconnected_t *ev = data;
+        if (ev && ev->ssid_len &&
+            (ev->ssid_len != target_len || memcmp(ev->ssid, target, target_len)))
+            goto done;
+        associated = false;
         atomic_store(&online, false);
-        if (atomic_load(&configured)) esp_wifi_connect();
+        request_retry();
     }
+done:
+    xSemaphoreGive(wifi_lock);
 }
 
 esp_err_t flight_wifi_start(void)
@@ -41,9 +156,14 @@ esp_err_t flight_wifi_start(void)
     if (err != ESP_OK) return err;
     err = esp_event_loop_create_default();
     if (err != ESP_OK) return err;
-    if (!esp_netif_create_default_wifi_sta()) return ESP_FAIL;
+    station = esp_netif_create_default_wifi_sta();
+    if (!station) return ESP_FAIL;
     wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
-    if ((err = esp_wifi_init(&config)) != ESP_OK ||
+    if ((err = esp_wifi_init(&config)) != ESP_OK) return err;
+    wifi_lock = xSemaphoreCreateMutex();
+    if (!wifi_lock) return ESP_ERR_NO_MEM;
+    if ((err = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_CONNECTED,
+                                          wifi_event, NULL)) != ESP_OK ||
         (err = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
                                           wifi_event, NULL)) != ESP_OK ||
         (err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
@@ -53,14 +173,21 @@ esp_err_t flight_wifi_start(void)
         (err = esp_wifi_set_mode(WIFI_MODE_STA)) != ESP_OK ||
         (err = esp_wifi_start()) != ESP_OK)
         return err;
+    if (xTaskCreate(retry_wifi, "wifi_retry", 4096, NULL, 3, &retry_task) != pdPASS) {
+        /* Registered handlers still use the lock. No target is enabled. */
+        return ESP_ERR_NO_MEM;
+    }
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
-    err = esp_netif_sntp_init(&sntp);
+    if ((err = esp_netif_sntp_init(&sntp)) != ESP_OK) return err;
     wifi_config_t saved = {0};
     if (esp_wifi_get_config(WIFI_IF_STA, &saved) == ESP_OK && saved.sta.ssid[0]) {
-        atomic_store(&configured, true);
-        esp_wifi_connect();
+        xSemaphoreTake(wifi_lock, portMAX_DELAY);
+        set_target(&saved);
+        connect_station();
+        xSemaphoreGive(wifi_lock);
     }
-    return err;
+    atomic_store(&started, true);
+    return ESP_OK;
 }
 
 bool flight_wifi_online(void)
@@ -70,6 +197,7 @@ bool flight_wifi_online(void)
 
 esp_err_t flight_wifi_connect(const char *ssid, const char *password)
 {
+    if (!atomic_load(&started) || !wifi_lock || !retry_task) return ESP_ERR_INVALID_STATE;
     wifi_config_t cfg = {0};
     size_t ssid_len = strlen(ssid), password_len = strlen(password);
     if (ssid_len == 0 || ssid_len > sizeof cfg.sta.ssid ||
@@ -78,13 +206,22 @@ esp_err_t flight_wifi_connect(const char *ssid, const char *password)
     memcpy(cfg.sta.ssid, ssid, ssid_len);
     memcpy(cfg.sta.password, password, password_len);
     cfg.sta.threshold.authmode = password_len ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
-    atomic_store(&configured, false);
+    xSemaphoreTake(wifi_lock, portMAX_DELAY);
+    ++generation;
+    verify_link = ssid_len == target_len && !memcmp(target, ssid, target_len);
+    check_pending = accepted = ip_seen = false;
+    configured = associated = false;
     atomic_store(&online, false);
     esp_wifi_disconnect();
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
-    if (err != ESP_OK) return err;
-    atomic_store(&configured, true);
-    return esp_wifi_connect();
+    retry_requested = false;
+    retry_delay_s = 0;
+    if (err == ESP_OK) {
+        set_target(&cfg);
+        err = connect_station();
+    }
+    xSemaphoreGive(wifi_lock);
+    return err;
 }
 
 static bool client_timed_out(esp_http_client_handle_t client, esp_err_t err)
@@ -160,7 +297,7 @@ int flight_https_exchange(const char *url, const char *payload, int timeout_ms,
         char *body = heap_caps_malloc(MAX_TEXT + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (body) {
             int count = esp_http_client_read_response(client, body, MAX_TEXT + 1);
-            if (count > 0 && count <= MAX_TEXT && esp_http_client_is_complete_data_received(client)) {
+            if (count > 0 && (size_t)count <= MAX_TEXT && esp_http_client_is_complete_data_received(client)) {
                 body[count] = 0;
                 *out = body;
                 *length = count;
@@ -184,7 +321,8 @@ int flight_https_text(const char *url, const char *payload, char **out, size_t *
 bool flight_https_image(const char *url, const char *path, bool png)
 {
     char temp[160];
-    if (snprintf(temp, sizeof temp, "%s.tmp", path) >= sizeof temp) return false;
+    int length = snprintf(temp, sizeof temp, "%s.tmp", path);
+    if (length < 0 || (size_t)length >= sizeof temp) return false;
     int status;
     esp_http_client_handle_t client = open_client(url, NULL, 7000, &status, NULL, NULL);
     if (!client) return false;
@@ -196,7 +334,7 @@ bool flight_https_image(const char *url, const char *path, bool png)
         size_t bytes = 0;
         while ((count = esp_http_client_read(client, (char *)buffer, sizeof buffer)) > 0) {
             bytes += count;
-            if (bytes > FLIGHT_IMAGE_LIMIT || fwrite(buffer, 1, count, file) != count) break;
+            if (bytes > FLIGHT_IMAGE_LIMIT || fwrite(buffer, 1, count, file) != (size_t)count) break;
         }
         ok = count == 0 && bytes > 0 && bytes <= FLIGHT_IMAGE_LIMIT &&
              esp_http_client_is_complete_data_received(client);
