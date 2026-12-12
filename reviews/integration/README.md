@@ -87,3 +87,33 @@ GitHub verified job conclusions. Post-merge #7 raw log and artifact retrieval re
 - #24 a47aff9fde9fb01c65f4b8ece0f14c53e17bf03c and #12 08f6cfffdf45110bd056c05ef08d4a91821a8d1b each passed six checks. Require independent ChatGPT disposition in that order. The [range boot record](range-boots.txt) uses the exact #12 tree with the v4 saved-ui fixture. The #24 validators separately checked its payloads. Together these branches produced tree e9a6400dcca0221f79d38307f475c446f87c2b58. All 14 installer and 52 core tests plus parser, cache, ICAO and phone groups passed locally.
 - #10 9be1a56ef21abb6ef94e0e0d0022f9109dc8fad7 passed seven checks. During conflict resolution preserve tenths as selection identity and derive whole-NM query bounds separately. Keep the quota commit clock correction, 503 floor, 16 KiB UI stack, cache validation, installer and aircraft CI jobs. Rerun CI and review the resulting head.
 - [Local rev3 preview](combined-rev3.txt) includes resolved #10 sources and #11 0360b7fb349b064aecd9ca4da71cf571abfd4ad4. The source preview excludes the separate #10 CI job. Host lost-IP, aircraft, SDL and ten emulated boots passed. Matching ZIPs reused build inputs. No clean firmware reproducibility, live cadence, physical SD, radio restart or hardware acceptance inferred.
+
+## 06:01 UTC · Cross-directory firmware comparison
+
+The unchanged 8059c6aa preview passed 20 ESP-EMU boots but a fresh rev3 build
+differed from train.zip in 37 bootloader and 68 application bytes including
+timestamps and digests. Partition bytes matched. The integration baseline
+128f534 lacks CONFIG_APP_REPRODUCIBLE_BUILD=y.
+
+For the second trial use the same preview plus the diff from 9be1a56 to
+1284f7130349e6dbb0e85f6007cff4ae5bf5bcd2 and sdkconfig.defaults from
+8b6b2dd83eae00ac1925d4c8d7d6f770718dfa3a. The latter adds only the ESP-IDF
+reproducible build setting. Do not take the whole #25 branch.
+
+Build in two fresh source directories with the same ESP-IDF 5.4.5 and cached
+managed dependencies. Append sdkconfig.rev3 for rev3 only. Run
+`idf.py -B out -DSDKCONFIG="$PWD/sdkconfig.$rev.test" reconfigure build`,
+`python3 -B installer/package.py out ../combined-$rev.zip`, the six boot.sh
+cases and cache_sd.sh, then clean between profiles. The second rev3 build
+completed but packaging initially hit ENOSPC. Compressed generated metadata
+and resumed packaging from those binaries. Both ZIP pairs matched byte for
+byte with clean CRCs. [SHA256 values and boot cases](dual-profile.txt).
+All 40 corrected preview emulated boots passed. No cross-toolchain or physical
+acceptance. Retest after actual integration.
+
+The #10 fix conservatively rounds persisted expiry, leaving live monotonic
+timing unchanged. Reproduced a 58,000 ms deadline with 58,999 ms required
+after a simulated reset. Corrected result 59,000 ms. Tested the delta on
+#10 with host_tests/data/run_tests.sh. Combined source with that delta passed
+52 core and 14 installer tests, data, aircraft, phone, lost-IP and LVGL SDL
+pointer checks. This does not establish live freshness or C6 reset recovery.
