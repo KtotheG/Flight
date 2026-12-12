@@ -1,0 +1,28 @@
+Building rev3
+Sat Dec 12 09:37:23 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+e43af9021a45471ccdebe062cc4b0778a30f38d0882fa5fdb425efc09fdf64a4  out/airspace_personal.bin
+734012e8dbfff95b24b87fc6173f2274234d0d493a5986acc6275d5e666b7cfe  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 09:40:55 UTC 2026
+Building early
+Sat Dec 12 09:40:55 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+b79358abe11833a9ba8f834aedf66e9f12643e040ad6d5b1a72331362aad6c27  out/airspace_personal.bin
+0b1f2ed965e898f6ba3c34cddc417bb6ee23f5f56a088c7807b3f2c5752bcd58  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed
+early passed
+Sat Dec 12 09:44:21 UTC 2026

@@ -190,3 +190,26 @@ After compressing generated build metadata, all four mounted cases reran
 on that same binary. No duplicate boots counted. Core, data, phone, lost-IP
 callback, 17 installer tests and SDL pointer workflow passed locally. No
 repeat clean build, physical results or live 3–5 second cadence inferred.
+
+### 09:49 UTC · Aircraft tap identity
+
+Fix 5a99df057671435883fff7ca2d591b78dcedbd1f was independently reviewed
+and incorporated in #10 at 721deafff5383f67e0b6f37d3485d4b01f2ce2cd.
+[Build](https://github.com/KtotheG/Flight/actions/runs/48959019833) and
+[network](https://github.com/KtotheG/Flight/actions/runs/48959019894)
+passed, eight checks total. The four-file resolution above still applies to
+this head with #12 08f6cfff. Replayed it and the #11 lost-IP delta. The
+main, components, UI and data test directories matched the preview exactly.
+
+With SDL_VIDEODRIVER=dummy run the LVGL simulator with --test. Before the fix
+a press on abcdef emitted 123456 after a slot refresh. The committed test
+checks replacement, disappearance and a stable redraw. The peer repeated
+the center case. An additional local stress exercise placed each of 64
+slots at center in turn, alternating in-place ID mutation and disappearance
+before restoring the original. All 64 interrupted taps were canceled and
+the 64 following taps selected the expected IDs.
+
+[Preview boots](marker-boots.txt) used the same installer and configuration
+as the radar-view run. Both P4 builds and 20 ESP-EMU cases passed, as did
+host core, aircraft, cache, phone, lost-IP callback, SDL and 17 installer
+tests. No physical touchscreen, live cadence or release claim.
