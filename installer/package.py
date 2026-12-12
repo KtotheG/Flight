@@ -38,9 +38,12 @@ def validate_table(data):
 def validate_image(data, descriptor, revisions):
     # Unsigned ESP-IDF P4 images with an appended SHA-256 digest.
     if (len(data) < 24 or data[0] != 0xe9 or not 1 <= data[1] <= 16
-            or data[3] >> 4 != 5 or data[32:36] != descriptor
+            or data[32:36] != descriptor
             or data[12:14] != b"\x12\x00" or data[23] != 1):
         raise ValueError("Invalid ESP32-P4 image header")
+    # ESP image header bytes 2 and 3 encode DIO, 32 MB and 80 MHz.
+    if data[2:4] != b"\x02\x5f":
+        raise ValueError("Unexpected SPI mode, capacity or frequency")
     if struct.unpack_from("<HH", data, 15) != revisions:
         raise ValueError("Image revision range differs from configured ESP32-P4 profile")
     pos, checksum = 24, 0xef
@@ -77,9 +80,12 @@ def package(build, output):
         raise ValueError("Expected ESP32-P4 build")
     config = json.loads((build / "config/sdkconfig.json").read_text(), object_pairs_hook=unique_fields)
     expected = {"BOOTLOADER_OFFSET_IN_FLASH": 0x2000, "PARTITION_TABLE_OFFSET": 0x8000,
+                "ESPTOOLPY_FLASHMODE": "dio", "ESPTOOLPY_FLASHFREQ": "80m",
                 "PARTITION_TABLE_FILENAME": "partitions.csv", "ESPTOOLPY_FLASHSIZE": "32MB"}
+    settings = flash.get("flash_settings", {})
     if (any(config.get(key) != value for key, value in expected.items())
-            or flash.get("flash_settings", {}).get("flash_size") != "32MB"):
+            or settings.get("flash_size") != "32MB" or settings.get("flash_mode") != "dio"
+            or settings.get("flash_freq") != "80m"):
         raise ValueError("Unexpected board flash configuration")
     revisions = (config.get("ESP32P4_REV_MIN_FULL"), config.get("ESP32P4_REV_MAX_FULL"))
     if (config.get("IDF_TARGET") != "esp32p4" or
@@ -96,7 +102,9 @@ def package(build, output):
     validate_table(payload["partition-table.bin"])
     validate_image(payload["bootloader.bin"], b"\x50\0\0\0", revisions)
     validate_image(payload["airspace_personal.bin"], b"\x32\x54\xcd\xab", revisions)
-    instructions = Path(__file__).with_name("README.md").read_bytes()
+    profile = "early" if revisions == (1, 199) else "rev3"
+    instructions = (f"Package profile **{profile}**. Confirm the detected chip revision before flashing.\n\n"
+                    .encode("ascii") + Path(__file__).with_name("README.md").read_bytes())
     hashes = "".join(
         f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in payload.items()
     )

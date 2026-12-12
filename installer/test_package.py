@@ -19,7 +19,7 @@ class PackageTests(unittest.TestCase):
         self.build.mkdir()
         self.output = self.build.parent / "firmware.zip"
         self.flash = {
-            "flash_settings": {"flash_size": "32MB"},
+            "flash_settings": {"flash_size": "32MB", "flash_mode": "dio", "flash_freq": "80m"},
             "flash_files": {hex(offset): source for offset, (source, _) in FILES.items()},
             "extra_esptool_args": {"chip": "esp32p4"},
         }
@@ -34,7 +34,7 @@ class PackageTests(unittest.TestCase):
                 path.write_bytes((entries + b"\xeb\xeb" + b"\xff"*14 + digest).ljust(3072, b"\xff"))
             else:
                 header = bytearray(24)
-                header[0], header[1], header[3], header[12], header[23] = 233, 1, 95, 18, 1
+                header[0], header[1], header[2], header[3], header[12], header[23] = 233, 1, 2, 95, 18, 1
                 struct.pack_into("<HH", header, 15, 1, 199)
                 segment = b"P\0\0\0" if dest == "bootloader.bin" else bytes.fromhex("3254cdab")
                 checksum = 0xef
@@ -46,8 +46,56 @@ class PackageTests(unittest.TestCase):
         (self.build / "config/sdkconfig.json").write_text(json.dumps({
             "IDF_TARGET": "esp32p4", "ESP32P4_REV_MIN_FULL": 1, "ESP32P4_REV_MAX_FULL": 199,
             "BOOTLOADER_OFFSET_IN_FLASH": 8192, "PARTITION_TABLE_OFFSET": 32768,
+            "ESPTOOLPY_FLASHMODE": "dio", "ESPTOOLPY_FLASHFREQ": "80m",
             "PARTITION_TABLE_FILENAME": "partitions.csv", "ESPTOOLPY_FLASHSIZE": "32MB"}))
         self.write_flash()
+
+    def test_spi_header_with_valid_digest(self):
+        self.output.write_bytes(b"previous")
+        for offset in (0x2000, 0x10000):
+            path = self.build / FILES[offset][0]
+            original = path.read_bytes()
+            for index, value in ((2, 0), (3, 0x50)):
+                with self.subTest(offset=offset, index=index):
+                    image = bytearray(original[:-32])
+                    image[index] = value
+                    path.write_bytes(image + hashlib.sha256(image).digest())
+                    with self.assertRaises(ValueError):
+                        package(self.build, self.output)
+                    self.assertEqual(self.output.read_bytes(), b"previous")
+            path.write_bytes(original)
+
+    def test_spi_configuration(self):
+        config = self.build / "config/sdkconfig.json"
+        for path, field, value in (
+            (config, "ESPTOOLPY_FLASHMODE", "qio"),
+            (config, "ESPTOOLPY_FLASHFREQ", "40m"),
+            (self.build / "flasher_args.json", "flash_mode", "qio"),
+            (self.build / "flasher_args.json", "flash_freq", "40m"),
+        ):
+            with self.subTest(field=field):
+                original = path.read_text()
+                data = json.loads(original)
+                data.get("flash_settings", data)[field] = value
+                path.write_text(json.dumps(data))
+                with self.assertRaises(ValueError):
+                    package(self.build, self.output)
+                path.write_text(original)
+
+    def test_extracted_profile(self):
+        for low, high, label in ((1, 199, "early"), (300, 399, "rev3")):
+            config = self.build / "config/sdkconfig.json"
+            data = json.loads(config.read_text())
+            data.update(ESP32P4_REV_MIN_FULL=low, ESP32P4_REV_MAX_FULL=high)
+            config.write_text(json.dumps(data))
+            for offset in (0x2000, 0x10000):
+                path = self.build / FILES[offset][0]
+                image = bytearray(path.read_bytes()[:-32])
+                struct.pack_into("<HH", image, 15, low, high)
+                path.write_bytes(image + hashlib.sha256(image).digest())
+            package(self.build, self.output)
+            with zipfile.ZipFile(self.output) as archive:
+                self.assertIn("Package profile **" + label + "**", archive.read("README.md").decode())
 
     def test_mixed_revision_with_valid_hash(self):
         for offset in (0x2000, 0x10000):
