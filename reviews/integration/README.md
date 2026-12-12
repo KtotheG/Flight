@@ -157,10 +157,10 @@ or physical acceptance. No changes to workflows or integration.
 ### Updated conflict resolution after #10 incorporated 128f534
 
 [Source resolution candidate](aircraft-resolution.diff), SHA256
-7286e109f948cc9ef8b071e3996c203017c8f162477fb7a38590189ec821015c,
+46bb631e15bc3805e60ca27ef87c30444b5dbb546069a0a14a425eee5acace0e,
 supersedes the earlier four-file candidate at 042b3f5. Use only for #12
 08f6cfffdf45110bd056c05ef08d4a91821a8d1b and #10
-f1b60d27242a64342841659a5b3bf834602f9573. Recheck actual landing files.
+feee19de3aee955fc13b9b2168d686019d2c1c42. Recheck actual landing files.
 Start with the automatic combination and the following four conflicted files
 initially taken from #12.
 
@@ -169,7 +169,7 @@ initially taken from #12.
 
 The header stays at #12. The patch reconciles the other three. It applied
 to an isolated export and the data, aircraft, ICAO and cache tests passed.
-The resolved main.c, components and host data sources match the 12:47
+The resolved main.c, components and host data sources match the 13:38
 preview. Require fresh CI and review on the actual integration candidate.
 
 ### 08:40 UTC · Radar view and aircraft refresh
@@ -282,3 +282,27 @@ with #12, #11 lost-IP source, #24 installer and #25 reproducible defaults.
 Local core, aircraft, cache, phone, simulated lost-IP callback, 17 installer
 tests, SDL pointer workflow and 20 emulated boots passed across the two P4
 builds. Physical and clean repeat-build results remain separate.
+
+### 2026-12-12 13:38 UTC foreground scheduling preview
+
+[Reviewed change](https://github.com/KtotheG/Flight/pull/10#issuecomment-7652604308)
+591096b8de6dba5ecf9bb113ea0e52f50e2ed66a has identical product and test
+files to feee19d. The preview used the range reconciliation above, #24
+de41614 installer, #11 0360b7f network delta from 2fd8fc3 and #25
+8b6b2dd defaults. Reapplying the patch to a separate export matched
+main/main.c, components and host data tests byte for byte.
+
+Cold photo refresh previously attempted two downloads in one pass.
+The new dispatcher allows a draw between foreground requests. All 32
+mock states passed across six iterations each. Individual blocking
+requests remain possible. Provider-to-screen freshness is still open.
+
+Local passes included 52 core tests, data and phone suites, 17 installer
+tests, mocked IP loss/reacquisition and the SDL pointer workflow.
+[Build hashes and boot results](foreground-boots.txt) cover two IDF 5.4.5
+profiles, each with six plain and four mounted SD boots under ESP-EMU.
+One build per profile provides no clean rebuild comparison. These runs
+do not establish hardware behavior or companion restart recovery.
+[PR firmware CI](https://github.com/KtotheG/Flight/actions/runs/48981092204)
+and [network CI](https://github.com/KtotheG/Flight/actions/runs/48981092131)
+exercise #10 separately from this preview.
