@@ -1,20 +1,32 @@
 #include "network.h"
+#include "flight_cache.h"
+#include <errno.h>
 
 #include "esp_crt_bundle.h"
+#include "flight_http_headers.h"
 #include "esp_event.h"
 #include "esp_http_client.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_wifi.h"
+#include "esp_timer.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_heap_caps.h"
+#include <errno.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
+#ifdef FLIGHT_FRAME_TRIAL
+#include "freertos/semphr.h"
+static SemaphoreHandle_t tls_slot;
+#endif
+
 #define MAX_TEXT (256U * 1024U)
-#define MAX_IMAGE (2U * 1024U * 1024U)
 
 static atomic_bool online;
 static atomic_bool configured;
@@ -25,6 +37,8 @@ static void wifi_event(void *context, esp_event_base_t event, int32_t id, void *
     (void)data;
     if (event == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         atomic_store(&online, true);
+    } else if (event == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
+        atomic_store(&online, false);
     } else if (event == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         atomic_store(&online, false);
         if (atomic_load(&configured)) esp_wifi_connect();
@@ -33,16 +47,42 @@ static void wifi_event(void *context, esp_event_base_t event, int32_t id, void *
 
 esp_err_t flight_wifi_start(void)
 {
+#ifdef FLIGHT_FRAME_TRIAL
+    if (!tls_slot) tls_slot = xSemaphoreCreateMutex();
+    if (!tls_slot) return ESP_ERR_NO_MEM;
+#endif
     esp_err_t err = esp_netif_init();
     if (err != ESP_OK) return err;
     err = esp_event_loop_create_default();
     if (err != ESP_OK) return err;
     if (!esp_netif_create_default_wifi_sta()) return ESP_FAIL;
     wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
-    if ((err = esp_wifi_init(&config)) != ESP_OK ||
+    int64_t started = esp_timer_get_time();
+    err = esp_wifi_init(&config);
+    if (err == ESP_FAIL && esp_timer_get_time() - started >= 4900000) {
+        /* A late WifiInit reply can leave the C6 fully initialized. Replaying
+         * init blindly would register duplicate callbacks on the slave. */
+        for (unsigned attempt = 0; attempt < 3; ++attempt) {
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            wifi_mode_t mode;
+            esp_err_t probe = esp_wifi_get_mode(&mode);
+            ESP_LOGW("flight", "Checking late C6 initialization: %s", esp_err_to_name(probe));
+            if (probe == ESP_OK) {
+                err = ESP_OK;
+                break;
+            }
+            if (probe == ESP_ERR_WIFI_NOT_INIT) {
+                err = esp_wifi_init(&config);
+                break;
+            }
+        }
+    }
+    if (err != ESP_OK ||
         (err = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
                                           wifi_event, NULL)) != ESP_OK ||
         (err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
+                                          wifi_event, NULL)) != ESP_OK ||
+        (err = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP,
                                           wifi_event, NULL)) != ESP_OK ||
         (err = esp_wifi_set_mode(WIFI_MODE_STA)) != ESP_OK ||
         (err = esp_wifi_start()) != ESP_OK)
@@ -81,15 +121,71 @@ esp_err_t flight_wifi_connect(const char *ssid, const char *password)
     return esp_wifi_connect();
 }
 
-static esp_http_client_handle_t open_client(const char *url, const char *payload, int *status)
+static bool client_timed_out(esp_http_client_handle_t client, esp_err_t err)
+{
+    int saved = client ? esp_http_client_get_errno(client) : 0;
+    return err == ESP_ERR_TIMEOUT || saved == ETIMEDOUT || saved == EAGAIN;
+}
+
+/* IDF 5.4.5 esp_http_client_get_header reads client->request headers only.
+   Response Retry-After arrives as HTTP_EVENT_ON_HEADER inside fetch_headers. */
+static esp_err_t on_http_event(esp_http_client_event_t *event)
+{
+    if (!event || event->event_id != HTTP_EVENT_ON_HEADER || !event->user_data ||
+        !event->header_key || !event->header_value)
+        return ESP_OK;
+    flight_http_headers_add(event->user_data, event->header_key, strlen(event->header_key),
+                            event->header_value, strlen(event->header_value));
+    return ESP_OK;
+}
+
+#ifdef FLIGHT_FRAME_TRIAL
+/* Only the trial traffic_task requests these URLs. Never retain credentials,
+ * callbacks into a finished stack frame, or clients across a query change. */
+static esp_http_client_handle_t idle;
+static char idle_url[192];
+static int64_t idle_since;
+static bool reusable_query(const char *url, const char *payload)
+{
+    return !payload && strlen(url) < sizeof idle_url &&
+           (strstr(url, "https://opendata.adsb.fi/") == url ||
+            strstr(url, "https://api.adsb.lol/") == url);
+}
+#endif
+
+static esp_http_client_handle_t open_client(const char *url, const char *payload, int timeout_ms,
+                                           int *status, bool *timed_out, flight_http_headers *headers)
 {
     *status = 0;
+    if (timed_out) *timed_out = false;
+    if (timeout_ms <= 0) timeout_ms = 7000;
     esp_http_client_config_t config = {
         .url = url, .crt_bundle_attach = esp_crt_bundle_attach,
-        .timeout_ms = 7000, .disable_auto_redirect = true,
-        .user_agent = "AirspacePersonal/0.4"
+        .timeout_ms = timeout_ms, .disable_auto_redirect = true,
+        .user_agent = "AirspacePersonal/0.4",
+        .event_handler = on_http_event, .user_data = headers
     };
-    esp_http_client_handle_t client = esp_http_client_init(&config);
+    esp_http_client_handle_t client = NULL;
+#ifdef FLIGHT_FRAME_TRIAL
+    bool aircraft = reusable_query(url, payload);
+    /* Every client shares the trial slot. Evict any idle aircraft TLS
+     * session before opening weather, metadata or tile connections. */
+    if (!aircraft && idle) {
+        esp_http_client_cleanup(idle);
+        idle = NULL;
+    }
+    if (aircraft && idle) {
+        if (!strcmp(idle_url, url) && esp_timer_get_time() - idle_since < 6000000 &&
+            esp_http_client_set_user_data(idle, headers) == ESP_OK)
+            client = idle;
+        else
+            esp_http_client_cleanup(idle);
+        idle = NULL;
+    }
+    if (aircraft) ESP_LOGI("trial", "OPEN reused=%d", client != NULL);
+#endif
+    if (!client) client = esp_http_client_init(&config);
+    esp_err_t err;
     if (!client) return NULL;
     size_t size = payload ? strlen(payload) : 0;
     if (payload) {
@@ -97,22 +193,41 @@ static esp_http_client_handle_t open_client(const char *url, const char *payload
         esp_http_client_set_header(client, "Content-Type", "application/json");
         esp_http_client_set_header(client, "Accept", "application/json, text/event-stream");
     }
-    if (esp_http_client_open(client, size) != ESP_OK ||
+    err = esp_http_client_open(client, size);
+#ifdef FLIGHT_FRAME_TRIAL
+    if (aircraft && err == ESP_OK) ESP_LOGI("trial", "CONNECTED");
+#endif
+    if (err != ESP_OK ||
         (size && esp_http_client_write(client, payload, size) != (int)size) ||
         esp_http_client_fetch_headers(client) < 0) {
+        if (timed_out && client_timed_out(client, err)) *timed_out = true;
         esp_http_client_cleanup(client);
         return NULL;
     }
+#ifdef FLIGHT_FRAME_TRIAL
+    if (aircraft) ESP_LOGI("trial", "HEADERS");
+#endif
     *status = esp_http_client_get_status_code(client);
     return client;
 }
 
-int flight_https_text(const char *url, const char *payload, char **out, size_t *length)
+static int exchange_body(const char *url, const char *payload, int timeout_ms,
+                          char **out, size_t *length, flight_http_result *info)
 {
+    flight_http_result local = {.retry_after_s = -1};
+    flight_http_headers headers;
+    int status = 0;
+    bool timed_out = false;
+    if (!info) info = &local;
+    info->status = 0;
+    info->retry_after_s = -1;
+    info->timed_out = false;
     *out = NULL;
     *length = 0;
-    int status;
-    esp_http_client_handle_t client = open_client(url, payload, &status);
+    flight_http_headers_init(&headers);
+    esp_http_client_handle_t client = open_client(url, payload, timeout_ms, &status, &timed_out, &headers);
+    info->timed_out = timed_out;
+    info->retry_after_s = headers.retry_after_s;
     if (!client) return 0;
     if (status == 200) {
         char *body = heap_caps_malloc(MAX_TEXT + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -123,45 +238,105 @@ int flight_https_text(const char *url, const char *payload, char **out, size_t *
                 *out = body;
                 *length = count;
             } else {
+                if (client_timed_out(client, ESP_OK)) info->timed_out = true;
                 free(body);
             }
         }
         if (!*out) status = 0;
     }
-    esp_http_client_cleanup(client);
+#ifdef FLIGHT_FRAME_TRIAL
+    if (status == 200 && reusable_query(url, payload) &&
+        esp_http_client_is_persistent_connection(client) &&
+        esp_http_client_set_user_data(client, NULL) == ESP_OK) {
+        strcpy(idle_url, url);
+        idle_since = esp_timer_get_time();
+        idle = client;
+    } else
+#endif
+    {
+        esp_http_client_cleanup(client);
+    }
+    info->status = status;
     return status;
 }
 
-bool flight_https_image(const char *url, const char *path, bool png)
+int flight_https_text(const char *url, const char *payload, char **out, size_t *length)
+{
+    return flight_https_exchange(url, payload, 7000, out, length, NULL);
+}
+
+static bool download_image(const char *url, const char *path, bool png)
 {
     char temp[160];
     if (snprintf(temp, sizeof temp, "%s.tmp", path) >= sizeof temp) return false;
     int status;
-    esp_http_client_handle_t client = open_client(url, NULL, &status);
+    esp_http_client_handle_t client = open_client(url, NULL, 7000, &status, NULL, NULL);
     if (!client) return false;
     bool ok = false;
     FILE *file = status == 200 ? fopen(temp, "wb") : NULL;
     if (file) {
         unsigned char buffer[2048];
-        unsigned char signature[8];
         int count;
         size_t bytes = 0;
         while ((count = esp_http_client_read(client, (char *)buffer, sizeof buffer)) > 0) {
-            for (int i = 0; i < count && bytes + i < sizeof signature; ++i)
-                signature[bytes + i] = buffer[i];
             bytes += count;
-            if (bytes > MAX_IMAGE || fwrite(buffer, 1, count, file) != count) break;
+            if (bytes > FLIGHT_IMAGE_LIMIT || fwrite(buffer, 1, count, file) != count) break;
         }
-        static const unsigned char png_signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
-        ok = count == 0 && bytes > sizeof signature && bytes <= MAX_IMAGE &&
-             esp_http_client_is_complete_data_received(client) &&
-             (png ? memcmp(signature, png_signature, sizeof signature) == 0 :
-                    signature[0] == 0xff && signature[1] == 0xd8 && signature[2] == 0xff);
+        ok = count == 0 && bytes > 0 && bytes <= FLIGHT_IMAGE_LIMIT &&
+             esp_http_client_is_complete_data_received(client);
         bool durable = fflush(file) == 0 && fsync(fileno(file)) == 0;
         if (fclose(file) != 0 || !durable) ok = false;
-        ok = ok && rename(temp, path) == 0;
+        ok = ok && flight_cache_inspect(temp, png) == FLIGHT_CACHE_FRAMED;
+        if (ok && rename(temp, path) != 0) {
+            /* FatFS does not replace an existing destination. Only discard
+             * known bad cache data after the replacement is durable. */
+            ok = errno == EEXIST && flight_cache_inspect(path, png) == FLIGHT_CACHE_INVALID &&
+                 unlink(path) == 0 && rename(temp, path) == 0;
+        }
         if (!ok) unlink(temp);
     }
     esp_http_client_cleanup(client);
+    return ok;
+}
+
+#ifdef FLIGHT_FRAME_TRIAL
+static bool take_tls_slot(int timeout_ms)
+{
+    int64_t start = esp_timer_get_time();
+    bool acquired = tls_slot &&
+        xSemaphoreTake(tls_slot, pdMS_TO_TICKS(timeout_ms > 0 ? timeout_ms : 7000)) == pdTRUE;
+    ESP_LOGI("trial", "TLS_SLOT acquired=%d wait_ms=%lld", acquired,
+             (long long)((esp_timer_get_time() - start) / 1000));
+    return acquired;
+}
+#endif
+
+int flight_https_exchange(const char *url, const char *payload, int timeout_ms,
+                          char **out, size_t *length, flight_http_result *info)
+{
+#ifdef FLIGHT_FRAME_TRIAL
+    if (!take_tls_slot(timeout_ms)) {
+        *out = NULL;
+        *length = 0;
+        if (info) *info = (flight_http_result){.retry_after_s = -1, .timed_out = true};
+        return 0;
+    }
+#endif
+    int status = exchange_body(url, payload, timeout_ms, out, length, info);
+#ifdef FLIGHT_FRAME_TRIAL
+    xSemaphoreGive(tls_slot);
+#endif
+    return status;
+}
+
+bool flight_https_image(const char *url, const char *path, bool png)
+{
+#ifdef FLIGHT_FRAME_TRIAL
+    if (!take_tls_slot(7000)) return false;
+#endif
+    bool ok = download_image(url, path, png);
+#ifdef FLIGHT_FRAME_TRIAL
+    xSemaphoreGive(tls_slot);
+#endif
     return ok;
 }

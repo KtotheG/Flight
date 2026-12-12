@@ -13,6 +13,10 @@ fi
 logs="$(realpath -m "${FLIGHT_EMU_LOG:-flight-emu-${state}.log}")"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
+capture=(cat)
+if [[ -n "${FLIGHT_TRIAL_SOCKET:-}" ]]; then
+    capture=(python3 "$(realpath "$(dirname "$0")/network/stamp_uart.py")")
+fi
 cd "$build"
 flash="$scratch/flash.bin"
 extra=()
@@ -42,11 +46,11 @@ rows = [
 if sys.argv[2] in {"legacy-ui", "saved-ui", "invalid-ui"}:
     rows += ["flight_ui,namespace,,", "theme,data,u8,1", "photo,data,u8,1"]
     if sys.argv[2] == "invalid-ui":
-        rows += ["range,data,u16,75", "ring_color,data,u8,255"]
+        rows += ["range,data,u16,50", "range_t10,data,u16,75", "ring_color,data,u8,255"]
     else:
         rows += ["range,data,u16,50"]
         if sys.argv[2] == "saved-ui":
-            rows += ["ring_color,data,u8,3"]
+            rows += ["ring_color,data,u8,3", "range_t10,data,u16,25"]
 (base / "nvs.csv").write_text("\n".join(rows) + "\n")
 PY
         python "$IDF_PATH/components/nvs_flash/nvs_partition_generator/nvs_partition_gen.py" \
@@ -57,9 +61,9 @@ esac
 python -m esptool --chip esp32p4 merge_bin -o "$flash" @flash_args "${extra[@]}"
 display=
 case "$state" in
-    legacy-ui) display='range=50, mode=photo, theme=1, ring=0' ;;
-    saved-ui) display='range=50, mode=photo, theme=1, ring=3' ;;
-    invalid-ui) display='range=25, mode=photo, theme=1, ring=0' ;;
+    legacy-ui) display='range=50.0 NM, mode=photo, theme=1, ring=0' ;;
+    saved-ui) display='range=2.5 NM, mode=photo, theme=1, ring=3' ;;
+    invalid-ui) display='range=25.0 NM, mode=photo, theme=1, ring=0' ;;
 esac
 rom=()
 if [[ -n "${FLIGHT_EMU_ROM:-}" ]]; then
@@ -72,21 +76,42 @@ if [[ -n "${FLIGHT_EMU_SD:-}" ]]; then
     sd=(--sd "$FLIGHT_EMU_SD")
     sd_state=mounted
 fi
+bridge=()
+wall=25
+duration=8
+if [[ -n "${FLIGHT_TRIAL_SOCKET:-}" ]]; then
+    test -S "$FLIGHT_TRIAL_SOCKET"
+    bridge=(--hosted "bridge:host:$FLIGHT_TRIAL_SOCKET")
+    duration=360
+    wall=390
+fi
 : >"$logs"
 for ((boot = 1; boot <= boots; boot++)); do
     printf 'Boot %s/%s, fixture %s\n' "$boot" "$boots" "$state" | tee -a "$logs"
-    timeout 25s "$ESP_EMU" --chip esp32p4 --firmware "$flash" --elf airspace_personal.elf \
-        "${rom[@]}" "${sd[@]}" --timeout 8s \
+    # Use the same explicit user backend as the hosted C6 test. Check
+    # emulator timers more frequently without changing the 8s device run.
+    # docker run -t supplies a controlling terminal. GNU timeout creates a
+    # separate process group, so an emulator UART read can stop the group.
+    # Boot fixtures are noninteractive. Keep the watchdog and disconnect RX.
+    started=$SECONDS
+    timeout --verbose --kill-after=5s "${wall}s" "$ESP_EMU" --net user --batch-size 5000 --chip esp32p4 --firmware "$flash" --elf airspace_personal.elf \
+        "${rom[@]}" "${sd[@]}" "${bridge[@]}" --timeout "${duration}s" \
         --i2c-dev 1:0x5d,width=2,fill=0,reg=0x8140=0x39,reg=0x8141=0x31,reg=0x8142=0x31 \
-        >"$scratch/boot.log" 2>&1 || { cat "$scratch/boot.log" >>"$logs"; exit 1; }
+        </dev/null 2>&1 | "${capture[@]}" >"$scratch/boot.log" || {
+        status=$?
+        cat "$scratch/boot.log" >>"$logs"
+        printf 'ESP-EMU exited with status %s after %ss wall time\n' "$status" "$((SECONDS - started))" | tee -a "$logs" >&2
+        exit 1
+    }
     cat "$scratch/boot.log" >>"$logs"
-    rg -F 'Display initialized' "$scratch/boot.log"
-    rg -F 'TouchPad_ID:0x39,0x31,0x31' "$scratch/boot.log"
-    rg -F "UI ready, home=$expected, SD=$sd_state" "$scratch/boot.log"
+    printf 'ESP-EMU wall time %ss\n' "$((SECONDS - started))" | tee -a "$logs"
+    grep -F 'Display initialized' "$scratch/boot.log"
+    grep -F 'TouchPad_ID:0x39,0x31,0x31' "$scratch/boot.log"
+    grep -F "UI ready, home=$expected, SD=$sd_state" "$scratch/boot.log"
     if [[ -n "$display" ]]; then
-        rg -F "Display settings: $display" "$scratch/boot.log"
+        grep -F "Display settings: $display" "$scratch/boot.log"
     fi
-    if rg -e 'Firmware abort|Guru Meditation|ESP_ERROR_CHECK failed' "$scratch/boot.log"; then
+    if grep -E 'Firmware abort|Guru Meditation|ESP_ERROR_CHECK failed' "$scratch/boot.log"; then
         exit 1
     fi
 done

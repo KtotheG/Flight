@@ -48,3 +48,48 @@ file(CONFIGURE OUTPUT "${wrapper_patched}" CONTENT "${wrapper_contents}" @ONLY)
 set_source_files_properties("${sdio_wrapper}" TARGET_DIRECTORY "${hosted}"
                             PROPERTIES HEADER_FILE_ONLY TRUE)
 target_sources("${hosted}" PRIVATE "${wrapper_patched}")
+
+# Opt-in only for the paired simulator. Never package this build.
+if(FLIGHT_FRAME_TRIAL)
+    foreach(component IN ITEMS main flight_ui)
+        idf_component_get_property(trial_target ${component} COMPONENT_LIB)
+        target_compile_definitions(${trial_target} PRIVATE FLIGHT_FRAME_TRIAL=1)
+    endforeach()
+endif()
+
+# Separate from the live provider fixture. Requires saved simulator credentials.
+if(FLIGHT_COMPANION_TRIAL)
+    idf_component_get_property(companion_target main COMPONENT_LIB)
+    target_compile_definitions(${companion_target} PRIVATE FLIGHT_COMPANION_TRIAL=1)
+endif()
+if(FLIGHT_COMPANION_TRIAL)
+    set(rpc_source "${hosted_dir}/host/drivers/rpc/core/rpc_core.c")
+    file(READ "${rpc_source}" rpc_text)
+    set(anchor "/* Allocate app struct for response */")
+    set(guard [=[
+        ctrl_cmd_t key = {.uid = proto_msg->uid, .msg_id = proto_msg->msg_id};
+        if (!key.uid || (CALLBACK_AVAILABLE != is_sync_resp_sem_available(key.uid) &&
+                         CALLBACK_AVAILABLE != is_async_resp_callback_available(&key))) {
+            ESP_LOGW(TAG, "Drop orphan response uid=%lu", (unsigned long)key.uid);
+            rpc__free_unpacked(proto_msg, NULL);
+            return SUCCESS;
+        }
+    ]=])
+    string(FIND "${rpc_text}" "${anchor}" found)
+    if(found EQUAL -1)
+        message(FATAL_ERROR "ESP-Hosted RPC trial hook not found")
+    endif()
+    string(REPLACE "${anchor}" "${guard}" rpc_text "${rpc_text}")
+    set(rpc_trial "${CMAKE_CURRENT_BINARY_DIR}/trial_rpc_core.c")
+    file(CONFIGURE OUTPUT "${rpc_trial}" CONTENT "${rpc_text}" @ONLY)
+    set_source_files_properties("${rpc_source}" TARGET_DIRECTORY "${hosted}" PROPERTIES HEADER_FILE_ONLY TRUE)
+    target_sources("${hosted}" PRIVATE "${rpc_trial}")
+endif()
+
+# IDF maps the project root, leaving the output directory name in generated
+# SDIO diagnostics and debug records. Normalize only those translation units.
+if(CONFIG_APP_REPRODUCIBLE_BUILD)
+    set_property(SOURCE "${sdio_patched}" "${wrapper_patched}"
+                 TARGET_DIRECTORY "${hosted}" APPEND PROPERTY COMPILE_OPTIONS
+                 "-ffile-prefix-map=${CMAKE_CURRENT_BINARY_DIR}=/FLIGHT_GENERATED")
+endif()

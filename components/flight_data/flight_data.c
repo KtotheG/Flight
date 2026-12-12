@@ -1,6 +1,7 @@
 #include "flight_data.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "cJSON.h"
@@ -129,7 +130,52 @@ static bool bounded_number(const cJSON *item, double minimum, double maximum)
            item->valuedouble >= minimum && item->valuedouble <= maximum;
 }
 
-static bool aircraft_parse(flight_aircraft *out, const cJSON *item)
+static int64_t provider_now_ms(const cJSON *item)
+{
+    if (!cJSON_IsNumber(item) || !isfinite(item->valuedouble)) return 0;
+    double value = item->valuedouble;
+    /* Live adsb.fi and adsb.lol send Unix milliseconds. readsb's file format
+       documents seconds. Both are accepted; values outside either window are not. */
+    if (value >= 1e12 && value < 1e14) return (int64_t)llround(value);
+    if (value >= 1e9 && value < 1e11) return (int64_t)llround(value * 1000.0);
+    return 0;
+}
+
+static flight_emergency parse_emergency(const char *text)
+{
+    static const char *const names[] = {
+        "none", "general", "lifeguard", "minfuel", "nordo", "unlawful", "downed", "reserved"
+    };
+    static const flight_emergency values[] = {
+        FLIGHT_EMERGENCY_NONE, FLIGHT_EMERGENCY_GENERAL, FLIGHT_EMERGENCY_LIFEGUARD,
+        FLIGHT_EMERGENCY_MINFUEL, FLIGHT_EMERGENCY_NORDO, FLIGHT_EMERGENCY_UNLAWFUL,
+        FLIGHT_EMERGENCY_DOWNED, FLIGHT_EMERGENCY_RESERVED
+    };
+    char normalized[16];
+    size_t length;
+    if (!text || !*text) return FLIGHT_EMERGENCY_UNKNOWN;
+    length = strlen(text);
+    if (length >= sizeof normalized) return FLIGHT_EMERGENCY_UNKNOWN;
+    for (size_t i = 0; i < length; ++i) {
+        char ch = text[i];
+        if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
+        normalized[i] = ch;
+    }
+    normalized[length] = 0;
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; ++i)
+        if (strcmp(normalized, names[i]) == 0) return values[i];
+    return FLIGHT_EMERGENCY_UNKNOWN;
+}
+
+static bool octal_squawk(const char *text)
+{
+    if (!text || strlen(text) != 4) return false;
+    for (int i = 0; i < 4; ++i)
+        if (text[i] < '0' || text[i] > '7') return false;
+    return true;
+}
+
+static bool aircraft_parse(flight_aircraft *out, const cJSON *item, int64_t now_ms, double max_seen)
 {
     const char *hex = cJSON_GetStringValue(field(item, "hex"));
     const cJSON *lat = field(item, "lat");
@@ -137,14 +183,19 @@ static bool aircraft_parse(flight_aircraft *out, const cJSON *item)
     const cJSON *seen = field(item, "seen_pos");
     if (!hex || strlen(hex) != 6 || strspn(hex, "0123456789abcdefABCDEF") != 6 ||
         !bounded_number(lat, -90, 90) || !bounded_number(lon, -180, 180) ||
-        !bounded_number(seen, 0, 120))
+        !bounded_number(seen, 0, max_seen))
         return false;
 
     *out = (flight_aircraft){
         .latitude = lat->valuedouble, .longitude = lon->valuedouble,
-        .position_age_s = seen->valuedouble
+        .position_age_s = seen->valuedouble, .db_flags = -1, .distance_nm = -1,
+        .positioned = true
     };
     memcpy(out->hex, hex, sizeof out->hex);
+    if (now_ms > 0) {
+        int64_t age_ms = (int64_t)llround(seen->valuedouble * 1000.0);
+        out->position_time_ms = age_ms < now_ms ? now_ms - age_ms : 0;
+    }
     const char *call = cJSON_GetStringValue(field(item, "flight"));
     if (call && strlen(call) < sizeof out->callsign) {
         size_t n = strlen(call);
@@ -159,7 +210,74 @@ static bool aircraft_parse(flight_aircraft *out, const cJSON *item)
     }
     const char *alt_text = cJSON_GetStringValue(alt);
     out->on_ground = alt_text && strcmp(alt_text, "ground") == 0;
+    const char *squawk = cJSON_GetStringValue(field(item, "squawk"));
+    if (octal_squawk(squawk)) memcpy(out->squawk, squawk, 4);
+    out->emergency = parse_emergency(cJSON_GetStringValue(field(item, "emergency")));
+    const cJSON *flags = field(item, "dbFlags");
+    if (bounded_number(flags, 0, 255) && floor(flags->valuedouble) == flags->valuedouble) {
+        out->db_flags = (int)flags->valuedouble;
+        out->military = (out->db_flags & 1) != 0;
+    }
     return true;
+}
+
+static void stamp_provider_time(flight_traffic *out, const cJSON *document, int64_t fetched_at)
+{
+    int64_t now_ms = provider_now_ms(field(document, "now"));
+    out->provider_now_ms = now_ms;
+    out->provider_time_known = now_ms > 0;
+    if (now_ms > 0 && fetched_at > 0)
+        out->provider_skew_ms = now_ms - fetched_at * 1000;
+}
+
+static bool usable_home(double latitude, double longitude)
+{
+    return isfinite(latitude) && isfinite(longitude) &&
+           fabs(latitude) <= 90.0 && fabs(longitude) <= 180.0;
+}
+
+static double distance_nm(double lat1, double lon1, double lat2, double lon2)
+{
+    const double rad = 0.017453292519943295;
+    double dlat = (lat2 - lat1) * rad;
+    double dlon = (lon2 - lon1) * rad;
+    double chord = sin(dlat / 2) * sin(dlat / 2) +
+                   cos(lat1 * rad) * cos(lat2 * rad) * sin(dlon / 2) * sin(dlon / 2);
+    if (chord < 0) chord = 0;
+    if (chord > 1) chord = 1;
+    return (6371008.8 / 1852.0) * 2 * atan2(sqrt(chord), sqrt(1 - chord));
+}
+
+static int aircraft_nearer(const flight_aircraft *a, const flight_aircraft *b)
+{
+    if (a->distance_nm < b->distance_nm) return -1;
+    if (a->distance_nm > b->distance_nm) return 1;
+    if (a->position_age_s < b->position_age_s) return -1;
+    if (a->position_age_s > b->position_age_s) return 1;
+    return strcmp(a->hex, b->hex);
+}
+
+static void keep_nearest(flight_traffic *out, const flight_aircraft *candidate)
+{
+    size_t index = 0;
+    if (out->count == FLIGHT_AIRCRAFT_LIMIT) {
+        out->truncated = true;
+        if (aircraft_nearer(candidate, &out->aircraft[FLIGHT_AIRCRAFT_LIMIT - 1]) >= 0)
+            return;
+        out->count = FLIGHT_AIRCRAFT_LIMIT - 1;
+    }
+    while (index < out->count &&
+           aircraft_nearer(&out->aircraft[index], candidate) < 0)
+        ++index;
+    memmove(&out->aircraft[index + 1], &out->aircraft[index],
+            (out->count - index) * sizeof *out->aircraft);
+    out->aircraft[index] = *candidate;
+    out->count++;
+}
+
+static void load_provider_time(const cJSON *document, int64_t *now_ms)
+{
+    *now_ms = provider_now_ms(field(document, "now"));
 }
 
 flight_parse_result flight_traffic_parse(flight_traffic *out, const char *json, size_t length,
@@ -173,12 +291,16 @@ flight_parse_result flight_traffic_parse(flight_traffic *out, const char *json, 
         return FLIGHT_PARSE_INVALID;
     }
     /* GET succeeded and the provider returned an aircraft array. Only entries
-       with a usable position belong in the displayed map snapshot. */
+       with a usable position belong in the displayed map snapshot. Order is
+       the provider's order. Use flight_traffic_parse_near to keep the nearest. */
     *out = (flight_traffic){.fetched_at = fetched_at};
+    stamp_provider_time(out, document, fetched_at);
+    int64_t now_ms = 0;
+    load_provider_time(document, &now_ms);
     const cJSON *item;
     cJSON_ArrayForEach(item, items) {
         flight_aircraft aircraft;
-        if (!aircraft_parse(&aircraft, item)) continue;
+        if (!aircraft_parse(&aircraft, item, now_ms, FLIGHT_SEEN_POS_MAX_S)) continue;
         if (out->count == FLIGHT_AIRCRAFT_LIMIT) {
             out->truncated = true;
             break;
@@ -187,6 +309,131 @@ flight_parse_result flight_traffic_parse(flight_traffic *out, const char *json, 
     }
     cJSON_Delete(document);
     return out->count ? FLIGHT_PARSE_OK : FLIGHT_PARSE_EMPTY;
+}
+
+flight_parse_result flight_traffic_parse_near(flight_traffic *out, const char *json, size_t length,
+                                             const flight_traffic_query *query)
+{
+    if (!out || !query || query->fetched_at <= 0 ||
+        !usable_home(query->home_lat, query->home_lon))
+        return FLIGHT_PARSE_INVALID;
+    cJSON *document = parse_document(json, length);
+    const cJSON *items = field(document, "ac");
+    if (!cJSON_IsArray(items)) {
+        cJSON_Delete(document);
+        return FLIGHT_PARSE_INVALID;
+    }
+    *out = (flight_traffic){.fetched_at = query->fetched_at};
+    stamp_provider_time(out, document, query->fetched_at);
+    int64_t now_ms = out->provider_now_ms;
+    const cJSON *item;
+    cJSON_ArrayForEach(item, items) {
+        flight_aircraft aircraft;
+        if (!aircraft_parse(&aircraft, item, now_ms, FLIGHT_POSITION_STALE_S)) continue;
+        aircraft.distance_nm = distance_nm(query->home_lat, query->home_lon,
+                                           aircraft.latitude, aircraft.longitude);
+        keep_nearest(out, &aircraft);
+    }
+    cJSON_Delete(document);
+    return out->count ? FLIGHT_PARSE_OK : FLIGHT_PARSE_EMPTY;
+}
+
+double flight_aircraft_position_age_s(const flight_traffic *traffic, const flight_aircraft *aircraft,
+                                     int64_t device_now_s)
+{
+    double elapsed = 0;
+    if (!traffic || !aircraft || !aircraft->positioned ||
+        !isfinite(aircraft->latitude) || !isfinite(aircraft->longitude))
+        return INFINITY;
+    if (device_now_s > traffic->fetched_at)
+        elapsed = (double)(device_now_s - traffic->fetched_at);
+    if (traffic->provider_time_known && traffic->provider_now_ms > 0 &&
+        aircraft->position_time_ms > 0) {
+        double at_receipt = (double)(traffic->provider_now_ms - aircraft->position_time_ms) / 1000.0;
+        if (at_receipt < 0) at_receipt = 0;
+        return at_receipt + elapsed;
+    }
+    if (!isfinite(aircraft->position_age_s) || aircraft->position_age_s < 0)
+        return INFINITY;
+    return aircraft->position_age_s + elapsed;
+}
+
+static const char *emergency_label(flight_emergency emergency)
+{
+    switch (emergency) {
+    case FLIGHT_EMERGENCY_GENERAL: return "general";
+    case FLIGHT_EMERGENCY_LIFEGUARD: return "lifeguard";
+    case FLIGHT_EMERGENCY_MINFUEL: return "minfuel";
+    case FLIGHT_EMERGENCY_NORDO: return "nordo";
+    case FLIGHT_EMERGENCY_UNLAWFUL: return "unlawful";
+    case FLIGHT_EMERGENCY_DOWNED: return "downed";
+    case FLIGHT_EMERGENCY_RESERVED: return "reserved";
+    default: return NULL;
+    }
+}
+
+bool flight_aircraft_detail(char *out, size_t capacity, const flight_traffic *traffic,
+                            const flight_aircraft *aircraft, int64_t now)
+{
+    if (!out || !capacity) return false;
+    out[0] = 0;
+    double age = flight_aircraft_position_age_s(traffic, aircraft, now);
+    if (!isfinite(age) || age < 0 || age > FLIGHT_POSITION_STALE_S) return false;
+    char altitude[32], distance[32];
+    if (aircraft->altitude_known)
+        snprintf(altitude, sizeof altitude, "%d ft", aircraft->altitude_ft);
+    else
+        snprintf(altitude, sizeof altitude, "%s", aircraft->on_ground ? "On ground" : "Altitude unavailable");
+    if (isfinite(aircraft->distance_nm) && aircraft->distance_nm >= 0)
+        snprintf(distance, sizeof distance, "%.1f NM from home", aircraft->distance_nm);
+    else
+        snprintf(distance, sizeof distance, "Distance unavailable");
+    const char *emergency = emergency_label(aircraft->emergency);
+    int n = snprintf(out, capacity, "%s | %s\nPosition %us old\n%s%s%s%s%s%s",
+                     aircraft->callsign[0] ? aircraft->callsign : aircraft->hex, altitude,
+                     (unsigned)ceil(age), distance, aircraft->squawk[0] ? "\nSquawk " : "",
+                     aircraft->squawk, emergency ? " | " : "", emergency ? emergency : "",
+                     aircraft->military ? " | military" : "");
+    if (n >= 0 && (size_t)n < capacity) return true;
+    out[0] = 0;
+    return false;
+}
+
+bool flight_aircraft_alert_eligible(const flight_traffic *traffic, const flight_aircraft *aircraft,
+                                   int64_t device_now_s)
+{
+    double age;
+    if (!aircraft || !aircraft->positioned || !aircraft->hex[0] ||
+        fabs(aircraft->latitude) > 90 || fabs(aircraft->longitude) > 180)
+        return false;
+    age = flight_aircraft_position_age_s(traffic, aircraft, device_now_s);
+    return isfinite(age) && age >= 0 && age <= FLIGHT_ALERT_FRESH_S;
+}
+
+void flight_traffic_age_replay(flight_traffic *next, const flight_traffic *previous)
+{
+    if (!next || !previous || !next->provider_time_known || !previous->provider_time_known ||
+        next->provider_now_ms <= 0 || next->provider_now_ms != previous->provider_now_ms ||
+        !next->provider[0] || strcmp(next->provider, previous->provider) != 0 ||
+        previous->fetched_at <= 0 || previous->fetched_at > next->fetched_at)
+        return;
+    /* Keep this anchor even after all records have expired. */
+    next->fetched_at = previous->fetched_at;
+    next->provider_skew_ms = previous->provider_skew_ms;
+}
+
+void flight_traffic_expire(flight_traffic *traffic, int64_t device_now_s, double max_age_s)
+{
+    size_t kept = 0;
+    if (!traffic) return;
+    if (!(max_age_s > 0)) max_age_s = FLIGHT_POSITION_STALE_S;
+    for (size_t i = 0; i < traffic->count; ++i) {
+        double age = flight_aircraft_position_age_s(traffic, &traffic->aircraft[i], device_now_s);
+        if (!isfinite(age) || age > max_age_s) continue;
+        if (kept != i) traffic->aircraft[kept] = traffic->aircraft[i];
+        ++kept;
+    }
+    traffic->count = kept;
 }
 
 flight_parse_result flight_atis_parse(flight_weather *out, const char *icao, const char *json,
@@ -305,7 +552,11 @@ flight_availability flight_weather_status(const flight_weather *report, const ch
         memcmp(report->icao, station, sizeof station) ||
         type >= FLIGHT_REPORT_TYPES)
         return FLIGHT_UNAVAILABLE;
-    return report->refresh_failed || report->fetched_at > now ||
+    /* A forecast may remain valid long after we missed an amendment.
+     * Keep the cached text visible, but flag a missed refresh interval. */
+    int interval = type == FLIGHT_ATIS ? FLIGHT_ATIS_INTERVAL_S : FLIGHT_WX_INTERVAL_S;
+    return report->refresh_failed || report->fetched_at <= 0 || report->fetched_at > now ||
+           now - report->fetched_at > interval ||
            report->reported_at <= 0 || report->reported_at > now ||
            (type == FLIGHT_METAR && now - report->reported_at > 90 * 60) ||
            (type == FLIGHT_ATIS && now - report->reported_at > 45 * 60) ||

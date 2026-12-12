@@ -12,11 +12,16 @@ microSD accessible. Use electrically isolating standoffs and preserve about
 antenna region and retain clearance behind both vent banks.
 [Waveshare dimensions and board documentation](https://docs.waveshare.com/ESP32-P4-WIFI6-Touch-LCD-7B).
 
-Each low and high vent bank has eight nominal 40 × 4 mm slots in two rows.
-Their centroids are 100 mm apart. Rounded slots yield about 1,253 mm² open
-area per bank. The model uses 1,280 mm² nominal and also computes half-open
-and blocked cases. The enclosure is designed for vertical use. A single
-independent USB-meter measurement on this board reported 3.1 W at full
+Revision B moves the vents clear of all four board mounting centers.
+Each bank has four outer 42 × 4 mm slots and four inner 32 × 5 mm slots.
+The rounded ends yield 1,276.81 mm² per bank with centroid separation
+100.31 mm. The blue circles reserve 6 mm radius around each center.
+Minimum center-to-vent clearance is 8 mm. Verify actual standoff and
+fastener diameters before cutting. These guides are not toolpaths.
+Run `python3 hardware/check_panel.py` to verify the drawing and
+`python3 hardware/thermal.py` to compare open, half-open and blocked vents.
+
+A single independent USB-meter measurement on this board reported 3.1 W at full
 brightness, 1.56 W in the author's ordinary home-screen setup, and 1.2 W with
 the panel off. The load did not characterize Flight's concurrent Wi-Fi and
 SD workload. The model treats the full 2/4/6/8 W as enclosure heat and sweeps
@@ -58,3 +63,19 @@ panel BSP and about 1.67× the pixels. No material verified advantage
 justifies restarting the 7B integration.
 [Elecrow 7-inch](https://www.elecrow.com/crowpanel-advanced-7inch-esp32-p4-hmi-ai-display-1024x600-ips-touch-screen-with-wifi-6-compatible-with-arduino-lvgl-micropython.html).
 [Waveshare 7/8/10.1 family](https://www.waveshare.com/product/iot-communication/short-range-wireless/esp32-p4-wifi6-touch-lcd-7-8-10.1.htm).
+
+Dec 12 desk check. Vendor access returned proxy CONNECT 403. For planning
+only, at a hypothetical 9% tax on goods plus shipping and $15 combined
+shipping, $89.42 becomes $113.82 delivered, or $119.22 with the spare
+cable. At $25 shipping with spare cable the estimate is $130.11 and
+exceeds the cap. With that cable and tax assumption shipping must stay
+at or below $20.30. No destination quote, current stock, mounting kit
+or enclosure fabrication price is verified. Confirm 5 V input at the
+board under combined display, SD and radio load before physical signoff.
+
+Independent cross-check against the [Waveshare 7B repository](https://github.com/waveshareteam/ESP32-P4-WIFI6-Touch-LCD-7B/tree/452e998af0fdf200f9ce154efb1f5509854b8b6b)
+supports 32 MB NOR, 32 MB PSRAM, C6 over SDIO and 1024 × 600
+GT911/EK79007 setup with 52 MHz pixel clock and two 1 Gbit/s lanes.
+The vendor Wi-Fi example uses esp_wifi_remote 1.2.5. Flight locks 0.14.5.
+Matching panel parameters do not establish factory C6 firmware compatibility.
+Do not combine the newer adapter-based BSP with the existing LVGL port.

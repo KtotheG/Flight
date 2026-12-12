@@ -14,16 +14,17 @@ static double mercator_y(double latitude)
 }
 
 bool flight_map_init(flight_map *map, int32_t latitude_e6, int32_t longitude_e6,
-                     unsigned radius_nm)
+                     unsigned radius_tenths_nm)
 {
     if (!map || latitude_e6 < -85051128 || latitude_e6 > 85051128 ||
         longitude_e6 < -180000000 || longitude_e6 > 180000000 ||
-        radius_nm < 1 || radius_nm > 100) return false;
+        radius_tenths_nm < 10 || radius_tenths_nm > 1000) return false;
     double lat = latitude_e6 / 1e6;
     *map = (flight_map){
-        .latitude_e6 = latitude_e6, .longitude_e6 = longitude_e6, .radius_nm = radius_nm,
+        .latitude_e6 = latitude_e6, .longitude_e6 = longitude_e6,
+        .radius_tenths_nm = radius_tenths_nm,
         .center_x = WORLD_RADIUS * RAD * (longitude_e6 / 1e6), .center_y = mercator_y(lat),
-        .half_height = radius_nm * 1852.0 / cos(lat * RAD)
+        .half_height = (radius_tenths_nm / 10.0) * 1852.0 / cos(lat * RAD)
     };
     return true;
 }
@@ -38,6 +39,23 @@ bool flight_map_project(const flight_map *map, double lat, double lon,
     *east = (float)(WORLD_RADIUS * RAD * delta / map->half_height);
     *north = (float)((mercator_y(lat) - map->center_y) / map->half_height);
     return true;
+}
+
+unsigned flight_map_traffic_radius_nm(const flight_map *map)
+{
+    double latitude = map->latitude_e6 * RAD / 1e6;
+    double south = atan(sinh((map->center_y - map->half_height) / WORLD_RADIUS));
+    double north = atan(sinh((map->center_y + map->half_height) / WORLD_RADIUS));
+    double half_longitude = ASPECT * map->half_height / WORLD_RADIUS;
+    double half_latitude = fmax(latitude - south, north - latitude) / 2;
+    double nearest_equator = fmax(south, fmin(0.0, north));
+
+    /* Bound each haversine term over the viewport independently. */
+    double sin_latitude = sin(half_latitude);
+    double sin_longitude = sin(half_longitude / 2);
+    double haversine = sin_latitude * sin_latitude +
+                       cos(latitude) * cos(nearest_equator) * sin_longitude * sin_longitude;
+    return (unsigned)ceil(2 * WORLD_RADIUS * asin(sqrt(fmin(1.0, haversine))) / 1852.0);
 }
 
 bool flight_map_url(const flight_map *map, flight_map_layer layer, char *out, size_t size)
@@ -59,8 +77,9 @@ bool flight_map_url(const flight_map *map, flight_map_layer layer, char *out, si
             FLIGHT_MAP_WIDTH, FLIGHT_MAP_HEIGHT, west, south, east, north);
     } else if (layer == FLIGHT_NIGHT_LIGHTS) {
         /* Sample the coarse lights nearer their native resolution at close ranges. */
-        unsigned divisor = map->radius_nm <= 10 ? 8 : map->radius_nm <= 25 ? 4 :
-                           map->radius_nm <= 50 ? 2 : 1;
+        unsigned divisor = map->radius_tenths_nm <= 100 ? 8 :
+                           map->radius_tenths_nm <= 250 ? 4 :
+                           map->radius_tenths_nm <= 500 ? 2 : 1;
         n = snprintf(out, size,
             "https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi?"
             "SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=VIIRS_CityLights_2012"
@@ -75,8 +94,8 @@ bool flight_map_key(const flight_map *map, flight_map_layer layer, char *out, si
 {
     if (!map || !out || !size || (layer != FLIGHT_AERIAL && layer != FLIGHT_NIGHT_LIGHTS))
         return false;
-    int n = snprintf(out, size, "v3_%ld_%ld_%u.%s", (long)map->latitude_e6,
-                     (long)map->longitude_e6, map->radius_nm,
+    int n = snprintf(out, size, "v4_%ld_%ld_%u.%s", (long)map->latitude_e6,
+                     (long)map->longitude_e6, map->radius_tenths_nm,
                      layer == FLIGHT_AERIAL ? "jpg" : "png");
     return n >= 0 && (size_t)n < size;
 }

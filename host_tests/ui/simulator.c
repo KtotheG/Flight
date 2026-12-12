@@ -17,10 +17,10 @@ typedef struct {
     flight_ui_track tracks[2];
 } simulation;
 
-static void project_fixture(simulation *sim, unsigned range_nm)
+static void project_fixture(simulation *sim, unsigned range_tenths_nm)
 {
     flight_map map;
-    if (!flight_map_init(&map, 40639160, -73763940, range_nm) ||
+    if (!flight_map_init(&map, 40639160, -73763940, range_tenths_nm) ||
         !flight_map_project(&map, 40.63916, -74.045,
                             &sim->tracks[1].east, &sim->tracks[1].north)) {
         fputs("Could not project the fixed aircraft fixture\n", stderr);
@@ -51,10 +51,19 @@ static void dispatch(flight_ui_action action, unsigned value, const char *text, 
     flight_ui_render(sim->ui, &sim->view);
 }
 
+static uint32_t test_tick;
+static bool deterministic_clock;
+
+static uint32_t test_clock(void)
+{
+    return test_tick;
+}
+
 static void pump(void)
 {
     for (int i = 0; i < 4; ++i) {
-        SDL_Delay(12);
+        if (deterministic_clock) test_tick += 12;
+        else SDL_Delay(12);
         lv_timer_handler();
     }
 }
@@ -95,17 +104,17 @@ static void click(int x, int y)
     pump();
 }
 
-static void scroll_report(void)
+static void scroll_up(int start, int end)
 {
     SDL_Event event = {0};
     event.button.windowID = SDL_GetWindowID(sim_window());
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = 810;
-    event.button.y = 515;
+    event.button.y = start;
     event.type = SDL_MOUSEBUTTONDOWN;
     SDL_PushEvent(&event);
     pump();
-    for (int y = 490; y >= 365; y -= 25) {
+    for (int y = start - 25; y >= end; y -= 25) {
         event = (SDL_Event){0};
         event.type = SDL_MOUSEMOTION;
         event.motion.windowID = SDL_GetWindowID(sim_window());
@@ -120,7 +129,7 @@ static void scroll_report(void)
     event.button.windowID = SDL_GetWindowID(sim_window());
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = 810;
-    event.button.y = 365;
+    event.button.y = end;
     SDL_PushEvent(&event);
     pump();
 }
@@ -152,7 +161,7 @@ static void test(simulation *sim)
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
     expect_controls(root, false);
     lv_obj_t *map = lv_obj_get_child(root, 0);
-    lv_obj_t *outer_ring = lv_obj_get_child(map, 5);
+    lv_obj_t *outer_ring = lv_obj_get_child(map, 6);
     lv_obj_t *west_marker = lv_obj_get_child(map, -1);
     lv_area_t ring_before, ring_after, marker_before, marker_after;
     lv_obj_get_coords(outer_ring, &ring_before);
@@ -162,8 +171,48 @@ static void test(simulation *sim)
     if (range_25_capture) capture(range_25_capture);
     click(950, 570);
     expect_controls(root, true);
+    static uint32_t pixels[1024 * 600];
+    static const lv_image_dsc_t rain = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+                   .w = 1024, .h = 600, .stride = 4096},
+        .data = (const uint8_t *)pixels, .data_size = sizeof pixels
+    };
+    pixels[260 * 1024 + 200] = 0xff0055ff;
+    sim->view.rain = &rain;
+    sim->view.rain_status = "Fixture precipitation";
+    click(800, 570);
+    flight_ui_render(sim->ui, &sim->view);
+    lv_obj_t *rain_layer = lv_obj_get_child(map, 3);
+    if (!flight_ui_rain_enabled(sim->ui) || lv_image_get_src(rain_layer) != &rain ||
+        lv_obj_has_flag(rain_layer, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+    click(800, 570);
+    if (lv_obj_get_style_image_opa(rain_layer, 0) != 191) exit(EXIT_FAILURE);
+    click(800, 570);
+    if (flight_ui_rain_enabled(sim->ui) || !lv_obj_has_flag(rain_layer, LV_OBJ_FLAG_HIDDEN))
+        exit(EXIT_FAILURE);
+    if (getenv("FLIGHT_RAIN_SOAK")) {
+        for (unsigned cycle = 0; cycle < 1000; ++cycle) {
+            click(800, 570);
+            sim->view.rain = &rain;
+            sim->view.rain_status = "Synthetic precipitation";
+            flight_ui_render(sim->ui, &sim->view);
+            pump();
+            if (lv_obj_has_flag(rain_layer, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+            click(800, 570);
+            sim->view.rain = NULL;
+            sim->view.rain_status = "Unavailable";
+            flight_ui_render(sim->ui, &sim->view);
+            pump();
+            if (!lv_obj_has_flag(rain_layer, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+            click(800, 570);
+            if (flight_ui_rain_enabled(sim->ui)) exit(EXIT_FAILURE);
+        }
+        puts("PASS: 1000 precipitation cycles on one LVGL instance");
+    }
+    sim->view.rain = NULL;
+    sim->view.rain_status = NULL;
     click(85, 570);
-    expect(sim, FLIGHT_UI_RANGE, 50, "", 1);
+    expect(sim, FLIGHT_UI_RANGE, 300, "", 1);
     lv_obj_get_coords(outer_ring, &ring_after);
     lv_obj_get_coords(west_marker, &marker_after);
     int width = FLIGHT_UI_WIDTH < FLIGHT_UI_HEIGHT ? FLIGHT_UI_WIDTH : FLIGHT_UI_HEIGHT;
@@ -173,7 +222,7 @@ static void test(simulation *sim)
         ring_before.y2 - ring_before.y1 + 1 != width ||
         ring_before.x1 != ring_after.x1 || ring_before.x2 != ring_after.x2 ||
         ring_before.y1 != ring_after.y1 || ring_before.y2 != ring_after.y2 ||
-        west_50 <= 0 || abs(west_25 - 2 * west_50) > 1) {
+        west_50 <= 0 || abs(5 * west_25 - 6 * west_50) > 6) {
         fputs("Range change must reproject aircraft and keep the largest ring fixed\n", stderr);
         exit(EXIT_FAILURE);
     }
@@ -188,6 +237,25 @@ static void test(simulation *sim)
     expect(sim, FLIGHT_UI_THEME, 1, "", 3);
     click(512, 300);
     expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", 4);
+    lv_obj_t *traffic_panel = lv_obj_get_child(lv_obj_get_child(root, 4), 0);
+    sim->view.traffic = "SIM100 | 5200 ft\nPosition 6s old\n4.1 NM from home\n"
+                        "Squawk 1200\nFixture provider\n2 positions\nFixture attribution";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    const char *detail_capture = getenv("FLIGHT_SIM_DETAIL");
+    if (detail_capture) capture(detail_capture);
+    scroll_up(118, 68);
+    if (lv_obj_get_scroll_y(traffic_panel) <= 0 || lv_obj_get_height(traffic_panel) > 64) {
+        fputs("Aircraft details must scroll above the weather controls\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    sim->view.traffic = "Aircraft data unavailable";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_get_scroll_y(traffic_panel) != 0) {
+        fputs("Expired selection left the status offscreen\n", stderr);
+        exit(EXIT_FAILURE);
+    }
     for (unsigned i = 0; i < 5; ++i) {
         click(670 + 72 * i, 236);
         expect(sim, FLIGHT_UI_WEATHER, i, "", 5 + i);
@@ -198,7 +266,7 @@ static void test(simulation *sim)
     sim->view.weather = long_report;
     flight_ui_render(sim->ui, &sim->view);
     pump();
-    scroll_report();
+    scroll_up(515, 365);
     lv_area_t viewport;
     lv_obj_get_coords(map, &viewport);
     if (viewport.x1 != 0 || viewport.y1 != 0 ||
@@ -269,7 +337,7 @@ static void test(simulation *sim)
         sim->view.weather = "AWOS unavailable\nSimulator fixture";
         const char *range_env = getenv("FLIGHT_SIM_RANGE");
         unsigned radius = range_env ? (unsigned)atoi(range_env) : 25;
-        flight_ui_restore(sim->ui, radius, true, 1);
+        flight_ui_restore(sim->ui, radius * 10, true, 1);
         sim->view.status = "Photo fixture from public imagery";
         sim->view.location = "New York area";
         sim->view.map_status = FLIGHT_PHOTO_CREDIT " | NASA VIIRS";
@@ -302,7 +370,7 @@ static void test(simulation *sim)
         expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", 12);
         expect_controls(root, true);
     }
-    for (int i = 3; i <= 5; ++i) {
+    for (int i = 4; i <= 6; ++i) {
         if (lv_obj_has_flag(lv_obj_get_child(map, i), LV_OBJ_FLAG_HIDDEN)) {
             fputs("Range rings must remain visible with the satellite imagery\n", stderr);
             exit(EXIT_FAILURE);
@@ -340,7 +408,13 @@ static void test(simulation *sim)
 int main(int argc, char **argv)
 {
     lv_init();
+    bool testing = argc == 2 && strcmp(argv[1], "--test") == 0;
     lv_sdl_window_create(FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    if (testing) {
+        deterministic_clock = true;
+        test_tick = lv_tick_get();
+        lv_tick_set_cb(test_clock);
+    }
     lv_sdl_mouse_create();
     simulation sim = {.tracks = {{"abcdef", "SIM100", 0, 0}, {"bcdef0", "SIM204", 0, 0}}, .view = {
         .status = "Simulator fixture",
@@ -351,12 +425,13 @@ int main(int argc, char **argv)
         .track_count = 2
     }};
     sim.view.tracks = sim.tracks;
-    project_fixture(&sim, 25);
+    project_fixture(&sim, 250);
     sim.ui = flight_ui_create(lv_screen_active(), dispatch, &sim);
     if (!sim.ui) return EXIT_FAILURE;
+    flight_ui_restore(sim.ui, 250, false, 0);
     flight_ui_render(sim.ui, &sim.view);
     pump();
-    if (argc == 2 && strcmp(argv[1], "--test") == 0) {
+    if (testing) {
         test(&sim);
         flight_ui_destroy(sim.ui);
         lv_deinit();

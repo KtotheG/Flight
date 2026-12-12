@@ -1,6 +1,7 @@
 #include "flight_ui.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 enum {
@@ -11,7 +12,14 @@ enum {
     RING_WIDTH = 3
 };
 
-static const unsigned ranges[] = {10, 25, 50, 100};
+/* Values are tenths of an NM, matching FLIGHT_UI_RANGE. */
+static const unsigned ranges[] = {10, 25, 50, 100, 250, 300, 400, 500, 1000};
+
+static void format_range(char *out, size_t size, unsigned tenths)
+{
+    if (tenths % 10) snprintf(out, size, "%u.%u NM radius", tenths / 10, tenths % 10);
+    else snprintf(out, size, "%u NM radius", tenths / 10);
+}
 
 static const struct {
     const char *name;
@@ -44,6 +52,8 @@ struct flight_ui {
     uint32_t sweep_phase_ms;
     lv_point_precise_t sweep_tips[SWEEP_TRAIL_SEGMENTS + 1];
     lv_obj_t *map_status;
+    lv_obj_t *rain, *rain_status, *rain_button;
+    unsigned rain_level;
     lv_obj_t *status;
     lv_obj_t *location;
     lv_obj_t *traffic;
@@ -190,7 +200,9 @@ static void range_clicked(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
     ui->range_index = (ui->range_index + 1) % (sizeof ranges / sizeof *ranges);
-    lv_label_set_text_fmt(ui->range_label, "%u NM radius", ranges[ui->range_index]);
+    char text[24];
+    format_range(text, sizeof text, ranges[ui->range_index]);
+    lv_label_set_text(ui->range_label, text);
     emit(ui, FLIGHT_UI_RANGE, ranges[ui->range_index], NULL);
 }
 
@@ -207,6 +219,7 @@ static void show_controls(flight_ui *ui, bool show)
 {
     visible(ui->header, show);
     visible(ui->toolbar, show);
+    visible(ui->rain_button, show);
     visible(ui->weather_panel, show);
     if (!show) {
         visible(ui->keyboard, false);
@@ -324,9 +337,28 @@ static void track_clicked(lv_event_t *event)
     for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
         if (ui->track[i].button == target) {
             show_controls(ui, true);
+            lv_obj_scroll_to_y(lv_obj_get_parent(ui->traffic), 0, LV_ANIM_OFF);
             emit(ui, FLIGHT_UI_TRACK, 0, ui->track[i].id);
             return;
         }
+    }
+}
+
+bool flight_ui_rain_enabled(const flight_ui *ui)
+{
+    return ui && ui->rain_level;
+}
+
+static void rain_clicked(lv_event_t *e)
+{
+    flight_ui *ui = lv_event_get_user_data(e);
+    ui->rain_level = (ui->rain_level + 1) % 3;
+    lv_label_set_text(lv_obj_get_child(ui->rain_button, 0),
+                      !ui->rain_level ? "Rain off" : ui->rain_level == 1 ? "Rain 45%" : "Rain 75%");
+    lv_obj_set_style_image_opa(ui->rain, ui->rain_level == 1 ? 115 : 191, 0);
+    if (!ui->rain_level) {
+        visible(ui->rain, false);
+        visible(ui->rain_status, false);
     }
 }
 
@@ -337,7 +369,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     if (!ui) return NULL;
     ui->dispatch = dispatch;
     ui->context = context;
-    ui->range_index = 1;
+    ui->range_index = 4;
     ui->root = panel(screen, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
     lv_obj_set_style_bg_color(ui->root, lv_color_hex(0xe8eef0), 0);
 
@@ -352,6 +384,9 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_set_style_radius(ui->darkness, 0, 0);
     lv_obj_set_style_bg_color(ui->darkness, lv_color_black(), 0);
     lv_obj_move_foreground(ui->lights);
+    ui->rain = lv_image_create(ui->map);
+    lv_obj_remove_flag(ui->rain, LV_OBJ_FLAG_CLICKABLE);
+    visible(ui->rain, false);
     for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i) {
         int diameter = FLIGHT_UI_HEIGHT * (i + 1) / 3;
         ui->rings[i] = panel(ui->map, (FLIGHT_UI_WIDTH - diameter) / 2,
@@ -397,7 +432,12 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_t *sidebar = panel(ui->root, 620, 52, 388, 484);
     ui->weather_panel = sidebar;
     lv_obj_set_style_bg_opa(sidebar, LV_OPA_80, 0);
-    ui->traffic = label(sidebar, 12, 14, 260, "Traffic unavailable");
+    lv_obj_t *traffic_panel = panel(sidebar, 12, 8, 230, 64);
+    lv_obj_set_style_bg_opa(traffic_panel, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(traffic_panel, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(traffic_panel, LV_DIR_VER);
+    lv_obj_remove_flag(traffic_panel, LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);
+    ui->traffic = label(traffic_panel, 0, 0, 220, "Traffic unavailable");
     label(sidebar, 12, 82, 220, "Airport weather");
     button(sidebar, 278, 15, 98, "Phone", phone_clicked, ui);
     button(sidebar, 248, 61, 128, "Saved airports", favorite_clicked, ui);
@@ -425,6 +465,16 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     ui->controls = button(ui->root, 892, 549, 116, "Controls", controls_clicked, ui);
     lv_obj_set_style_bg_color(ui->controls, lv_color_hex(0x101b24), 0);
     lv_obj_set_style_bg_opa(ui->controls, LV_OPA_90, 0);
+    ui->rain_button = button(ui->root, 732, 549, 146, "Rain off", rain_clicked, ui);
+#ifdef FLIGHT_FRAME_TRIAL
+    lv_obj_send_event(ui->rain_button, LV_EVENT_CLICKED, NULL);
+#endif
+    ui->rain_status = label(ui->root, 16, 490, 570, "");
+    lv_obj_set_style_bg_color(ui->rain_status, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(ui->rain_status, LV_OPA_90, 0);
+    lv_obj_set_style_text_color(ui->rain_status, lv_color_white(), 0);
+    lv_obj_set_style_pad_all(ui->rain_status, 5, 0);
+    visible(ui->rain_status, false);
     ui->keyboard = at(lv_keyboard_create(ui->root), 408, 353, 600, 223);
     lv_keyboard_set_mode(ui->keyboard, LV_KEYBOARD_MODE_TEXT_UPPER);
     lv_keyboard_set_textarea(ui->keyboard, ui->station);
@@ -504,13 +554,25 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
 {
     lv_label_set_text(ui->status, view->status ? view->status : "Offline");
     lv_label_set_text(ui->location, view->location ? view->location : "Home location required");
-    lv_label_set_text(ui->traffic, view->traffic ? view->traffic : "Traffic unavailable");
+    const char *traffic = view->traffic ? view->traffic : "Traffic unavailable";
+    if (strcmp(lv_label_get_text(ui->traffic), traffic) != 0) {
+        lv_label_set_text(ui->traffic, traffic);
+        lv_obj_update_layout(ui->traffic);
+        lv_obj_readjust_scroll(lv_obj_get_parent(ui->traffic), LV_ANIM_OFF);
+    }
     const char *report = view->weather ? view->weather : "Weather unavailable";
     if (strcmp(lv_label_get_text(ui->weather), report) != 0) {
         lv_label_set_text(ui->weather, report);
         lv_obj_update_layout(ui->weather);
         lv_obj_readjust_scroll(lv_obj_get_parent(ui->weather), LV_ANIM_OFF);
     }
+    bool rain = ui->rain_level && view->rain && view->rain_status;
+    if (rain && lv_image_get_src(ui->rain) != view->rain)
+        lv_image_set_src(ui->rain, view->rain);
+    visible(ui->rain, rain);
+    visible(ui->rain_status, ui->rain_level != 0);
+    if (ui->rain_level)
+        lv_label_set_text(ui->rain_status, view->rain_status ? view->rain_status : "Precipitation unavailable");
     update_source(ui->photo, view->photo, false);
     const char *map_status = view->map_status ? view->map_status : "Photo unavailable";
     if (view->photo && !lv_image_get_src(ui->photo)) map_status = "Full-resolution photo unavailable";
@@ -541,14 +603,16 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     }
 }
 
-void flight_ui_restore(flight_ui *ui, unsigned range_nm, bool photo_mode, unsigned theme)
+void flight_ui_restore(flight_ui *ui, unsigned range_tenths_nm, bool photo_mode, unsigned theme)
 {
     for (size_t i = 0; i < sizeof ranges / sizeof *ranges; ++i) {
-        if (ranges[i] == range_nm) ui->range_index = i;
+        if (ranges[i] == range_tenths_nm) ui->range_index = i;
     }
     ui->photo_mode = photo_mode;
     ui->theme = !!theme;
-    lv_label_set_text_fmt(ui->range_label, "%u NM radius", ranges[ui->range_index]);
+    char text[24];
+    format_range(text, sizeof text, ranges[ui->range_index]);
+    lv_label_set_text(ui->range_label, text);
     lv_label_set_text(ui->mode_label, photo_mode ? "Photo" : "Radar");
     lv_obj_set_style_bg_color(ui->map, lv_color_hex(ui->theme ? 0x241b14 : 0x0b1e24), 0);
     apply_mode(ui);
@@ -573,3 +637,11 @@ void flight_ui_destroy(flight_ui *ui)
     lv_obj_delete(ui->root);
     lv_free(ui);
 }
+
+#ifdef FLIGHT_FRAME_TRIAL
+lv_obj_t *flight_ui_trial_rain(flight_ui *ui) { return ui->rain; }
+lv_obj_t *flight_ui_trial_marker(flight_ui *ui, size_t index)
+{
+    return index < FLIGHT_UI_TRACKS ? ui->track[index].button : NULL;
+}
+#endif

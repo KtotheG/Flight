@@ -1,0 +1,189 @@
+# Aircraft pipeline evidence — 2026-12-10
+
+Branch `grok/aircraft-pipeline`, based on `codex/integration` `2fd8fc389e696386488aa8dad4d128c498f4b506`.
+Pipeline commit: `ac459055774cb11c652bdcc3381be8ec431a7649`.
+CI below ran on `569465eb79839fc7d0081a128318a11bfbdb5e6d` and was green (11/11) before this paragraph was added.
+Adding the URLs creates a later documentation commit. That commit does not change the feed.
+Its own check runs are whatever the pull-request head shows after this file update.
+This note is host and VM evidence. It is not an emulator run and not a physical-board run.
+
+## What changed
+
+adsb.fi is the primary provider at a 4 s start-to-start interval (`FLIGHT_FEED_INTERVAL_MS`).
+adsb.lol is the fallback only after adsb.fi has failed and is still in backoff.
+The UI task copies a snapshot. The HTTPS call runs on `flight_traffic`.
+Position time is the provider `now` minus `seen_pos`. The map drops a position
+once that age exceeds 60 s. The 64-aircraft cap keeps the nearest to home.
+Squawk, emergency, and readsb `dbFlags` (military = bit 0) are on `flight_aircraft`.
+`flight_aircraft_alert_eligible` is true only when the record is positioned and
+the provider-derived age is at most 30 s. `ownOp` is not parsed.
+
+## Contract other branches consume
+
+Appended to `flight_aircraft` (zero-initialized if an older caller does not set them):
+
+- `squawk[5]` — four octal digits, or empty when absent or invalid
+- `emergency` — `FLIGHT_EMERGENCY_UNKNOWN` when absent; `FLIGHT_EMERGENCY_NONE` is a real value and is not zero
+- `db_flags` — `-1` when the parser saw no `dbFlags`; otherwise the readsb bitfield
+- `military` — true only when `db_flags` was present and `db_flags & 1`
+- `positioned`
+- `position_time_ms` — provider `now` minus `seen_pos`, Unix milliseconds; 0 if the provider omitted `now`
+- `distance_nm` — from home after `flight_traffic_parse_near`; `-1` from the old `flight_traffic_parse`
+
+Appended to `flight_traffic`: `provider_now_ms`, `provider_skew_ms`, `provider_time_known`, `provider[16]`.
+
+`flight_traffic_parse` keeps its old signature and provider order, and still rejects `seen_pos` above 120.
+Production uses `flight_traffic_parse_near`, which orders by distance from home and rejects `seen_pos` above 60.
+New feed API: `components/flight_data/include/flight_feed.h`.
+
+## Provider decision
+
+adsb.fi public API, read 2026-12-10 from
+https://raw.githubusercontent.com/adsbfi/opendata/main/README.md
+(base URL `https://opendata.adsb.fi/api/`, also https://github.com/adsbfi/opendata/blob/main/README.md):
+
+- `GET /v3/lat/{lat}/lon/{lon}/dist/{nm}` up to 250 NM
+- public endpoints limited to 1 request/second; HTTP 400/401/403/404/429 count toward that limit
+- personal, non-commercial; cite adsb.fi and link https://adsb.fi
+- no daily cap is stated; the service can suspend access
+
+4 s is inside the requested 3–5 s gate and is 0.25 of the published 1/s limit.
+A request is never started on the same provider sooner than 1 s.
+
+adsb.lol keyless, read 2026-12-10 from
+https://www.adsb.lol/docs/open-data/free-adsb-api
+(page text: published and updated 2026-12-04):
+
+- 500 requests/day/IP, no key
+- fixed 24 h bucket aligned to the Unix epoch
+- over-quota HTTP 429 includes `Retry-After`
+- ODbL 1.0: https://www.adsb.lol/docs/privacy-license
+- point URL already used by this repo: `https://api.adsb.lol/v2/point/{lat}/{lon}/{nm}`
+
+500 requests cannot sustain 4 s all day (about 33 minutes). The fallback therefore
+counts every attempt, persists the count in NVS (`ac_quota`), and refuses further
+adsb.lol calls until the next UTC day. It is not on the success path.
+
+Field meanings: https://github.com/wiedehopf/readsb/blob/dev/README-json.md
+(`seen_pos`, `squawk`, `emergency`, `dbFlags`: `military = dbFlags & 1`).
+Live adsb.fi `now` on this VM was Unix milliseconds (`1796911490001`), not the
+seconds the readsb file format describes. The parser accepts both.
+
+## ECC
+
+`opendata.adsb.fi` presented a P-256 leaf this session (OpenSSL  `s_client`,
+verify return code 0): subject `CN=adsb.fi`, SAN `DNS:adsb.fi, DNS:*.adsb.fi`,
+issuer Google Trust Services WE1, public key prime256v1. `sdkconfig.rev3` sets
+`CONFIG_MBEDTLS_HARDWARE_ECC=n` with TLS verification left on. That is the same
+line as PR #7 `codex/connectivity-guard` commit `f08fef56acf4b37fffb48220379c44b782074312`.
+PR #7 is not merged here; this branch copies that one setting because the
+integration rev3 profile does not have it. This session did not re-run ESP-EMU
+and did not flash a board.
+
+## Host tests
+
+Command, on this VM, gcc 13.3.0, cJSON v1.7.19:
+
+```
+CC=gcc CJSON_DIR=/tmp/cjson bash host_tests/data/run_tests.sh
+```
+
+```
+Flight data parser and freshness regressions passed
+ICAO parser short-input bounds checks passed
+Aircraft pipeline cadence, staleness, nearest-first, quota and squawk tests passed
+```
+
+`host_tests/data/test_aircraft_pipeline.c` drives `flight_feed_poll` through a
+mock HTTP callback (no sockets). It checks:
+
+- five provider fetches at 0, 4, 8, 12 and 16 s, and no fetch on the in-between calls that only expire and redraw
+- adsb.lol is not called on that success path
+- position time `1796911490001 - 3250` for `seen_pos` 3.25, which is not the device receipt time
+- age 3.25 s at receipt, not eligible 28 s later; `seen_pos` 45 kept but not alert-eligible; `seen_pos` 61 dropped by the near parser and kept by the legacy parser
+- an unpositioned squawk 7700 is absent; a crafted unpositioned record is not alert-eligible
+- 70 provider-order records, farthest first, reduce to the nearest 64
+- HTTP 429 uses `Retry-After` 120 s, and 60 s when the header is absent
+- HTTP 503 backs off 8 s then 16 s; timeout and status 0 are separate classes on that same backoff
+- HTTP 404 backs off; a 200 with `{` does not replace the previous snapshot
+- failure jitter stays within ±10% of 8 s
+- the 500th adsb.lol request is allowed and the next one is not; a stored blob restores that cap; the next UTC day starts at zero
+- after adsb.fi recovers, later polls do not stay on adsb.lol
+- a range-change expedite waits for the 1 s floor and does not skip a failure backoff
+
+CI wiring: `host_tests/data/run_tests.sh` (called by `.github/workflows/flight-integration.yml`)
+and a new `aircraft` job in `.github/workflows/host-tests.yml`.
+
+GitHub Actions on `569465eb79839fc7d0081a128318a11bfbdb5e6d`, all success. Pull-request runs:
+
+- Flight integration (host data/pipeline tests, LVGL simulator, ESP-IDF 5.4.5 `p4` early and rev3 firmware builds): https://github.com/KtotheG/Flight/actions/runs/48566633499
+  - host job: https://github.com/KtotheG/Flight/actions/runs/48566633499/job/149223068773
+  - p4 (early): https://github.com/KtotheG/Flight/actions/runs/48566633499/job/149223069014
+  - p4 (rev3): https://github.com/KtotheG/Flight/actions/runs/48566633499/job/149223068293
+- Portable core tests, including the new `aircraft` job: https://github.com/KtotheG/Flight/actions/runs/48566633447
+  - aircraft job: https://github.com/KtotheG/Flight/actions/runs/48566633447/job/149223067693
+  - host job: https://github.com/KtotheG/Flight/actions/runs/48566633447/job/149223068421
+- Location storage fault tests: https://github.com/KtotheG/Flight/actions/runs/48566633209
+- Mock NVS adapter: https://github.com/KtotheG/Flight/actions/runs/48566633139
+
+The same SHA also passed the push runs of the three workflows that trigger on push:
+https://github.com/KtotheG/Flight/actions/runs/48566576860,
+https://github.com/KtotheG/Flight/actions/runs/48566577060,
+https://github.com/KtotheG/Flight/actions/runs/48566576738.
+Flight integration does not run on push. These are CI results, not a board run. The rev3 firmware build compiled with `CONFIG_MBEDTLS_HARDWARE_ECC=n`; it did not open a TLS session.
+
+## Live sustained poll (this VM, not the device)
+
+Program `/tmp/adsb_poll.py`. User-Agent `AirspacePersonal/0.4 research`.
+One preliminary `dist/100`, then `dist/25` every 4.0 s for 300 s.
+Center 33.4484, -112.0740. No adsb.lol requests.
+
+- started `2026-12-10T14:10:27.626770Z`, finished `2026-12-10T14:15:27.764099Z`
+- 100 NM probe: HTTP 200, 72,896 bytes, 0.268 s, `cache-control: no-store`
+- 76 timed polls, all HTTP 200, gaps min = median = max = 4.0 s
+- 25 NM bodies 29,712–38,920 bytes, all `cache-control: no-store`
+- position stamp = provider `now` minus `seen_pos`
+- of 75 polls after the baseline, 75 contained at least one aircraft whose stamp moved forward by more than 500 ms (fraction 1.0)
+- of 4,908 repeat aircraft observations, 3,914 had a newer stamp (0.7975). The rest kept the same position inside a new snapshot
+- `seen_pos` over 4,992 positioned rows: min 0.0 s, p10 0.074 s, p50 0.463 s, p90 8.706 s, p99 46.190 s, max 60.36 s
+- 84 distinct hexes
+
+Rate: 77 adsb.fi requests in a little over 5 minutes, about 0.25/s, under the published 1/s limit.
+The 60.36 s sample is outside `FLIGHT_POSITION_STALE_S` and would be dropped.
+
+## Review follow-up
+
+Independent review on `7694d5c` (https://github.com/KtotheG/Flight/pull/10#pullrequestreview-6287878135) held three defects. The host tests now cover each one. This is still not a board run.
+
+- Quota import returns `FLIGHT_FEED_QUOTA_UNSYNCED` and does not change the feed when `device_now_s` is before `FLIGHT_FEED_MIN_TRUSTED_UTC` (2024-01-01, the same instant as `CORE_SOLAR_MIN_SYNCED_UTC`). The worker imports only after that, and it does not fetch while a saved blob is still waiting on the clock. Version 2 of the NVS blob stores `cooldown_until_s`. A reboot test loads an exhausted adsb.lol day plus a 120 s adsb.fi cooldown at monotonic 5000 ms and asserts the next poll waits with zero HTTP calls. An import at epoch leaves the counter at zero, and a later unsynced import does not wipe a count already restored.
+- Home, range and generation are one `flight_feed_fix` published and read under the traffic mutex. `identity` changes only when those fields change. After the fetch the worker publishes only when `flight_feed_fix_same` matches the captured identity. The interleaving test relocates from 33.44840,-112.07400 / 25 NM / generation 1 to 40.63916,-73.76394 / 50 NM / generation 2 while a request is held, and the URL built from the capture stays on the old home.
+- `flight_feed_poll` adds the transport `elapsed_ms` before applying Retry-After. A 429 with 4 s elapsed and `Retry-After: 10` is not eligible again until 14 s after the start, and the persisted deadline is 14 s after the pre-request clock. The device callback records `esp_timer` around `flight_https_exchange`.
+
+The live Phoenix sample was not passed through `flight_aircraft_alert_eligible`. Its `seen_pos` max was 60.36 s, which this parser removes, and its p99 was 46.2 s, which is kept on the map and is not alert-eligible. The per-aircraft gate is the host test, not that sample.
+
+## Re-review follow-up
+
+Re-review of `0e2d884` (https://github.com/KtotheG/Flight/pull/10#pullrequestreview-6294588151):
+
+- ESP-IDF 5.4.5 `esp_http_client_get_header` reads request headers. The device now records response `Retry-After` from `HTTP_EVENT_ON_HEADER` during `esp_http_client_fetch_headers`. The host test feeds that adapter function the header name and value. The feed accepts a delta up to 86,400 s, the same ceiling as the header parser, instead of clamping a daily cooldown to 3,600 s.
+- NVS load queries the stored length and decodes both a 20-byte version-1 record and a 40-byte version-2 record. A 20-byte blob whose version is not 1 is rejected. The regression builds the 20-byte record explicitly and imports an exhausted adsb.lol count from it.
+
+These checks still do not open a live 429 and do not run NVS on the device.
+
+## Re-review, durability and fetch time
+
+Additional hold on `0e2d884` (https://github.com/KtotheG/Flight/pull/10#pullrequestreview-6294596886):
+
+- A metered adsb.lol attempt is counted and committed before the request is sent. If that commit fails, the count is rolled back and nothing is sent. If the device resets after the commit and before HTTP, the saved count is already consumed. An observed cooldown is committed before another request is allowed; a failed commit holds the next request. The host test covers both fault points. The worker calls `nvs_commit` itself. It no longer waits for the UI loop, so a weather or imagery fetch cannot widen that window.
+- `fetched_at` is the completion `time(NULL)`, not elapsed milliseconds rounded up. A 100 ms request that finishes in the same UTC second stays `FLIGHT_CURRENT`. Request spacing still uses the monotonic completion time. The host test is `test_same_second_fetch_is_current`.
+
+## Unverified
+
+- No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.
+- No ESP-EMU run, and no flash or serial log from the Waveshare board. The worker/UI split is source inspection.
+- adsb.lol 429, 5xx, timeout, and the 500/day stop were not provoked on the live service.
+- NVS quota persistence was not executed on a device.
+- Bodies above the 72,896 byte Phoenix 100 NM sample were not measured. The client still stops at 256 KB and does not request gzip.
+- Software-ECC handshake time on P4 rev3 was not measured.
+- No alert tone, dedupe, mute, or UI for 7500/7600/7700. The data gate is in place; the alert is not.
+- adsb.fi states no availability warranty and may suspend access.

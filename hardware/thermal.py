@@ -1,11 +1,14 @@
 """Steady-state bulk enclosure air estimate, with a stack-driven rear vent pair."""
-from math import sqrt
+from math import pi, sqrt
 
 GRAVITY = 9.81
 RHO = 1.15           # kg/m³, conservative warm air
 CP = 1005            # J/(kg K)
-SEPARATION = 0.100   # m between bank centroids
-BANK_AREA = 8 * 40 * 4 / 1e6
+# Revision B slots are capsules. Subtract the missing square corners.
+OUTER = 4 * (42 * 4 - (4 - pi) * 2**2)
+INNER = 4 * (32 * 5 - (4 - pi) * 2.5**2)
+SEPARATION = (110 * OUTER + 90 * INNER) / (OUTER + INNER) / 1000
+BANK_AREA = (OUTER + INNER) / 1e6
 DISCHARGE = 0.48     # both banks and path losses
 WALL_UA = 0.18       # W/K, combined effective enclosure heat loss
 
