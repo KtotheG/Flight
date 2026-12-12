@@ -12,6 +12,8 @@ on:
       - 'sdkconfig.rev3'
       - 'CMakeLists.txt'
       - '.github/workflows/flight-integration.yml'
+  push:
+    branches: [codex/integration, main]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
