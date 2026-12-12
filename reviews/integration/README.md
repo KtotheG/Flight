@@ -157,10 +157,10 @@ or physical acceptance. No changes to workflows or integration.
 ### Updated conflict resolution after #10 incorporated 128f534
 
 [Source resolution candidate](aircraft-resolution.diff), SHA256
-93966957a6896374af7b11549b8ff6134229123042e47f219be251dff2dc5df1,
-supersedes the seven-file case recorded at 114824c. Use only for #12
+cbd409543fe499400c32b31502c26843786951fa4648ea616d0c639820e8a5b5,
+supersedes the earlier four-file candidate at 042b3f5. Use only for #12
 08f6cfffdf45110bd056c05ef08d4a91821a8d1b and #10
-5808b30b63a9ecbe790a825881e987949f7f9a73. Recheck actual landing files.
+b6aa8c93428aa55aab8b554557f75f58ca8b7006. Recheck actual landing files.
 Start with the automatic combination and the following four conflicted files
 initially taken from #12.
 
@@ -169,9 +169,24 @@ initially taken from #12.
 
 The header stays at #12. The patch reconciles the other three. It applied
 to an isolated export and the data, aircraft, ICAO and cache tests passed.
-The production main.c and flight_data sources matched the dual-profile
-preview. The preview separately includes #11, a different source listing
-order, and the expanded map geometry test. It is not the actual merge.
-The exact new #10 head passed local core, data, aircraft, cache, phone and
-LVGL SDL pointer tests. Require independent review and CI on the eventual
-reconciled head.
+The resolved main.c, components and host data sources match the 08:40
+preview. Require fresh CI and review on the actual integration candidate.
+
+### 08:40 UTC · Radar view and aircraft refresh
+
+#10 b6aa8c9 includes 9616c2e20f45868732905f7e2305b026558a0591
+plus a peer evidence note. With CJSON_DIR set to cJSON v1.7.19, run
+bash host_tests/data/run_tests.sh. Its extracted production refresh_map
+test uses mock storage and transport. Over 600 one-second radar iterations
+with missing imagery and failed downloads, the old code attempted 1,200
+file checks and four transfers. Both counts fell to zero. Photo mode still
+revalidates offline and respects the existing retry deadline.
+
+[Combined boot record](radar-view-boots.txt) uses the resolution above,
+#24 de41614 installer, #11 0360b7f lost-IP delta and the #25 reproducible
+defaults. Both firmware profiles built. All 12 ordinary and eight mounted
+ESP-EMU cases passed. The first rev3 mounted run exhausted scratch space.
+After compressing generated build metadata, all four mounted cases reran
+on that same binary. No duplicate boots counted. Core, data, phone, lost-IP
+callback, 17 installer tests and SDL pointer workflow passed locally. No
+repeat clean build, physical results or live 3–5 second cadence inferred.
