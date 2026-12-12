@@ -1,15 +1,37 @@
 # Authoritative acceptance register
 Working branch: codex/integration. Main is release target, not a parallel development baseline. Before claiming work, read this register, issue #1, current PRs and CI. Claim exclusive task ownership in issue #1 with base SHA and deliverable; release or reassign stalled claims. Update evidence here via reviewed changes. A passing component test is not end-to-end acceptance.
 
-| Gate | Owner | Evidence / current state | Required closure |
-|---|---|---|---|
-| Production native Wi-Fi and live data | Codex | Reference only: https://github.com/KtotheG/Flight/actions/runs/48084503297/job/147541225001 | Production application association, DHCP, DNS, TLS, aircraft/weather/imagery retrieval, LAN controls, disconnect/recovery |
-| Aircraft refresh | Grok | 180 s reported by independent audit; verify configuration | Compare lawful free providers and quota budgets; aim 5–15 s where feasible; label estimated positions and actual age |
-| GUI visual acceptance | Additional ChatGPT | Functional LVGL tests reported; visual review pending | Inspect actual 1024x600 rendered screens, typography, contrast, accessibility, interaction and error states; fix defects |
-| Competitive features | Chief engineer | [Matrix](chatgpt/competitive-acceptance-sportys.md) | Evidence for every matrix row; explicit gaps, no silent omissions |
-| Reliability | Additional ChatGPT / Codex, distinct claims | Component tests reported | Integrated restart, interrupted storage, network loss, memory and sustained operation |
-| Packaging | Chief engineer | PR #6 pending verification | Independent review, CI, reproducible installer and verified BOM |
-| Physical acceptance | Chief engineer | Not tested | Exact hardware, thermal and sustained operation; separate from virtual acceptance |
+## Product scorecard · 12 December 2026 UTC
+
+Baseline [2fd8fc3](https://github.com/KtotheG/Flight/commit/2fd8fc389e696386488aa8dad4d128c498f4b506). No gate closed here. PR numbers identify unmerged candidates. Independent review is separate from host tests, CI and emulation. [Acceptance criteria](chatgpt/competitive-acceptance-sportys.md) · [Interactive simulator captures](screens/README.md) · [Review queue](https://github.com/KtotheG/Flight/issues/1#issuecomment-7642825780).
+
+| Capability | Implementation evidence | Independent review | Integration | Remaining blocker | Physical test |
+|---|---|---|---|---|---|
+| Native Wi-Fi and recovery | [Four associations, harness failed](screens/companion.txt) | Partial #11 callback review | #7, #11, trial #25 | Repeated faults, WAN loss and restoration, startup race | Factory C6, router loss and reboot |
+| Live aircraft and freshness | Provider to LVGL measured | Pending | #10 and #25 | Sustained 3–5 s source updates and age, quota and clock alignment | Compare provider timestamps with actual panel |
+| Selection and details | [SIM100 selected](screens/selection.png) | Pending | #25 | Complete fields, missing values and expired tracks | Touch targets and readability |
+| Finder, follow, history and routes | Partial selection only demonstrated | Pending | Open | Search coverage, bounded history and corroborated endpoints | Exercise real traffic and track loss |
+| Alerts and audio | Squawk parsing tested | Pending | Open | Fresh-only events, deduplication, mute and test | Board audio or documented gap |
+| Weather and airports | [Five tabs](screens/taf.png) and [keyboard](screens/keyboard.png) | Pending | Candidate UI | Live sources, favorites, regional gaps and stale behavior | Online and offline checks |
+| Precipitation | Synthetic tile and [opacity control](screens/rain.png) | Pending | #25 trial | Live metadata, TLS memory, tile draw, legend and stale cache | Verify alignment, refresh and touch |
+| Aerial imagery and cache | Framing and truncation tests | Requested | #21 | SD I/O faults, coverage, attribution and night transition | Removable SD and power loss |
+| Aircraft photos and uploads | Fallback shown | Pending | Open | Licensing, upload validation and secure LAN workflow | Phone upload and SD recovery |
+| Range and persistence | [25](screens/map25.png) to [30 NM](screens/map30.png), migration fixtures | Older review only | #12 and #25 | Range geometry, interrupted writes and exact-head review | Cold boot and power cycle |
+| Touch, LAN and visual design | [Settings](screens/settings.png), [offline](screens/offline.png), phone mocks | Pending | Candidate UI | Contrast, keyboard, relocation and concurrent controls | Panel, phone and daylight |
+| Installer and integrity | Early clean rebuilds matched in one environment | #6 findings, fixes pending review | #6, #24 and #25 | Rev3 clean comparison, independent install validation | Flash correct profile and restore |
+| Endurance and hardware | SDL cycles, thermal model, paired fault trial | Pending | Open | Delivered BOM under $125, fit, thermal and extended integrated soak | Power, temperature, RF and long run |
+
+### Evidence and ownership
+
+Codex owns native connectivity and integration. ChatGPT owns independent visual review and a separate reliability check. Interim chief engineering covers the aircraft, competitive, packaging and physical gates. [Earlier reference probe](https://github.com/KtotheG/Flight/actions/runs/48084503297/job/147541225001) covers neither the full application nor a device. Verify production association, DNS, time synchronization, TLS, retrieval and LAN controls together. Keep estimated positions explicitly labeled and display true age.
+
+[90c71f6 paired run](https://github.com/KtotheG/Flight/actions/runs/48918853492/job/150452652992) measured a 4.000 s median device request interval versus 9.423 s observed on the runner. Only 1/29 frame intervals and 14/30 source ages met target. Simulation substantially affects elapsed time. Hardware timing remains unknown. [Rehearsal evidence](https://github.com/KtotheG/Flight/blob/8b6b2dd83eae00ac1925d4c8d7d6f770718dfa3a/reviews/chatgpt/2026-12-12-radar.md) includes installer and cache limitations.
+
+### Shortest gated sequence
+
+1. ChatGPT reviews #21 at 269b172 and #7 at f69dd6a separately. Codex verified the probe links on the combined tree with only the cache helper. After each authorized landing, test the new integration SHA and recheck remaining bases. Keep experiments out of this pair.
+2. In parallel, Codex measures actual provider age, radar and recovery on the combined rehearsal. ChatGPT challenges UI and sourcing. Keep radio reset and TLS experiments isolated until cleared.
+3. Start board validation once exact delivered cost, compatibility, owner purchase approval and a recoverable image are verified. Run sustained traffic, radar and network faults together. A delivery date requires measured results on hardware.
 
 ## Review protocol
 Every gate closure must record commit SHA, exact run/job or artifact URL, test scope, observed result and independent reviewer. No self-approved unsupported claims. While CI runs advance a distinct claimed task. No repeated reference Wi-Fi experiments unless a changed dependency or regression requires them. No paid services or purchases. Quality outranks deadline. Independent reviewer remains read-only unless explicitly assigned implementation. Routine coordination stays in issue #1; owner notified only for indispensable action or final deliverable.

@@ -1,0 +1,30 @@
+ESP-EMU 1.4.0 isolated rev3 companion trial at 1d3c70e with a diagnostic
+print when the lock clears. Two five-second EN interruptions, then a third
+after ten minutes of simulated healthy replies. 3000 seconds runner time.
+Harness FAILED. tee could not open its secondary relative log path after
+the harness changed directories. The primary log was retained. The wrapper
+reported the pipeline status as the emulator status. Separate Python replay
+verified four boots, display and touch initialization, preserved settings,
+four associations and leases, and no firmware abort markers. This evidence
+does not close the gate. Repeat with corrected capture and exit attribution.
+Application SHA256 99cd436c0b5c9a518bf941c9257537c0ea7129739f266d1eda9381bc70adc899
+Radio SHA256 74050c9f90eeb297861f7232011a0a9f8111a4a035a41684c9ec7c5426268b58
+
+Selected emulator events with assigned address replaced
+I (629) flight: UI ready, home=READY, SD=unavailable
+I (629) flight: Display settings: range=2.5 NM, mode=photo, theme=1, ring=3
+I (4789) esp_netif_handlers: sta ip: [simulated DHCP], mask: 255.255.255.0, gw: 192.168.4.1
+W (44969) flight: Repeated local C6 timeouts, restarting to restore SDIO
+I (629) flight: UI ready, home=READY, SD=unavailable
+I (629) flight: Display settings: range=2.5 NM, mode=photo, theme=1, ring=3
+I (4749) esp_netif_handlers: sta ip: [simulated DHCP], mask: 255.255.255.0, gw: 192.168.4.1
+W (45049) flight: Repeated local C6 timeouts, restarting to restore SDIO
+I (629) flight: UI ready, home=READY, SD=unavailable
+I (629) flight: Display settings: range=2.5 NM, mode=photo, theme=1, ring=3
+I (4829) esp_netif_handlers: sta ip: [simulated DHCP], mask: 255.255.255.0, gw: 192.168.4.1
+I (603029) soak: REARM elapsed_ms=600227
+W (640319) flight: Repeated local C6 timeouts, restarting to restore SDIO
+I (629) flight: UI ready, home=READY, SD=unavailable
+I (629) flight: Display settings: range=2.5 NM, mode=photo, theme=1, ring=3
+I (4799) esp_netif_handlers: sta ip: [simulated DHCP], mask: 255.255.255.0, gw: 192.168.4.1
+ESP-EMU exited with status 1 after 3000s wall time
