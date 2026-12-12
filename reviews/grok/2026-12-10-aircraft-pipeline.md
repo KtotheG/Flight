@@ -238,6 +238,12 @@ The signal does not preempt weather or photo work already running on the UI task
 
 429 and 503 with a positive `Retry-After` set one deadline for the area, station, and TAF calls. The deadline is the completion second, rounded up, plus the delay, so integer-second scheduling does not shorten the header. A 429 shorter than 900 s is raised to 900 s. A 503 uses the header as given. The host stand-in printed one startup request and passed the station, stale-report, and shared-deadline checks. The aircraft poll is unchanged.
 
+## One foreground exchange between draws
+
+`591096b8de6dba5ecf9bb113ea0e52f50e2ed66a` on `f1b60d2`. After the draw, the UI task performs at most one of the area lookup, one map-layer download, or the weather refresh. A completed area lookup returns to the wait before the next exchange. A map download suppresses weather for that pass; the next pass can run weather before the other layer is attempted. Each layer has its own 300 s retry. The AWOS catalog request returns before the station report. Each exchange is still synchronous and can block the task for that request. This is not a measurement of panel latency.
+
+The host dispatch stand-in passed all 32 combinations of location, link, image deferral, area due, and image due, for six draws each, with exactly one mocked call when the link is up and none when it is down. The map test now shows one download per call and separate retry deadlines. The aircraft poll is unchanged.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.
