@@ -28,7 +28,7 @@ Capture checksums are in [hashes.txt](hashes.txt). The rotating sweep can vary w
 ## Smaller integration candidate
 
 [Separate captures](pair/) show the local #7 and #21 combination from tree
-0a736ea76eea699ae539d5111a17d47e195c6086, using the same capture method
+9fda7dc84c0b6bf7a0ce21d92ab892fbd51eac00, using the same capture method
 and synthetic inputs. There is no trial precipitation control on this tree.
 
 ![Aircraft selection on the smaller candidate](pair/selection.png)
