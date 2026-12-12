@@ -24,3 +24,11 @@ is reported as -1. Same-track source steps exclude identity changes (also
 snapshot and a changed source position are distinct. A run with fewer
 than two frames fails. The summary is diagnostic and cannot certify
 sustained 3–5 second freshness or replace the hardware soak.
+
+The UART reader stamps each event before the harness replays logs.
+Runner gaps use monotonic time. Source-to-UART age is the runner UTC
+at line receipt minus the original provider position timestamp. This
+includes serial and pipe delays and depends on runner/provider clock
+agreement. Check for buffered bursts. Compare against device time and
+never interpret simulated seconds as wall seconds without calibration.
+Exclude -1 identity changes from the same-track denominator.

@@ -41,3 +41,8 @@ all independent review, CI, live application and physical acceptance holds.
 Both combined ESP-EMU builds passed legacy, saved and invalid UI migration
 under a controlling PTY. The selected-aircraft panel passed a synthetic
 pointer scroll and expiry test. Independent review and live data required.
+
+[December 12 combined application tests](chatgpt/2026-12-12-paired.md).
+Six normal migration boots and both installer image sets verified locally.
+Virtual feed days cover outage expiry and backoff. Keep live freshness,
+companion restart, radar, physical and independent review gates open.

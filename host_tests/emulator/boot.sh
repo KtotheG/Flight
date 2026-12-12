@@ -13,6 +13,10 @@ fi
 logs="$(realpath -m "${FLIGHT_EMU_LOG:-flight-emu-${state}.log}")"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
+capture=(cat)
+if [[ -n "${FLIGHT_TRIAL_SOCKET:-}" ]]; then
+    capture=(python3 "$(realpath "$(dirname "$0")/network/stamp_uart.py")")
+fi
 cd "$build"
 flash="$scratch/flash.bin"
 extra=()
@@ -93,7 +97,7 @@ for ((boot = 1; boot <= boots; boot++)); do
     timeout --verbose --kill-after=5s "${wall}s" "$ESP_EMU" --net user --batch-size 5000 --chip esp32p4 --firmware "$flash" --elf airspace_personal.elf \
         "${rom[@]}" "${sd[@]}" "${bridge[@]}" --timeout "${duration}s" \
         --i2c-dev 1:0x5d,width=2,fill=0,reg=0x8140=0x39,reg=0x8141=0x31,reg=0x8142=0x31 \
-        </dev/null >"$scratch/boot.log" 2>&1 || {
+        </dev/null 2>&1 | "${capture[@]}" >"$scratch/boot.log" || {
         status=$?
         cat "$scratch/boot.log" >>"$logs"
         printf 'ESP-EMU exited with status %s after %ss wall time\n' "$status" "$((SECONDS - started))" | tee -a "$logs" >&2
