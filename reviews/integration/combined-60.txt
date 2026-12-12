@@ -1,0 +1,66 @@
+Local rehearsal d4749b291d585d77c7713635fbb151bf687e78f1 on b6dc3ce with #27 a3793d4 #28 9bc2a79 #29 092ba1c #30 f88fb30 #31 4277ca0
+Building rev3
+Sat Dec 12 19:38:13 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+a06f468c2d2f2c07562c0a3664e1729dc8adb260b5bd1c561ab90746c96c941d  out/airspace_personal.bin
+604df9c03eab8a23da3cef0a039ad90ad870fe4ff34764d31c1221b88c034e41  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 19:41:43 UTC 2026
+Building early
+Sat Dec 12 19:41:43 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+1e75ff8c60ebae51916fb6780f62e661189cda08bd221de8002cf28a118555ce  out/airspace_personal.bin
+2cdc45426fb400104441a8176b5afb70691a384ee031843637d799839b92a860  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed
+early passed
+Sat Dec 12 19:45:12 UTC 2026
+PASS: failed mutex initialization blocks connect and retry
+PASS: failed worker initialization blocks connect and retry
+PASS: failed sntp initialization blocks connect and retry
+PASS: saved Wi-Fi rejection, IP loss/reacquisition, 2600 disconnects (immediate, 1/2/4s capped), pending retry cancellation
+PASS: unconfigured disconnect and manual synchronous rejection recovery
+PASS: immediate reconnect after drop, rejected call retried without another event
+PASS: 5s simulated WAN timeout, IP retained, no Wi-Fi calls, next HTTP succeeds
+PASS: 41s simulated WAN timeout, IP retained, no Wi-Fi calls, next HTTP succeeds
+PASS: 90s simulated WAN timeout, IP retained, no Wi-Fi calls, next HTTP succeeds
+PASS: association and credential switch inside retry window, stale SSID events, late DHCP
+PASS: repeated IP failures back off 1/2/4/4s and credential switch cancels recheck
+PASS: transient IP and AP query failures recover without reconnect or new event
+PASS: same SSID late association/IP and stale versus genuine disconnect
+Run from combined source root with python3 -B payload60.py <archive-directory>. Both profiles passed archive CRC and manifest validation and rejected all 18 single-bit faults each.
+from pathlib import Path
+from zipfile import ZipFile
+import sys, hashlib
+sys.path.insert(0, str(Path.cwd()/'installer'))
+from package import validate_image,validate_table
+for name, revs in [('early',(1,199)),('rev3',(300,399))]:
+    with ZipFile(Path(sys.argv[1])/('combined-'+name+'.zip')) as z:
+        assert z.testzip() is None
+        for line in z.read('SHA256SUMS').decode().splitlines():
+            h,f=line.split()
+            assert hashlib.sha256(z.read(f)).hexdigest()==h
+        cases=0
+        for f in ('bootloader.bin','airspace_personal.bin','partition-table.bin'):
+            data=z.read(f)
+            verify=validate_table if f.startswith('partition') else lambda b: validate_image(b,revs,application=f.startswith('air'))
+            verify(data)
+            for offset in (0,15,31,len(data)//2,len(data)-33,len(data)-1):
+                b=bytearray(data)
+                b[offset]^=1
+                try: verify(bytes(b))
+                except ValueError: cases+=1
+                else: raise AssertionError((name,f,offset))
+        print(name,'archive CRC, manifest and payloads passed;',cases,'single-bit faults rejected')
