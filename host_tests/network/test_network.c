@@ -34,13 +34,24 @@ typedef int TaskHandle_t;
 typedef bool *SemaphoreHandle_t;
 enum { pdPASS = 1, pdTRUE = 1, portMAX_DELAY = -1 };
 static void (*worker)(void *);
+typedef struct { uint8_t ssid[32], ssid_len; } wifi_event_sta_connected_t;
+typedef wifi_event_sta_connected_t wifi_event_sta_disconnected_t;
 static bool locked, notified;
+static void (*after_unlock)(void);
+static void unlock(void)
+{
+    assert(locked);
+    locked = false;
+    void (*hook)(void) = after_unlock;
+    after_unlock = NULL;
+    if (hook) hook();
+}
 static unsigned now_ms;
 static jmp_buf step;
 #define xSemaphoreCreateMutex() (&locked)
 #define vSemaphoreDelete(lock) assert(lock)
 #define xSemaphoreTake(lock, wait) do { assert((lock) && !locked); locked = true; } while (0)
-#define xSemaphoreGive(lock) do { assert((lock) && locked); locked = false; } while (0)
+#define xSemaphoreGive(lock) do { assert(lock); unlock(); } while (0)
 #define xTaskCreate(fn, name, size, arg, priority, handle) (worker = fn, *(handle) = 1, pdPASS)
 #define xTaskNotifyGive(task) do { assert(task); notified = true; } while (0)
 #define pdMS_TO_TICKS(ms) (ms)
@@ -139,6 +150,19 @@ static void wan_outage(unsigned seconds)
     printf("PASS: %us simulated WAN timeout, IP retained, no Wi-Fi calls, next HTTP succeeds\n", seconds);
 }
 
+static void associate(void) { emit(WIFI_EVENT_STA_CONNECTED); }
+
+static void change_target(void)
+{
+    connect_result = ESP_FAIL;
+    assert(flight_wifi_connect("new", "") == ESP_FAIL);
+    connect_result = ESP_OK;
+    wifi_event_sta_connected_t old = {.ssid = "other", .ssid_len = 5};
+    wifi_event(NULL, WIFI_EVENT, WIFI_EVENT_STA_CONNECTED, &old);
+    emit(IP_EVENT_STA_GOT_IP);
+    assert(!flight_wifi_online());
+}
+
 int main(void)
 {
     connect_result = ESP_FAIL;
@@ -149,6 +173,7 @@ int main(void)
     connect_result = ESP_OK;
     run_worker();
     assert(now_ms == 3000 && connects == 3 && !notified);
+    associate();
     emit(IP_EVENT_STA_GOT_IP);
     assert(flight_wifi_online());
     for (int i = 0; i < 2; ++i) {
@@ -170,6 +195,9 @@ int main(void)
     run_worker();
     assert(connects == 29 && !flight_wifi_online());
     emit(WIFI_EVENT_STA_DISCONNECTED);
+    emit(IP_EVENT_STA_GOT_IP); /* late DHCP cannot cancel the drop */
+    assert(!flight_wifi_online());
+    associate();
     emit(IP_EVENT_STA_GOT_IP);
     run_worker();
     assert(connects == 29 && flight_wifi_online() && disconnects == 0);
@@ -186,6 +214,7 @@ int main(void)
     connect_result = ESP_OK;
     run_worker();
     assert(connects == 31 && !notified);
+    associate();
     emit(IP_EVENT_STA_GOT_IP);
     puts("PASS: unconfigured disconnect and manual synchronous rejection recovery");
     /* As in the production emulator probe, observe offline in the drop
@@ -207,4 +236,24 @@ int main(void)
     wan_outage(5);
     wan_outage(41);
     wan_outage(90);
+
+    /* First unlock is after the worker takes its ticket, before the RPC. */
+    emit(WIFI_EVENT_STA_DISCONNECTED);
+    after_unlock = associate;
+    run_worker();
+    assert(!after_unlock && connects == 33 && !flight_wifi_online());
+    emit(IP_EVENT_STA_GOT_IP);
+    assert(flight_wifi_online());
+    emit(WIFI_EVENT_STA_DISCONNECTED);
+    after_unlock = change_target;
+    run_worker();
+    assert(!after_unlock && connects == 34 && notified && !flight_wifi_online());
+    run_worker();
+    assert(connects == 35 && !notified);
+    associate();
+    emit(IP_EVENT_STA_GOT_IP);
+    wifi_event_sta_disconnected_t old = {.ssid = "other", .ssid_len = 5};
+    wifi_event(NULL, WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, &old);
+    assert(flight_wifi_online() && !notified);
+    puts("PASS: association and credential switch inside retry window, stale SSID events, late DHCP");
 }

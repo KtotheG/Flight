@@ -22,16 +22,29 @@
 #define MAX_TEXT (256U * 1024U)
 
 static atomic_bool online;
-static atomic_uint retry_requested;
-static atomic_uint retry_delay_s;
+/* All station transitions and RPC submission share wifi_lock. Only the
+ * public online snapshot is read outside it. */
+static bool retry_requested, associated, configured;
+static unsigned generation;
+static uint8_t target[32];
+static size_t target_len;
+static unsigned retry_delay_s;
 static TaskHandle_t retry_task;
 static SemaphoreHandle_t wifi_lock;
-static atomic_bool configured;
+
+static void set_target(const wifi_config_t *config)
+{
+    memcpy(target, config->sta.ssid, sizeof target);
+    target_len = strnlen((const char *)target, sizeof target);
+    configured = true;
+}
 
 static void request_retry(void)
 {
-    if (!atomic_exchange(&retry_requested, true))
+    if (!retry_requested) {
+        retry_requested = true;
         xTaskNotifyGive(retry_task);
+    }
 }
 
 /* Caller holds wifi_lock. A rejected request may never emit DISCONNECTED. */
@@ -39,8 +52,8 @@ static esp_err_t connect_station(void)
 {
     /* After GOT_IP the first disconnect is serviced immediately. Failed
      * attempts then wait 1, 2, 4, 4... seconds, even under event storms. */
-    unsigned delay = atomic_load(&retry_delay_s);
-    atomic_store(&retry_delay_s, delay == 0 ? 1 : delay < 4 ? delay * 2 : 4);
+    unsigned delay = retry_delay_s;
+    retry_delay_s = delay == 0 ? 1 : delay < 4 ? delay * 2 : 4;
     esp_err_t err = esp_wifi_connect();
     if (err != ESP_OK) request_retry();
     return err;
@@ -53,13 +66,20 @@ static void retry_wifi(void *arg)
     (void)arg;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        if (!atomic_load(&retry_requested)) continue;
-        unsigned delay = atomic_load(&retry_delay_s);
-        if (delay) vTaskDelay(pdMS_TO_TICKS(delay * 1000));
         xSemaphoreTake(wifi_lock, portMAX_DELAY);
-        if (atomic_exchange(&retry_requested, false) && atomic_load(&configured) &&
-            !atomic_load(&online))
+        bool pending = retry_requested;
+        unsigned ticket = generation;
+        unsigned delay = retry_delay_s;
+        xSemaphoreGive(wifi_lock);
+        if (!pending) continue;
+        if (delay) vTaskDelay(pdMS_TO_TICKS(delay * 1000));
+        /* Leave the request latched across backoff to coalesce bursts.
+         * Consume only this generation, under the same lock as CONNECTED. */
+        xSemaphoreTake(wifi_lock, portMAX_DELAY);
+        if (ticket == generation && retry_requested && configured && !associated) {
+            retry_requested = false;
             connect_station();
+        }
         xSemaphoreGive(wifi_lock);
     }
 }
@@ -67,19 +87,31 @@ static void retry_wifi(void *arg)
 static void wifi_event(void *context, esp_event_base_t event, int32_t id, void *data)
 {
     (void)context;
-    (void)data;
-    if (event == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+    xSemaphoreTake(wifi_lock, portMAX_DELAY);
+    if (!configured) goto done;
+    if (event == IP_EVENT && id == IP_EVENT_STA_GOT_IP && associated) {
         atomic_store(&online, true);
-        atomic_store(&retry_delay_s, 0);
-        atomic_store(&retry_requested, false);
+        retry_delay_s = 0;
     } else if (event == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
-        atomic_store(&retry_requested, false);
+        const wifi_event_sta_connected_t *ev = data;
+        if (ev && (ev->ssid_len != target_len || memcmp(ev->ssid, target, target_len)))
+            goto done;
+        ++generation;
+        associated = true;
+        retry_requested = false;
     } else if (event == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
         atomic_store(&online, false);
     } else if (event == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        const wifi_event_sta_disconnected_t *ev = data;
+        if (ev && ev->ssid_len &&
+            (ev->ssid_len != target_len || memcmp(ev->ssid, target, target_len)))
+            goto done;
+        associated = false;
         atomic_store(&online, false);
-        if (atomic_load(&configured)) request_retry();
+        request_retry();
     }
+done:
+    xSemaphoreGive(wifi_lock);
 }
 
 esp_err_t flight_wifi_start(void)
@@ -91,6 +123,8 @@ esp_err_t flight_wifi_start(void)
     if (!esp_netif_create_default_wifi_sta()) return ESP_FAIL;
     wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
     if ((err = esp_wifi_init(&config)) != ESP_OK) return err;
+    wifi_lock = xSemaphoreCreateMutex();
+    if (!wifi_lock) return ESP_ERR_NO_MEM;
     if ((err = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_CONNECTED,
                                           wifi_event, NULL)) != ESP_OK ||
         (err = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
@@ -102,11 +136,8 @@ esp_err_t flight_wifi_start(void)
         (err = esp_wifi_set_mode(WIFI_MODE_STA)) != ESP_OK ||
         (err = esp_wifi_start()) != ESP_OK)
         return err;
-    wifi_lock = xSemaphoreCreateMutex();
-    if (!wifi_lock) return ESP_ERR_NO_MEM;
     if (xTaskCreate(retry_wifi, "wifi_retry", 4096, NULL, 3, &retry_task) != pdPASS) {
-        vSemaphoreDelete(wifi_lock);
-        wifi_lock = NULL;
+        /* Registered handlers still use the lock. No target is enabled. */
         return ESP_ERR_NO_MEM;
     }
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
@@ -114,7 +145,7 @@ esp_err_t flight_wifi_start(void)
     wifi_config_t saved = {0};
     if (esp_wifi_get_config(WIFI_IF_STA, &saved) == ESP_OK && saved.sta.ssid[0]) {
         xSemaphoreTake(wifi_lock, portMAX_DELAY);
-        atomic_store(&configured, true);
+        set_target(&saved);
         connect_station();
         xSemaphoreGive(wifi_lock);
     }
@@ -137,14 +168,15 @@ esp_err_t flight_wifi_connect(const char *ssid, const char *password)
     memcpy(cfg.sta.password, password, password_len);
     cfg.sta.threshold.authmode = password_len ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     xSemaphoreTake(wifi_lock, portMAX_DELAY);
-    atomic_store(&configured, false);
+    ++generation;
+    configured = associated = false;
     atomic_store(&online, false);
     esp_wifi_disconnect();
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
-    atomic_store(&retry_requested, false);
-    atomic_store(&retry_delay_s, 0);
+    retry_requested = false;
+    retry_delay_s = 0;
     if (err == ESP_OK) {
-        atomic_store(&configured, true);
+        set_target(&cfg);
         err = connect_station();
     }
     xSemaphoreGive(wifi_lock);
