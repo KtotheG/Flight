@@ -226,6 +226,12 @@ The host test extracts the production function. Six hundred one-second radar cal
 
 With UTC held at the receipt second, aircraft `a1b2c3` (`seen_pos` 3.25 s, receipt at monotonic 100 ms) is still alert-eligible at monotonic 26850 ms (age 30.00 s) and is not eligible at 26851 ms (age 30.001 s). The 60 s removal boundary is the same one-millisecond step. Snapshot status becomes stale once uptime since receipt exceeds 120 s, including when UTC has only advanced one second. Host data tests passed locally with gcc and cJSON 1.7.19. The scheduler interval and the NVS quota blob are unchanged. The new fields are RAM only.
 
+## Display wake after publication
+
+`fb357a0eb5f8c36cf325c67f833201167876ae39` on `9c53f22`. The UI loop still waits at most 500 ms when nothing happens. A binary semaphore, given after the traffic lock is released, ends that wait when a snapshot is published or a fetch fails. `FLIGHT_FEED_WAIT` and a failed quota commit do not signal. One hundred gives collapse to one wake. The 16-deep command queue is separate: a send also signals, and a non-empty queue is received without sleeping, so commands can outnumber signals. If the semaphore cannot be created, the loop uses the original 500 ms queue wait.
+
+The signal does not preempt weather or photo work already running on the UI task. It is not a measurement of panel latency. The host stand-in passed 500 arrival phases, coalescing, FIFO saturation, and the allocation fallback. The aircraft poll interval is unchanged.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.
