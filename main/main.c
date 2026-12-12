@@ -6,6 +6,7 @@
 #include "esp_timer.h"
 #include "flight_data.h"
 #include "flight_map.h"
+#include "flight_cache.h"
 #include "flight_ui.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -428,15 +429,34 @@ static void refresh_map(const flight_map *map, int64_t monotonic, bool can_downl
     bool retry = false;
     for (unsigned i = 0; i < 2; ++i) {
         char key[64], url[512], path[112];
+        /* Range and location changes clear both sources before refresh. */
+        bool known = image_sources[i][0] != 0;
         image_sources[i][0] = 0;
         if (!flight_map_key(map, i, key, sizeof key) || !flight_map_url(map, i, url, sizeof url))
             continue;
         snprintf(path, sizeof path, "%s/%s", CACHE_DIR, key);
         /* FatFS accepts short filename aliases only unless LFN is enabled. */
         struct stat info;
-        bool exists = stat(path, &info) == 0 && info.st_size > 8;
+        bool png = i == FLIGHT_NIGHT_LIGHTS;
+        /* Avoid reopening unchanged images on every UI poll. */
+        static off_t sizes[2];
+        static time_t modified[2];
+        bool present = stat(path, &info) == 0;
+        if (!present && errno != ENOENT) continue;
+        bool exists = known && present && sizes[i] == info.st_size &&
+                      modified[i] == info.st_mtime;
+        if (!exists && present) {
+            flight_cache_status status = flight_cache_inspect(path, png);
+            if (status == FLIGHT_CACHE_UNREADABLE) continue;
+            exists = status == FLIGHT_CACHE_FRAMED;
+            if (exists) {
+                sizes[i] = info.st_size;
+                modified[i] = info.st_mtime;
+            }
+        }
         if (!exists && can_download && monotonic >= next_map) {
-            exists = flight_https_image(url, path, i == FLIGHT_NIGHT_LIGHTS);
+            exists = flight_https_image(url, path, png);
+            sizes[i] = -1;
             retry |= !exists;
         }
         if (exists) snprintf(image_sources[i], sizeof image_sources[i], "S:%s", path);
@@ -577,7 +597,21 @@ void app_main(void)
         }
     }
     commands = xQueueCreate(16, sizeof(command));
-    lv_display_t *display = bsp_display_start();
+    /* Match the pinned 7B BSP defaults except for the LVGL task stack.
+     * SD-backed JPEG decoding nests FatFS calls inside the draw task. */
+    bsp_display_cfg_t cfg = {
+        .lvgl_port_cfg = ESP_LVGL_PORT_INIT_CONFIG(),
+        .buffer_size = BSP_LCD_DRAW_BUFF_SIZE,
+        .double_buffer = BSP_LCD_DRAW_BUFF_DOUBLE,
+        .flags = {
+#if !CONFIG_BSP_LCD_COLOR_FORMAT_RGB888
+            .buff_dma = true,
+#endif
+            .sw_rotate = true,
+        },
+    };
+    cfg.lvgl_port_cfg.task_stack = 16384;
+    lv_display_t *display = bsp_display_start_with_config(&cfg);
     if (!display || !commands || !bsp_display_lock(1000)) {
         ESP_LOGE("flight", "Display or settings queue unavailable");
         return;
