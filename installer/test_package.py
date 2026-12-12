@@ -36,12 +36,11 @@ class PackageTests(unittest.TestCase):
                 header = bytearray(24)
                 header[0], header[1], header[2], header[3], header[12], header[23] = 233, 1, 2, 95, 18, 1
                 struct.pack_into("<HH", header, 15, 1, 199)
-                segment = b"P\0\0\0" if dest == "bootloader.bin" else bytes.fromhex("3254cdab")
-                checksum = 0xef
-                for byte in segment:
-                    checksum ^= byte
-                image = header + struct.pack("<II", 0x40000000, 4) + segment + bytes(11) + bytes([checksum])
-                path.write_bytes(image + hashlib.sha256(image).digest())
+                if dest == "bootloader.bin":
+                    segment = b"P".ljust(80, b"\0")
+                else:
+                    segment = struct.pack("<I44x32s176x", 0xabcd5432, b"airspace_personal")
+                path.write_bytes(self.image(header, segment))
         (self.build / "config").mkdir()
         (self.build / "config/sdkconfig.json").write_text(json.dumps({
             "IDF_TARGET": "esp32p4", "ESP32P4_REV_MIN_FULL": 1, "ESP32P4_REV_MAX_FULL": 199,
@@ -49,6 +48,34 @@ class PackageTests(unittest.TestCase):
             "ESPTOOLPY_FLASHMODE": "dio", "ESPTOOLPY_FLASHFREQ": "80m",
             "PARTITION_TABLE_FILENAME": "partitions.csv", "ESPTOOLPY_FLASHSIZE": "32MB"}))
         self.write_flash()
+
+    @staticmethod
+    def image(header, segment):
+        checksum = 0xef
+        for byte in segment:
+            checksum ^= byte
+        image = header + struct.pack("<II", 0x40000000, len(segment)) + segment
+        image += bytes((15 - len(image)) % 16) + bytes([checksum])
+        return image + hashlib.sha256(image).digest()
+
+    def test_descriptor_identity_and_extent(self):
+        self.output.write_bytes(b"previous")
+        for offset, length, name in ((0x2000, 76, None), (0x10000, 252, None),
+                                     (0x10000, 256, b"other_project"),
+                                     (0x10000, 256, b"airspace_personal_test")):
+            with self.subTest(offset=offset, length=length, name=name):
+                path = self.build / FILES[offset][0]
+                original = path.read_bytes()
+                segment = bytearray(original[32:32 + length])
+                if name:
+                    struct.pack_into("32s", segment, 48, name)
+                path.write_bytes(self.image(original[:24], segment))
+                try:
+                    with self.assertRaises(ValueError):
+                        package(self.build, self.output)
+                    self.assertEqual(self.output.read_bytes(), b"previous")
+                finally:
+                    path.write_bytes(original)
 
     def test_descriptor_must_belong_to_first_segment(self):
         self.output.write_bytes(b"previous")
