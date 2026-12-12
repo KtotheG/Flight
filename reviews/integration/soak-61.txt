@@ -1,0 +1,82 @@
+Synthetic HOST only, combined a4573feb07be825409b495fbe6564ffcdb4d060a. SDL dummy 1024x600, synthetic aircraft and rain, deterministic LVGL ticks, real wall-clock pacing. Worst includes render and four timer pumps, no provider or panel latency.
+Radar RainViewer.com | Radar 23:59 UTC | STALE | Blank may mean no coverage visible=1 x=16..585 y=86..107; inspector source Simulator   |   oldest position 5 s
+2 positions
+Synthetic data visible=1 x=34..385 y=436..483; card x=16..403 y=112..527
+frames=1 elapsed_ms=65 worst_render_pump_ms=65
+frames=61 elapsed_ms=300028 worst_render_pump_ms=98
+frames=121 elapsed_ms=600020 worst_render_pump_ms=98
+frames=181 elapsed_ms=900034 worst_render_pump_ms=98
+frames=241 elapsed_ms=1200016 worst_render_pump_ms=98
+frames=301 elapsed_ms=1500022 worst_render_pump_ms=98
+frames=361 elapsed_ms=1800026 worst_render_pump_ms=98
+frames=421 elapsed_ms=2100016 worst_render_pump_ms=98
+frames=481 elapsed_ms=2400030 worst_render_pump_ms=98
+frames=541 elapsed_ms=2700035 worst_render_pump_ms=98
+frames=601 elapsed_ms=3000031 worst_render_pump_ms=98
+frames=661 elapsed_ms=3300032 worst_render_pump_ms=98
+frames=721 elapsed_ms=3600012 worst_render_pump_ms=98
+frames=781 elapsed_ms=3900017 worst_render_pump_ms=98
+frames=841 elapsed_ms=4200026 worst_render_pump_ms=98
+frames=901 elapsed_ms=4500021 worst_render_pump_ms=98
+frames=961 elapsed_ms=4800019 worst_render_pump_ms=98
+frames=1021 elapsed_ms=5100018 worst_render_pump_ms=98
+frames=1081 elapsed_ms=5400021 worst_render_pump_ms=98
+frames=1141 elapsed_ms=5700022 worst_render_pump_ms=98
+frames=1200 elapsed_ms=5995025 worst_render_pump_ms=98
+SDL pointer workflow passed: range, mode, theme, track details, scroll, expiry, switch, close, five weather tabs, report scrolling, full-screen map, controls toggle, ICAO keyboard, relocation confirmation/cancel, offline view, and ring colors
+Probe diff relative to combined host_tests/ui/simulator.c
+--- simulator.c
++++ soak61.c
+@@ -467,6 +467,9 @@
+     click(512 - west_25, 300);
+     expect(sim, FLIGHT_UI_TRACK, 0, "bcdef0", events_before + 2);
+     expect_detail(root, sim->view.detail);
++    click(800, 570);
++    sim->view.rain = &rain;
++    sim->view.rain_status = "RainViewer.com | Radar 23:59 UTC | STALE | Blank may mean no coverage";
+     sim->tracks[1].east = 0.8f;
+     flight_ui_render(sim->ui, &sim->view);
+     pump();
+@@ -478,6 +481,39 @@
+         fputs("Selection highlight did not follow ring color\n", stderr);
+         exit(EXIT_FAILURE);
+     }
++    lv_obj_t *banner = lv_obj_get_child(root,8);
++    lv_obj_t *source = lv_obj_get_child(card,3);
++    lv_area_t a,b,c;
++    lv_obj_get_coords(banner, &a);
++    lv_obj_get_coords(source, &b);
++    lv_obj_get_coords(card, &c);
++    printf("Radar %s visible=%d x=%d..%d y=%d..%d; inspector source %s visible=%d x=%d..%d y=%d..%d; card x=%d..%d y=%d..%d\n",lv_label_get_text(banner), lv_obj_is_visible(banner),a.x1,a.x2,a.y1,a.y2,lv_label_get_text(source),lv_obj_is_visible(source),b.x1,b.x2,b.y1,b.y2,c.x1,c.x2,c.y1,c.y2);
++    if (!lv_obj_is_visible(banner) || !lv_obj_is_visible(source) || a.y2 >= c.y1 || b.y1 <= a.y2) exit(EXIT_FAILURE);
++    const Uint64 start_ms = SDL_GetTicks64();
++    unsigned worst = 0;
++    for (unsigned frame = 0; frame < 1200; ++frame) {
++        const Uint64 due = start_ms + 5000ull * frame;
++        while (SDL_GetTicks64() < due) { SDL_Delay(12); test_tick += 12; lv_timer_handler(); }
++        sim->tracks[1].east = frame % 2 ? 0.8f : -0.8f;
++        sim->view.rain_status = frame % 3 ?
++            "RainViewer.com | Radar 23:59 UTC | STALE | Blank may mean no coverage" :
++            "RainViewer.com | Radar 00:00 UTC | Blank may mean no coverage";
++        const Uint64 t = SDL_GetTicks64();
++        flight_ui_render(sim->ui, &sim->view);
++        pump();
++        unsigned elapsed = SDL_GetTicks64() - t;
++        if (elapsed > worst) worst = elapsed;
++        lv_obj_get_coords(banner, &a);
++        lv_obj_get_coords(card, &c);
++        if (!lv_obj_is_visible(banner) || !lv_obj_is_visible(source) || a.y2 >= c.y1 ||
++            lv_obj_get_x(card) != (frame % 2 ? 16 : 620) ||
++            strcmp(lv_label_get_text(banner), sim->view.rain_status)) exit(EXIT_FAILURE);
++        if (frame % 60 == 0 || frame == 1199) {
++            printf("frames=%u elapsed_ms=%llu worst_render_pump_ms=%u\n", frame+1,
++                   (unsigned long long)(SDL_GetTicks64()-start_ms), worst);
++            fflush(stdout);
++        }
++    }
+     /* East/west jitter should not move Close out from under the finger when
+      * the selected marker is clear of both possible card locations. */
+     const float positions[] = {0.17f, 0.19f, -0.19f, -0.17f, 0.19f};
+set -e
+cc -std=gnu11 -Wall -Wextra -Werror -DLV_CONF_INCLUDE_SIMPLE -DLV_KCONFIG_IGNORE -DLV_LVGL_H_INCLUDE_SIMPLE -Icomponents/flight_ui/include -Icomponents/flight_data/include -I/workspace/flight-tools/sdl/include/SDL2 -isystem /workspace/flight-tools/lvgl -isystem host_tests/ui -isystem ../detail-ui/lvgl ../soak61.c components/flight_ui/flight_ui.c components/flight_data/flight_map.c -Wl,-rpath,/workspace/flight-tools/sdl/lib ../detail-ui/lvgl/lib/liblvgl.a /workspace/flight-tools/sdl/lib/libSDL2.so -lm -o ../soak61
+SDL_VIDEODRIVER=dummy ../soak61 --test
