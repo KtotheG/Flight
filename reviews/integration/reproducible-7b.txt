@@ -1,0 +1,78 @@
+PR #26 80403297bbd93b5ee8f624769d9e2cf1a4c6e28b. Two independent output directories per profile.
+Source 1f39d97 plus PR sdkconfig.defaults, IDF 5.4.5, shared cached dependency sources.
+Repackaged each fresh build using the PR installer. Identical to baseline packager output. Opposite release names rejected on all four.
+early bootloader.bin b5eb73bc431d8b1dc95ed8988212e00e49efd21d7903a9f6509eb085f2c6ee47
+early partition-table.bin d55f770ce72c56f7766b761b56fd8783349e9620de179646fc9d1cdf8f5e7280
+early airspace_personal.bin e365a7ff0913b91e89ce50c53a6d8eaad4dacd7340fc3387463d5132be7fc943
+early SHA256SUMS de7da17af4061d64a7485aa68ae6f43870ae2a8474728e82d3ec7b7cabdc934e
+early README.md e63cf925681d06ea1278f397da0f0989bb3baa34b980c574f15697dd66c81a9e
+early ZIP MATCH 4e8b2ea9602c0f8da10cf074a870a5bdca708253f5a676bf92c60772fa477492
+rev3 bootloader.bin 2da756df08d9a6cc95a519e2a5b896722e9e91627c968730c31fa7a6006622d5
+rev3 partition-table.bin d55f770ce72c56f7766b761b56fd8783349e9620de179646fc9d1cdf8f5e7280
+rev3 airspace_personal.bin 4c36eb2b6b2000dfccf06122bd608669053c5e24cc1f1756746333c07a9c34af
+rev3 SHA256SUMS 5493165049f39b045f9dded81e5a3a8325a39aa6f4932e7635086cdbb4ea8660
+rev3 README.md 4b32aa93fe326708641be19eebf38884103b390e562be4085de7705320b0c7d2
+rev3 ZIP MATCH 415e575697928e6964f7ff7dbd532243f3bfe5eedf5cdb2e817bf9a1d7c67b2a
+a54
+Building rev3
+Sat Dec 12 16:36:19 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+4c36eb2b6b2000dfccf06122bd608669053c5e24cc1f1756746333c07a9c34af  out/airspace_personal.bin
+415e575697928e6964f7ff7dbd532243f3bfe5eedf5cdb2e817bf9a1d7c67b2a  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 16:39:58 UTC 2026
+Building early
+Sat Dec 12 16:39:58 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+e365a7ff0913b91e89ce50c53a6d8eaad4dacd7340fc3387463d5132be7fc943  out/airspace_personal.bin
+4e8b2ea9602c0f8da10cf074a870a5bdca708253f5a676bf92c60772fa477492  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed
+early passed
+Sat Dec 12 16:43:24 UTC 2026
+../a54/mounted-early.log:4
+../a54/mounted-rev3.log:4
+b54
+Building rev3
+Sat Dec 12 16:43:26 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 300
+4c36eb2b6b2000dfccf06122bd608669053c5e24cc1f1756746333c07a9c34af  out/airspace_personal.bin
+415e575697928e6964f7ff7dbd532243f3bfe5eedf5cdb2e817bf9a1d7c67b2a  ../combined-rev3.zip
+rev3 empty pass
+rev3 saved pass
+rev3 corrupt pass
+rev3 legacy-ui pass
+rev3 saved-ui pass
+rev3 invalid-ui pass
+rev3 mounted passed
+rev3 passed
+Sat Dec 12 16:46:53 UTC 2026
+Building early
+Sat Dec 12 16:46:53 UTC 2026
+#define CONFIG_ESP32P4_REV_MIN_FULL 1
+e365a7ff0913b91e89ce50c53a6d8eaad4dacd7340fc3387463d5132be7fc943  out/airspace_personal.bin
+4e8b2ea9602c0f8da10cf074a870a5bdca708253f5a676bf92c60772fa477492  ../combined-early.zip
+early empty pass
+early saved pass
+early corrupt pass
+early legacy-ui pass
+early saved-ui pass
+early invalid-ui pass
+early mounted passed
+early passed
+Sat Dec 12 16:50:18 UTC 2026
+../b54/mounted-early.log:4
+../b54/mounted-rev3.log:4
+Same-toolchain local evidence only. No physical or downloaded CI artifact acceptance.
