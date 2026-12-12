@@ -157,10 +157,10 @@ or physical acceptance. No changes to workflows or integration.
 ### Updated conflict resolution after #10 incorporated 128f534
 
 [Source resolution candidate](aircraft-resolution.diff), SHA256
-79698d18eabb33c93be49e9edc0fe340b9057a0c7f6fd6a81cd62ec8488f2650,
+7286e109f948cc9ef8b071e3996c203017c8f162477fb7a38590189ec821015c,
 supersedes the earlier four-file candidate at 042b3f5. Use only for #12
 08f6cfffdf45110bd056c05ef08d4a91821a8d1b and #10
-34e2c5bf6e42e9970b56de9c4c126f8b54b8b4d9. Recheck actual landing files.
+f1b60d27242a64342841659a5b3bf834602f9573. Recheck actual landing files.
 Start with the automatic combination and the following four conflicted files
 initially taken from #12.
 
@@ -169,7 +169,7 @@ initially taken from #12.
 
 The header stays at #12. The patch reconciles the other three. It applied
 to an isolated export and the data, aircraft, ICAO and cache tests passed.
-The resolved main.c, components and host data sources match the 11:44
+The resolved main.c, components and host data sources match the 12:47
 preview. Require fresh CI and review on the actual integration candidate.
 
 ### 08:40 UTC · Radar view and aircraft refresh
@@ -261,3 +261,24 @@ weather or imagery work. No panel latency or live cadence claim.
 #11 lost-IP source, #24 installer and #25 reproducible defaults. Local core,
 data, phone, lost-IP callback, 17 installer tests, LVGL SDL, two P4 builds
 and all 20 emulated boots passed. No physical or new clean repeat-build claim.
+
+### 12:47 UTC · Foreground weather requests
+
+#10 f1b60d27242a64342841659a5b3bf834602f9573 includes independently
+reviewed bcd8ffcac8d9b27fbb3cc7dd5cc9218e0029cfbc. All eight checks passed
+including [firmware](https://github.com/KtotheG/Flight/actions/runs/48975170654)
+and [network](https://github.com/KtotheG/Flight/actions/runs/48975170668).
+
+Run host_tests/data/run_tests.sh with CJSON_DIR pointing at cJSON 1.7.19.
+The production scheduler and parsers with mock HTTPS made two startup
+requests before the fix and one afterward when the area response already
+supplied a current METAR for the selected station. The 300 s refresh,
+station change, stale report, 429 minimum and 503 delta deadline tests
+passed. AWC area, station and forecast requests share a cooldown measured
+from completion. No measured live latency improvement is inferred.
+
+[Combined preview](awc-boots.txt) used the refreshed four-file resolution
+with #12, #11 lost-IP source, #24 installer and #25 reproducible defaults.
+Local core, aircraft, cache, phone, simulated lost-IP callback, 17 installer
+tests, SDL pointer workflow and 20 emulated boots passed across the two P4
+builds. Physical and clean repeat-build results remain separate.

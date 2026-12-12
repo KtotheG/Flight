@@ -36,7 +36,7 @@ index 517a290..6982c7f 100644
      assert(!flight_map_url(&map, FLIGHT_AERIAL, day_url, sizeof day_url));
      assert(flight_map_project(&map, 0, -179.99, &x, &y) && x > 0 && x < 0.1f);
 diff --git a/main/main.c b/main/main.c
-index 8367a06..ed07562 100644
+index 8367a06..e4047e3 100644
 --- a/main/main.c
 +++ b/main/main.c
 @@ -5,11 +5,13 @@
@@ -143,7 +143,7 @@ index 8367a06..ed07562 100644
          }
          if (home.needs_reload) core_loc_reload(&home);
          snprintf(notice, sizeof notice, "Home: %s", core_fix_result_name(result));
-@@ -289,26 +319,139 @@ static void handle_command(const command *cmd)
+@@ -289,31 +319,160 @@ static void handle_command(const command *cmd)
      }
  }
  
@@ -196,7 +196,8 @@ index 8367a06..ed07562 100644
 +    if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
 +        traffic_quota = *blob;
 +        xSemaphoreGive(traffic_lock);
-+    }
+     }
+-    free(body);
 +    return true;
 +}
 +
@@ -296,12 +297,71 @@ index 8367a06..ed07562 100644
 +    case FLIGHT_EMERGENCY_DOWNED: return "downed";
 +    case FLIGHT_EMERGENCY_RESERVED: return "reserved";
 +    default: return NULL;
-     }
--    free(body);
++    }
++}
++
++static int64_t awc_backoff, awc_nearest_until;
++
++static int awc_request(const char *url, char **body, size_t *length)
++{
++    flight_http_result info = {.retry_after_s = -1};
++    int status = flight_https_exchange(url, NULL, 7000, body, length, &info);
++    if (status == 429 || (status == 503 && info.retry_after_s > 0)) {
++        int delay = info.retry_after_s;
++        if (status == 429 && delay < 900) delay = 900;
++        /* All three AWC endpoints share this deadline. Round completion
++           upward so integer-second scheduling never shortens Retry-After. */
++        awc_backoff = (esp_timer_get_time() + 999999) / 1000000 + delay;
++    }
++    return status;
  }
  
  static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
-@@ -427,7 +570,12 @@ static void refresh_weather(int64_t monotonic, int64_t now)
+ {
+-    if (monotonic < next_nearest) return;
++    if (monotonic < next_nearest || monotonic < awc_backoff) return;
+     next_nearest = monotonic + 900;
+     double width = fmin(8.0, 1.25 / cos(saved.lat * 0.017453292519943295));
+     char url[170];
+@@ -323,10 +482,12 @@ static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
+              fmin(90.0, saved.lat + 1.25), fmin(180.0, saved.lon + width));
+     char *body;
+     size_t length;
+-    int status = flight_https_text(url, NULL, &body, &length);
++    int status = awc_request(url, &body, &length);
+     if (status == 200 && flight_weather_nearest(body, length, saved.lat, saved.lon, now, nearest)) {
+-        if (!station[0] || strcmp(station, nearest) == 0)
+-            flight_weather_parse(&reports[0], FLIGHT_METAR, nearest, body, length, now);
++        if ((!station[0] || strcmp(station, nearest) == 0) &&
++            flight_weather_parse(&reports[FLIGHT_METAR], FLIGHT_METAR, nearest, body, length, now)
++                == FLIGHT_PARSE_OK)
++            awc_nearest_until = monotonic + WX_INTERVAL;
+     } else if (status == 200 || status == 204) {
+         nearest[0] = 0;
+     }
+@@ -336,14 +497,19 @@ static void refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
+ static void refresh_awc(flight_report_type index, const char *active_station,
+                         int64_t monotonic, int64_t now)
+ {
++    if (monotonic < awc_backoff) return;
++    /* The area response already contains the selected METAR. Only reuse it
++       while current, for that station, and never in place of a TAF. */
++    if (index == FLIGHT_METAR && monotonic < awc_nearest_until &&
++        flight_weather_status(&reports[index], active_station, index, now) == FLIGHT_CURRENT)
++        return;
+     next_weather[index] = monotonic + WX_INTERVAL;
+     char url[96];
+     snprintf(url, sizeof url, "https://aviationweather.gov/api/data/%s?ids=%s&format=json",
+              index == 0 ? "metar" : "taf", active_station);
+     char *body;
+     size_t length;
+-    int status = flight_https_text(url, NULL, &body, &length);
+-    if (status == 429) next_weather[index] = monotonic + 900;
++    int status = awc_request(url, &body, &length);
+     if (status == 204) {
+         flight_weather_parse(&reports[index], index, active_station, "[]", 2, now);
+     } else if (status != 200 ||
+@@ -427,7 +593,12 @@ static void refresh_weather(int64_t monotonic, int64_t now)
  
  static void refresh_map(const flight_map *map, int64_t monotonic, bool can_download)
  {
@@ -315,7 +375,7 @@ index 8367a06..ed07562 100644
      bool retry = false;
      for (unsigned i = 0; i < 2; ++i) {
          char key[64], url[512], path[112];
-@@ -470,7 +618,11 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
+@@ -470,7 +641,11 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
  {
      static flight_ui_track tracks[FLIGHT_UI_TRACKS];
      static char weather[FLIGHT_REPORT_CAPACITY + 240];
@@ -328,7 +388,7 @@ index 8367a06..ed07562 100644
      char status[100];
      bool online = flight_wifi_online();
      if (map)
-@@ -483,16 +635,37 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
+@@ -483,16 +658,37 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
               notice[0] ? " | " : "", notice);
  
      unsigned count = 0;
@@ -376,7 +436,7 @@ index 8367a06..ed07562 100644
              float east, north;
              if (!flight_map_project(map, a->latitude, a->longitude, &east, &north)) continue;
              tracks[count++] = (flight_ui_track){a->hex, a->callsign[0] ? a->callsign : a->hex, east, north};
-@@ -505,6 +678,13 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
+@@ -505,6 +701,13 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
                      snprintf(aircraft_status + used, sizeof aircraft_status - used,
                               "\n%s | %s", tracks[count - 1].label,
                               a->on_ground ? "On ground" : "Altitude unavailable");
@@ -390,7 +450,7 @@ index 8367a06..ed07562 100644
              }
          }
      } else {
-@@ -540,7 +720,7 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
+@@ -540,7 +743,7 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
      }
      core_solar_result_t solar;
      bool timed = core_solar_for_home(&home, now, &solar);
@@ -399,7 +459,7 @@ index 8367a06..ed07562 100644
      const char *lights = timed && photo_source && image_sources[1][0] ? image_sources[1] : NULL;
      flight_ui_view view = {
          .status = status, .location = location, .traffic = aircraft_status, .weather = weather,
-@@ -602,12 +782,24 @@ void app_main(void)
+@@ -602,12 +805,24 @@ void app_main(void)
                  for (size_t i = 0; i < sizeof supported / sizeof supported[0]; ++i)
                      if (saved_range == supported[i]) range_tenths_nm = saved_range;
              }
@@ -424,7 +484,7 @@ index 8367a06..ed07562 100644
      /* Match the pinned 7B BSP defaults except for the LVGL task stack.
       * SD-backed JPEG decoding nests FatFS calls inside the draw task. */
      bsp_display_cfg_t cfg = {
-@@ -643,12 +835,16 @@ void app_main(void)
+@@ -643,12 +858,16 @@ void app_main(void)
               range_tenths_nm / 10.0, photo ? "photo" : "radar", theme, ring_color);
      if (xTaskCreate(start_wifi, "flight_wifi", 6144, NULL, 4, NULL) != pdPASS)
          ESP_LOGW("flight", "Could not start Wi-Fi task");
@@ -442,7 +502,7 @@ index 8367a06..ed07562 100644
              handle_command(&cmd);
          uint32_t generation = 0;
          flight_map map;
-@@ -668,12 +864,21 @@ void app_main(void)
+@@ -668,12 +887,21 @@ void app_main(void)
              last_range = range_tenths_nm;
          }
          draw(located ? &map : NULL, generation, now);
