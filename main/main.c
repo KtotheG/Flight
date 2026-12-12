@@ -13,6 +13,7 @@
 #include "flight_data.h"
 #include "flight_feed.h"
 #include "flight_map.h"
+#include "rain_layer.h"
 #include "flight_cache.h"
 #include "flight_ui.h"
 #include "freertos/FreeRTOS.h"
@@ -320,6 +321,12 @@ static struct {
 } frame;
 static int64_t received_ms, published_ms;
 static unsigned published_sequence, trial_request;
+static bool rain_drawn, rain_flushed;
+static void rain_draw_complete(lv_event_t *e)
+{
+    (void)e;
+    rain_drawn = true;
+}
 
 static int64_t utc_ms(void)
 {
@@ -336,6 +343,10 @@ static void marker_drawn(lv_event_t *e)
 
 static void frame_flushed(lv_event_t *e)
 {
+    if (rain_drawn && !rain_flushed && lv_display_flush_is_last(lv_event_get_target(e))) {
+        ESP_LOGI("trial", "RAIN_FLUSH");
+        rain_flushed = true;
+    }
     if (!frame.drawn || frame.flushed || !frame.sequence ||
         !lv_display_flush_is_last(lv_event_get_target(e))) return;
     frame.flushed = true;
@@ -750,8 +761,16 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
     if (bsp_display_lock(100)) {
         flight_ui_restore(ui, range_tenths_nm, photo, theme);
         flight_ui_set_ring_color(ui, ring_color);
+        rain_layer_update(&view, flight_ui_rain_enabled(ui), map, generation, now, online && now >= CORE_SOLAR_MIN_SYNCED_UTC);
         flight_ui_render(ui, &view);
 #ifdef FLIGHT_FRAME_TRIAL
+        static bool observing_rain;
+        if (view.rain && !observing_rain) {
+            lv_obj_t *layer = flight_ui_trial_rain(ui);
+            lv_obj_add_event_cb(layer, rain_draw_complete, LV_EVENT_DRAW_MAIN_END, NULL);
+            observing_rain = true;
+            lv_obj_invalidate(layer);
+        }
         if (sequence != frame.sequence && count && shown.count &&
             strcmp(tracks[0].id, shown.aircraft[0].hex) == 0) {
             lv_obj_t *marker = flight_ui_trial_marker(ui, 0);

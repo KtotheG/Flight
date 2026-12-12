@@ -130,6 +130,20 @@ static esp_err_t on_http_event(esp_http_client_event_t *event)
     return ESP_OK;
 }
 
+#ifdef FLIGHT_FRAME_TRIAL
+/* Only the trial traffic_task requests these URLs. Never retain credentials,
+ * callbacks into a finished stack frame, or clients across a query change. */
+static esp_http_client_handle_t idle;
+static char idle_url[192];
+static int64_t idle_since;
+static bool reusable_query(const char *url, const char *payload)
+{
+    return !payload && strlen(url) < sizeof idle_url &&
+           (strstr(url, "https://opendata.adsb.fi/") == url ||
+            strstr(url, "https://api.adsb.lol/") == url);
+}
+#endif
+
 static esp_http_client_handle_t open_client(const char *url, const char *payload, int timeout_ms,
                                            int *status, bool *timed_out, flight_http_headers *headers)
 {
@@ -142,7 +156,20 @@ static esp_http_client_handle_t open_client(const char *url, const char *payload
         .user_agent = "AirspacePersonal/0.4",
         .event_handler = on_http_event, .user_data = headers
     };
-    esp_http_client_handle_t client = esp_http_client_init(&config);
+    esp_http_client_handle_t client = NULL;
+#ifdef FLIGHT_FRAME_TRIAL
+    bool aircraft = reusable_query(url, payload);
+    if (aircraft && idle) {
+        if (!strcmp(idle_url, url) && esp_timer_get_time() - idle_since < 6000000 &&
+            esp_http_client_set_user_data(idle, headers) == ESP_OK)
+            client = idle;
+        else
+            esp_http_client_cleanup(idle);
+        idle = NULL;
+    }
+    if (aircraft) ESP_LOGI("trial", "OPEN reused=%d", client != NULL);
+#endif
+    if (!client) client = esp_http_client_init(&config);
     esp_err_t err;
     if (!client) return NULL;
     size_t size = payload ? strlen(payload) : 0;
@@ -151,11 +178,6 @@ static esp_http_client_handle_t open_client(const char *url, const char *payload
         esp_http_client_set_header(client, "Content-Type", "application/json");
         esp_http_client_set_header(client, "Accept", "application/json, text/event-stream");
     }
-#ifdef FLIGHT_FRAME_TRIAL
-    bool aircraft = strstr(url, "https://opendata.adsb.fi/") == url ||
-                    strstr(url, "https://api.adsb.lol/") == url;
-    if (aircraft) ESP_LOGI("trial", "OPEN");
-#endif
     err = esp_http_client_open(client, size);
 #ifdef FLIGHT_FRAME_TRIAL
     if (aircraft && err == ESP_OK) ESP_LOGI("trial", "CONNECTED");
@@ -207,7 +229,18 @@ int flight_https_exchange(const char *url, const char *payload, int timeout_ms,
         }
         if (!*out) status = 0;
     }
-    esp_http_client_cleanup(client);
+#ifdef FLIGHT_FRAME_TRIAL
+    if (status == 200 && reusable_query(url, payload) &&
+        esp_http_client_is_persistent_connection(client) &&
+        esp_http_client_set_user_data(client, NULL) == ESP_OK) {
+        strcpy(idle_url, url);
+        idle_since = esp_timer_get_time();
+        idle = client;
+    } else
+#endif
+    {
+        esp_http_client_cleanup(client);
+    }
     info->status = status;
     return status;
 }

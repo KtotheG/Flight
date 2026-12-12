@@ -161,7 +161,7 @@ static void test(simulation *sim)
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
     expect_controls(root, false);
     lv_obj_t *map = lv_obj_get_child(root, 0);
-    lv_obj_t *outer_ring = lv_obj_get_child(map, 5);
+    lv_obj_t *outer_ring = lv_obj_get_child(map, 6);
     lv_obj_t *west_marker = lv_obj_get_child(map, -1);
     lv_area_t ring_before, ring_after, marker_before, marker_after;
     lv_obj_get_coords(outer_ring, &ring_before);
@@ -171,6 +171,27 @@ static void test(simulation *sim)
     if (range_25_capture) capture(range_25_capture);
     click(950, 570);
     expect_controls(root, true);
+    static uint32_t pixels[1024 * 600];
+    static const lv_image_dsc_t rain = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+                   .w = 1024, .h = 600, .stride = 4096},
+        .data = (const uint8_t *)pixels, .data_size = sizeof pixels
+    };
+    pixels[260 * 1024 + 200] = 0xff0055ff;
+    sim->view.rain = &rain;
+    sim->view.rain_status = "Fixture precipitation";
+    click(800, 570);
+    flight_ui_render(sim->ui, &sim->view);
+    lv_obj_t *rain_layer = lv_obj_get_child(map, 3);
+    if (!flight_ui_rain_enabled(sim->ui) || lv_image_get_src(rain_layer) != &rain ||
+        lv_obj_has_flag(rain_layer, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+    click(800, 570);
+    if (lv_obj_get_style_image_opa(rain_layer, 0) != 191) exit(EXIT_FAILURE);
+    click(800, 570);
+    if (flight_ui_rain_enabled(sim->ui) || !lv_obj_has_flag(rain_layer, LV_OBJ_FLAG_HIDDEN))
+        exit(EXIT_FAILURE);
+    sim->view.rain = NULL;
+    sim->view.rain_status = NULL;
     click(85, 570);
     expect(sim, FLIGHT_UI_RANGE, 300, "", 1);
     lv_obj_get_coords(outer_ring, &ring_after);
@@ -330,7 +351,7 @@ static void test(simulation *sim)
         expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", 12);
         expect_controls(root, true);
     }
-    for (int i = 3; i <= 5; ++i) {
+    for (int i = 4; i <= 6; ++i) {
         if (lv_obj_has_flag(lv_obj_get_child(map, i), LV_OBJ_FLAG_HIDDEN)) {
             fputs("Range rings must remain visible with the satellite imagery\n", stderr);
             exit(EXIT_FAILURE);

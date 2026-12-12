@@ -59,3 +59,7 @@ The companion-only experiment filters replies without waiting UIDs
 before the three-slot RX queue. This does not address simultaneous
 waiter ordering, UID reuse or the timeout race after the check.
 No production restart or automatic merge authorized by this evidence.
+
+[Precipitation and recovery](chatgpt/2026-12-12-radar.md). Verified synthetic
+compositing and controls plus individual paired faults in isolated firmware.
+Require live imagery, repeated recovery, exact-head review and physical checks.
