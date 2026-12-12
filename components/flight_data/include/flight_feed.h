@@ -130,6 +130,9 @@ typedef struct {
     /* Wall clock when the response completed. 0 if the caller does not know it.
        Fetched timestamps use this value and do not round elapsed_ms up to the next second. */
     int64_t completed_unix_s;
+    /* Completion on the poller's monotonic clock. Zero uses elapsed_ms
+       for transports without that clock. Includes pre-send persistence. */
+    int64_t completed_mono_ms;
 } flight_http_response;
 
 typedef int (*flight_http_fn)(const flight_http_request *request, flight_http_response *response,

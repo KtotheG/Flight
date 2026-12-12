@@ -414,7 +414,11 @@ flight_feed_class flight_feed_observe(flight_feed *feed, const flight_feed_plan 
         if (feed->failures[provider] < 1000) feed->failures[provider]++;
         delay = class == FLIGHT_FEED_HTTP_429 ? retry_after_ms(response->retry_after_s)
                                              : failure_backoff_ms(feed, feed->failures[provider]);
-        /* mono_ms is completion time. A slow 429 must not spend its own Retry-After. */
+        if (response->status == 503 && response->retry_after_s >= 0) {
+            int64_t minimum = retry_after_ms(response->retry_after_s);
+            if (delay < minimum) delay = minimum;
+        }
+        /* mono_ms is completion time, even for slow 429 and 503 responses. */
         feed->not_before_ms[provider] = mono_ms + delay;
         if (response->device_now_s >= FLIGHT_FEED_MIN_TRUSTED_UTC) {
             int64_t delay_s = (delay + 999) / 1000;
@@ -504,6 +508,10 @@ flight_feed_class flight_feed_poll_committed(flight_feed *feed, int64_t mono_ms,
     {
         int64_t elapsed = response.elapsed_ms > 0 ? response.elapsed_ms : 0;
         int64_t finished_ms = mono_ms + elapsed;
+        /* A quota commit can block between planning and transport start.
+           Never subtract that interval from a provider cooldown. */
+        if (response.completed_mono_ms > finished_ms)
+            finished_ms = response.completed_mono_ms;
         /* Completion UTC is the clock sample after the response, not elapsed rounded up.
            Rounding a 100 ms request up to 1 s stamps fetched_at in the future and the
            UI treats the snapshot as stale in the same second. */

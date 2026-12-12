@@ -37,6 +37,7 @@ typedef struct {
     bool timed_out;
     int64_t elapsed_ms;
     int64_t completed_unix_s;
+    int64_t completed_mono_ms;
     const char *body;
 } split_http;
 
@@ -61,6 +62,7 @@ static int split_get(const flight_http_request *request, flight_http_response *r
     }
     response->elapsed_ms = http->elapsed_ms;
     response->completed_unix_s = http->completed_unix_s;
+    response->completed_mono_ms = http->completed_mono_ms;
     assert(request->timeout_ms == FLIGHT_FEED_HTTP_TIMEOUT_MS);
     return 0;
 }
@@ -657,6 +659,46 @@ static void test_metered_reserve_and_commit_faults(void)
     assert(http.calls == 0);
 }
 
+static void test_provider_retry_deadlines(void)
+{
+    flight_feed feed;
+    flight_feed_plan plan;
+    durable_store store = {0};
+    flight_feed_quota saved = {
+        .magic = FLIGHT_FEED_QUOTA_MAGIC, .version = FLIGHT_FEED_QUOTA_VERSION,
+        .quota_day = (int32_t)(DEVICE_NOW / 86400),
+        .cooldown_until_s = {DEVICE_NOW + 300, 0}
+    };
+    /* 250 ms to reserve the fallback request, then a 100 ms exchange. */
+    split_http http = {.lol_status = 429, .retry_after_s = 60, .elapsed_ms = 100,
+                       .completed_unix_s = DEVICE_NOW, .completed_mono_ms = 350};
+    flight_feed_init(&feed);
+    assert(flight_feed_import_quota(&feed, &saved, DEVICE_NOW, 0) == FLIGHT_FEED_QUOTA_APPLIED);
+    assert(flight_feed_poll_committed(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http,
+                                      durable_commit, &store, &plan, NULL) == FLIGHT_FEED_HTTP_429);
+    assert(http.lol_calls == 1 && store.commits == 2);
+    assert(flight_feed_not_before_ms(&feed, FLIGHT_PROV_ADSB_LOL) == 60350);
+    flight_feed_begin(&feed, 60349, DEVICE_NOW + 60, HOME_LAT, HOME_LON, 25, &plan);
+    assert(plan.action == FLIGHT_FEED_PLAN_WAIT);
+    flight_feed_begin(&feed, 60350, DEVICE_NOW + 60, HOME_LAT, HOME_LON, 25, &plan);
+    assert(plan.action == FLIGHT_FEED_PLAN_FETCH && plan.provider == FLIGHT_PROV_ADSB_LOL);
+
+    /* A 503 delay floors local backoff even when jitter is enabled. */
+    flight_feed_init(&feed);
+    flight_feed_seed(&feed, 1);
+    http = (split_http){.fi_status = 503, .retry_after_s = 60, .elapsed_ms = 100,
+                        .completed_unix_s = DEVICE_NOW};
+    assert(flight_feed_poll_committed(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http,
+                                      durable_commit, &store, &plan, NULL) == FLIGHT_FEED_HTTP_5XX);
+    assert(flight_feed_not_before_ms(&feed, FLIGHT_PROV_ADSB_FI) == 60100);
+    assert(store.saved.cooldown_until_s[FLIGHT_PROV_ADSB_FI] == DEVICE_NOW + 60);
+    flight_feed_init(&feed);
+    http.retry_after_s = 1;
+    assert(flight_feed_poll(&feed, 0, DEVICE_NOW, HOME_LAT, HOME_LON, 25, split_get, &http,
+                            &plan, NULL) == FLIGHT_FEED_HTTP_5XX);
+    assert(flight_feed_not_before_ms(&feed, FLIGHT_PROV_ADSB_FI) == 8100);
+}
+
 static void test_tenths_selection_uses_whole_nm_query(void)
 {
     flight_feed feed;
@@ -713,6 +755,7 @@ int main(void)
     test_response_retry_after_and_v1_blob();
     test_same_second_fetch_is_current();
     test_metered_reserve_and_commit_faults();
+    test_provider_retry_deadlines();
     test_tenths_selection_uses_whole_nm_query();
     test_empty_sky_is_success();
     puts("Aircraft pipeline cadence, staleness, nearest-first, quota and squawk tests passed");

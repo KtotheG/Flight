@@ -314,7 +314,9 @@ static int device_http(const flight_http_request *request, flight_http_response 
     response->body = body;
     response->length = length;
     response->owns_body = body != NULL;
-    response->elapsed_ms = (esp_timer_get_time() - started) / 1000;
+    int64_t completed = esp_timer_get_time();
+    response->completed_mono_ms = completed / 1000;
+    response->elapsed_ms = (completed - started) / 1000;
     if (response->elapsed_ms < 0) response->elapsed_ms = 0;
     response->completed_unix_s = time(NULL);
     return 0;
