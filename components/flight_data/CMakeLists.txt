@@ -1,2 +1,2 @@
-idf_component_register(SRCS "flight_data.c" "flight_map.c" "flight_feed.c" "flight_http_headers.c"
+idf_component_register(SRCS "flight_data.c" "flight_map.c" "flight_feed.c" "flight_http_headers.c" "flight_cache.c"
                        INCLUDE_DIRS "include" PRIV_REQUIRES json)

@@ -202,6 +202,14 @@ A provider clock that steps backward and then advances while staying behind the 
 
 `f701e0e` changed only the evidence note. No workflow run is recorded for that SHA. This branch also conflicts with `codex/integration` in the workflow files, `main/main.c`, `main/network.c`, `sdkconfig.rev3`, the flight_data CMake file, and `host_tests/data/run_tests.sh`. Those conflicts belong with the combined-tree handoff.
 
+## Merge with codex/integration @ 128f534
+
+Hold on `4e4d6bb` (https://github.com/KtotheG/Flight/pull/10#issuecomment-7647433736). `git merge-tree --write-tree` conflicted only in `components/flight_data/CMakeLists.txt`, `host_tests/data/run_tests.sh`, and `sdkconfig.rev3`. The component list now builds the feed, the header parser, and the map cache. The host runner keeps the pipeline binary and adds the cache binary. `sdkconfig.rev3` keeps `CONFIG_MBEDTLS_HARDWARE_ECC=n`; integration already had that line.
+
+`main/main.c` and both workflow files auto-merged. The traffic worker, viewport radius, quota commit, and replay check are still in `main.c`, alongside the cache inspection and the 16384-byte LVGL task stack. `main/network.c` keeps response `Retry-After` capture and image framing; a duplicate `errno.h` include from the merge was removed. The production-network probe CMake already compiles `flight_http_headers.c` and `flight_cache.c` when those files exist. Flight integration still runs on pull requests that touch the firmware paths, and it also pushes to `main` and `codex/integration`.
+
+Host data tests on this merge, with gcc and cJSON 1.7.19, passed the parser, ICAO, pipeline, and cache framing checks. Flash metadata for the two firmware profiles was not compared here.
+
 ## Unverified
 
 - No ESP-IDF build on this VM. The `p4` jobs in Flight integration CI are the firmware-build evidence, and only after they pass on this head.
