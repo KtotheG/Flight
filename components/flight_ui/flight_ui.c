@@ -231,7 +231,7 @@ static void show_controls(flight_ui *ui, bool show)
         visible(ui->settings, false);
     }
     lv_obj_align(ui->map_status, show ? LV_ALIGN_TOP_LEFT : LV_ALIGN_BOTTOM_LEFT,
-                 16, show ? 54 : -14);
+                 16, show ? 47 : -14);
     lv_label_set_text(lv_obj_get_child(ui->controls, 0), show ? "Done" : "Controls");
 }
 
@@ -424,8 +424,8 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     label(header, 16, 16, 180, "AIRSPACE PERSONAL");
     ui->location = label(header, 215, 16, 400, "Home location required");
     ui->status = label(header, 648, 8, 360, "Starting");
-    ui->map_status = label(ui->root, 16, 54, LV_SIZE_CONTENT, "Photo unavailable");
-    lv_obj_set_style_pad_all(ui->map_status, 7, 0);
+    ui->map_status = label(ui->root, 16, 47, LV_SIZE_CONTENT, "Photo unavailable");
+    lv_obj_set_style_pad_all(ui->map_status, 1, 0);
     lv_obj_set_style_radius(ui->map_status, 6, 0);
     lv_obj_set_style_bg_color(ui->map_status, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(ui->map_status, LV_OPA_80, 0);

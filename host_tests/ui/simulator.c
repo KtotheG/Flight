@@ -190,6 +190,7 @@ static void test(simulation *sim)
     click(800, 570);
     if (!flight_ui_rain_enabled(sim->ui)) exit(EXIT_FAILURE);
     sim->view.rain = &rain;
+    sim->view.map_status = FLIGHT_PHOTO_CREDIT " | NASA VIIRS";
     sim->view.rain_status = "RainViewer.com | Radar 23:59 UTC | STALE | Blank may mean no coverage";
     flight_ui_render(sim->ui, &sim->view);
     pump();
