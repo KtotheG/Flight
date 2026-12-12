@@ -21,6 +21,11 @@
 #include <string.h>
 #include <unistd.h>
 
+#ifdef FLIGHT_FRAME_TRIAL
+#include "freertos/semphr.h"
+static SemaphoreHandle_t tls_slot;
+#endif
+
 #define MAX_TEXT (256U * 1024U)
 
 static atomic_bool online;
@@ -42,6 +47,10 @@ static void wifi_event(void *context, esp_event_base_t event, int32_t id, void *
 
 esp_err_t flight_wifi_start(void)
 {
+#ifdef FLIGHT_FRAME_TRIAL
+    if (!tls_slot) tls_slot = xSemaphoreCreateMutex();
+    if (!tls_slot) return ESP_ERR_NO_MEM;
+#endif
     esp_err_t err = esp_netif_init();
     if (err != ESP_OK) return err;
     err = esp_event_loop_create_default();
@@ -159,6 +168,12 @@ static esp_http_client_handle_t open_client(const char *url, const char *payload
     esp_http_client_handle_t client = NULL;
 #ifdef FLIGHT_FRAME_TRIAL
     bool aircraft = reusable_query(url, payload);
+    /* Every client shares the trial slot. Evict any idle aircraft TLS
+     * session before opening weather, metadata or tile connections. */
+    if (!aircraft && idle) {
+        esp_http_client_cleanup(idle);
+        idle = NULL;
+    }
     if (aircraft && idle) {
         if (!strcmp(idle_url, url) && esp_timer_get_time() - idle_since < 6000000 &&
             esp_http_client_set_user_data(idle, headers) == ESP_OK)
@@ -196,7 +211,7 @@ static esp_http_client_handle_t open_client(const char *url, const char *payload
     return client;
 }
 
-int flight_https_exchange(const char *url, const char *payload, int timeout_ms,
+static int exchange_body(const char *url, const char *payload, int timeout_ms,
                           char **out, size_t *length, flight_http_result *info)
 {
     flight_http_result local = {.retry_after_s = -1};
@@ -250,7 +265,7 @@ int flight_https_text(const char *url, const char *payload, char **out, size_t *
     return flight_https_exchange(url, payload, 7000, out, length, NULL);
 }
 
-bool flight_https_image(const char *url, const char *path, bool png)
+static bool download_image(const char *url, const char *path, bool png)
 {
     char temp[160];
     if (snprintf(temp, sizeof temp, "%s.tmp", path) >= sizeof temp) return false;
@@ -281,5 +296,47 @@ bool flight_https_image(const char *url, const char *path, bool png)
         if (!ok) unlink(temp);
     }
     esp_http_client_cleanup(client);
+    return ok;
+}
+
+#ifdef FLIGHT_FRAME_TRIAL
+static bool take_tls_slot(int timeout_ms)
+{
+    int64_t start = esp_timer_get_time();
+    bool acquired = tls_slot &&
+        xSemaphoreTake(tls_slot, pdMS_TO_TICKS(timeout_ms > 0 ? timeout_ms : 7000)) == pdTRUE;
+    ESP_LOGI("trial", "TLS_SLOT acquired=%d wait_ms=%lld", acquired,
+             (long long)((esp_timer_get_time() - start) / 1000));
+    return acquired;
+}
+#endif
+
+int flight_https_exchange(const char *url, const char *payload, int timeout_ms,
+                          char **out, size_t *length, flight_http_result *info)
+{
+#ifdef FLIGHT_FRAME_TRIAL
+    if (!take_tls_slot(timeout_ms)) {
+        *out = NULL;
+        *length = 0;
+        if (info) *info = (flight_http_result){.retry_after_s = -1, .timed_out = true};
+        return 0;
+    }
+#endif
+    int status = exchange_body(url, payload, timeout_ms, out, length, info);
+#ifdef FLIGHT_FRAME_TRIAL
+    xSemaphoreGive(tls_slot);
+#endif
+    return status;
+}
+
+bool flight_https_image(const char *url, const char *path, bool png)
+{
+#ifdef FLIGHT_FRAME_TRIAL
+    if (!take_tls_slot(7000)) return false;
+#endif
+    bool ok = download_image(url, path, png);
+#ifdef FLIGHT_FRAME_TRIAL
+    xSemaphoreGive(tls_slot);
+#endif
     return ok;
 }
