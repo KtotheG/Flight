@@ -1,0 +1,72 @@
+/* Exercise the production refresh function with simulated storage and HTTP. */
+#include "flight_cache.h"
+#include "flight_map.h"
+#include <assert.h>
+#include <errno.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <time.h>
+
+#define CACHE_DIR "/flight"
+#define IMG_RETRY_INTERVAL 300
+static bool photo, sd_ready, cached;
+static int64_t next_map;
+static char image_sources[2][128];
+static unsigned requests, lookups, inspections;
+
+static int cache_stat(const char *path, struct stat *info)
+{
+    assert(path && info);
+    ++lookups;
+    if (!cached) { errno = ENOENT; return -1; }
+    *info = (struct stat){.st_size = 128, .st_mtime = 123};
+    return 0;
+}
+
+flight_cache_status flight_cache_inspect(const char *path, bool png)
+{
+    assert(strstr(path, png ? ".png" : ".jpg"));
+    ++inspections;
+    return FLIGHT_CACHE_FRAMED;
+}
+
+static bool flight_https_image(const char *url, const char *path, bool png)
+{
+    assert(strncmp(url, "https://", 8) == 0 && strstr(path, png ? ".png" : ".jpg"));
+    ++requests;
+    return false;
+}
+
+#define stat(path, info) cache_stat(path, info)
+#include "refresh_map.inc"
+
+int main(void)
+{
+    flight_map map;
+    assert(flight_map_init(&map, 33448400, -112074000, 25));
+    sd_ready = true;
+    photo = false;
+    for (int i = 1; i <= 600; ++i) refresh_map(&map, i, true);
+    printf("Radar view: %u lookups, %u requests\n", lookups, requests);
+    fflush(stdout);
+    assert(!lookups && !requests && !next_map);
+    photo = true;
+    refresh_map(&map, 601, true);
+    assert(requests == 2 && next_map == 901);
+    photo = false;
+    refresh_map(&map, 602, true);
+    photo = true;
+    refresh_map(&map, 603, true);
+    assert(requests == 2 && next_map == 901);
+    cached = true;
+    refresh_map(&map, 604, false);
+    assert(inspections == 2 && image_sources[0][0] && image_sources[1][0]);
+    photo = false;
+    refresh_map(&map, 605, true);
+    assert(!image_sources[0][0] && !image_sources[1][0]);
+    photo = true;
+    refresh_map(&map, 606, false);
+    assert(requests == 2 && inspections == 4 && image_sources[0][0] && image_sources[1][0]);
+    puts("Photo cache revalidation, offline reuse and retry deadline passed");
+}

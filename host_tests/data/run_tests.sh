@@ -27,3 +27,12 @@ trap 'rm -f "$out" "$out2" "$out3" "$out4"' EXIT
     -fno-sanitize-recover=all -Icomponents/flight_data/include \
     components/flight_data/flight_cache.c host_tests/data/test_cache.c -o "$out4"
 "$out4"
+
+# Compile the actual firmware refresh path with mock storage and transport.
+refresh_dir=$(mktemp -d)
+trap 'rm -f "$out" "$out2" "$out3" "$out4" "$refresh_dir/refresh_map.inc"; rmdir "$refresh_dir"' EXIT
+sed -n '/^static void refresh_map(/,/^}/p' main/main.c > "$refresh_dir/refresh_map.inc"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -Icomponents/flight_data/include -I"$refresh_dir" \
+    components/flight_data/flight_map.c host_tests/data/test_map_refresh.c -lm -o "$out4"
+"$out4"

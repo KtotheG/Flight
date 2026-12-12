@@ -547,7 +547,12 @@ static void refresh_weather(int64_t monotonic, int64_t now)
 
 static void refresh_map(const flight_map *map, int64_t monotonic, bool can_download)
 {
-    if (!sd_ready) return;
+    /* Both cached layers are hidden in radar mode. Avoid blocking the
+       foreground aircraft draw loop on unused SD and HTTPS operations. */
+    if (!photo || !sd_ready) {
+        memset(image_sources, 0, sizeof image_sources);
+        return;
+    }
     bool retry = false;
     for (unsigned i = 0; i < 2; ++i) {
         char key[64], url[512], path[112];
@@ -691,7 +696,7 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
     }
     core_solar_result_t solar;
     bool timed = core_solar_for_home(&home, now, &solar);
-    const char *photo_source = map && image_sources[0][0] ? image_sources[0] : NULL;
+    const char *photo_source = photo && map && image_sources[0][0] ? image_sources[0] : NULL;
     const char *lights = timed && photo_source && image_sources[1][0] ? image_sources[1] : NULL;
     flight_ui_view view = {
         .status = status, .location = location, .traffic = aircraft_status, .weather = weather,
