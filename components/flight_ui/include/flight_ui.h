@@ -33,7 +33,7 @@ typedef struct {
     const char *map_status;
     const void *photo;
     const void *lights;
-    const lv_image_dsc_t *rain;
+    const void *rain;
     const char *rain_status;
     lv_opa_t darkness;
     lv_opa_t lights_opacity;
