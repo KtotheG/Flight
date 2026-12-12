@@ -24,4 +24,5 @@ with tempfile.TemporaryDirectory() as tmp:
         str(here / "test_network.c"), str(data / "flight_http_headers.c"),
         str(data / "flight_cache.c"), "-o", str(binary)
     ], check=True)
-    subprocess.run([str(binary)], check=True, timeout=10)
+    for args in (["mutex"], ["worker"], ["sntp"], []):
+        subprocess.run([str(binary), *args], check=True, timeout=10)

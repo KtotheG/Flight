@@ -6,7 +6,7 @@
 #include <string.h>
 
 typedef int esp_err_t;
-enum { ESP_OK, ESP_FAIL, ESP_ERR_TIMEOUT, ESP_ERR_INVALID_ARG, ESP_ERR_NO_MEM };
+enum { ESP_OK, ESP_FAIL, ESP_ERR_TIMEOUT, ESP_ERR_INVALID_ARG, ESP_ERR_NO_MEM, ESP_ERR_INVALID_STATE };
 typedef const char *esp_event_base_t;
 static const char ip[] = "IP", wifi[] = "WIFI";
 #define IP_EVENT ip
@@ -48,11 +48,12 @@ static void unlock(void)
 }
 static unsigned now_ms;
 static jmp_buf step;
-#define xSemaphoreCreateMutex() (&locked)
+static bool no_mutex, no_worker, no_sntp;
+#define xSemaphoreCreateMutex() (no_mutex ? NULL : &locked)
 #define vSemaphoreDelete(lock) assert(lock)
 #define xSemaphoreTake(lock, wait) do { assert((lock) && !locked); locked = true; } while (0)
 #define xSemaphoreGive(lock) do { assert(lock); unlock(); } while (0)
-#define xTaskCreate(fn, name, size, arg, priority, handle) (worker = fn, *(handle) = 1, pdPASS)
+#define xTaskCreate(fn, name, size, arg, priority, handle) (no_worker ? 0 : (worker = fn, *(handle) = 1, pdPASS))
 #define xTaskNotifyGive(task) do { assert(task); notified = true; } while (0)
 #define pdMS_TO_TICKS(ms) (ms)
 #define vTaskDelay(ticks) (now_ms += (ticks))
@@ -77,13 +78,26 @@ typedef struct {
 enum { WIFI_AUTH_WPA2_PSK, WIFI_AUTH_OPEN };
 #define esp_netif_init() ESP_OK
 #define esp_event_loop_create_default() ESP_OK
-#define esp_netif_create_default_wifi_sta() 1
+typedef int esp_netif_t;
+typedef struct { struct { unsigned addr; } ip; } esp_netif_ip_info_t;
+typedef struct { uint8_t ssid[33]; } wifi_ap_record_t;
+static int netif;
+static bool ap_up, address;
+#define esp_netif_create_default_wifi_sta() (&netif)
+#define esp_netif_is_netif_up(n) ((n) == &netif && ap_up)
+#define esp_netif_get_ip_info(n, out) ((out)->ip.addr = address, ESP_OK)
+static esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *ap)
+{
+    assert(locked && running);
+    memcpy(ap->ssid, "new", 4);
+    return ap_up ? ESP_OK : ESP_FAIL;
+}
 #define WIFI_INIT_CONFIG_DEFAULT() 0
 #define esp_wifi_init(cfg) (*(cfg))
 #define esp_wifi_set_mode(mode) ESP_OK
 #define esp_wifi_start() ESP_OK
 #define ESP_NETIF_SNTP_DEFAULT_CONFIG(server) 0
-#define esp_netif_sntp_init(cfg) (*(cfg))
+#define esp_netif_sntp_init(cfg) (no_sntp ? ESP_FAIL : *(cfg))
 #define esp_wifi_get_config(iface, cfg) ((cfg)->sta.ssid[0] = 'a', ESP_OK)
 static int config_result, connect_result, connects, disconnects;
 #define esp_wifi_set_config(iface, cfg) config_result
@@ -163,8 +177,19 @@ static void change_target(void)
     assert(!flight_wifi_online());
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc > 1) {
+        no_mutex = !strcmp(argv[1], "mutex");
+        no_worker = !strcmp(argv[1], "worker");
+        no_sntp = !strcmp(argv[1], "sntp");
+        assert(flight_wifi_start() != ESP_OK);
+        connect_result = ESP_FAIL;
+        assert(flight_wifi_connect("new", "password") != ESP_OK);
+        assert(!connects && !disconnects && !notified && !flight_wifi_online());
+        printf("PASS: failed %s initialization blocks connect and retry\n", argv[1]);
+        return 0;
+    }
     connect_result = ESP_FAIL;
     assert(flight_wifi_start() == ESP_OK);
     assert(!flight_wifi_online() && connects == 1 && notified);
@@ -256,4 +281,46 @@ int main(void)
     wifi_event(NULL, WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, &old);
     assert(flight_wifi_online() && !notified);
     puts("PASS: association and credential switch inside retry window, stale SSID events, late DHCP");
+
+    /* New password, identical SSID. The prior association and IP can be
+     * delivered late even after the replacement RPC failed synchronously. */
+    connect_result = ESP_FAIL;
+    assert(flight_wifi_connect("new", "replacement") == ESP_FAIL);
+    wifi_event_sta_connected_t same = {.ssid = "new", .ssid_len = 3};
+    wifi_event(NULL, WIFI_EVENT, WIFI_EVENT_STA_CONNECTED, &same);
+    emit(IP_EVENT_STA_GOT_IP);
+    assert(!flight_wifi_online());
+    connect_result = ESP_OK;
+    run_worker();
+    assert(!flight_wifi_online() && connects == 37);
+    ap_up = true;
+    associate();
+    run_worker();
+    assert(!flight_wifi_online() && connects == 37);
+    address = true;
+    emit(IP_EVENT_STA_GOT_IP);
+    run_worker();
+    assert(flight_wifi_online());
+    wifi_event_sta_disconnected_t drop = {.ssid = "new", .ssid_len = 3};
+    wifi_event(NULL, WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, &drop);
+    run_worker();
+    assert(flight_wifi_online() && connects == 37);
+    ap_up = address = false;
+    emit(WIFI_EVENT_STA_DISCONNECTED);
+    run_worker();
+    assert(!flight_wifi_online() && connects == 38);
+    /* Even when the replacement RPC was accepted, a queued GOT_IP is
+     * insufficient while the companion has no association. */
+    assert(flight_wifi_connect("new", "another-password") == ESP_OK);
+    wifi_event(NULL, WIFI_EVENT, WIFI_EVENT_STA_CONNECTED, &same);
+    emit(IP_EVENT_STA_GOT_IP);
+    assert(!flight_wifi_online());
+    run_worker();
+    assert(!flight_wifi_online() && connects == 40);
+    ap_up = address = true;
+    associate();
+    emit(IP_EVENT_STA_GOT_IP);
+    run_worker();
+    assert(flight_wifi_online() && connects == 40);
+    puts("PASS: same SSID late association/IP and stale versus genuine disconnect");
 }
