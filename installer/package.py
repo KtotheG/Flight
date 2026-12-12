@@ -67,6 +67,11 @@ def unique_fields(pairs):
 
 
 def package(build, output):
+    cache = build / "CMakeCache.txt"
+    if cache.exists() and any(line.startswith("FLIGHT_FRAME_TRIAL:") and
+                              line.partition("=")[2].upper() not in ("OFF", "0", "FALSE")
+                              for line in cache.read_text().splitlines()):
+        raise ValueError("Cannot package a simulator trial build")
     flash = json.loads((build / "flasher_args.json").read_text(), object_pairs_hook=unique_fields)
     entries = {int(offset, 16): path for offset, path in flash["flash_files"].items()}
     if len(entries) != len(flash["flash_files"]):

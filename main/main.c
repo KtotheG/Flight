@@ -25,6 +25,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef FLIGHT_FRAME_TRIAL
+#include <sys/time.h>
+#endif
 #include <unistd.h>
 
 _Static_assert(FLIGHT_MAP_WIDTH == FLIGHT_UI_WIDTH && FLIGHT_MAP_HEIGHT == FLIGHT_UI_HEIGHT,
@@ -302,6 +305,44 @@ static void handle_command(const command *cmd)
     }
 }
 
+#ifdef FLIGHT_FRAME_TRIAL
+/* Only the display thread and callers holding the display lock touch this. */
+static struct {
+    int64_t source_ms, previous_ms, retrieved_ms;
+    unsigned sequence;
+    bool drawn, flushed;
+    char identity[7];
+} frame;
+static int64_t received_ms, published_ms;
+static unsigned published_sequence;
+
+static int64_t utc_ms(void)
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
+
+static void marker_drawn(lv_event_t *e)
+{
+    if (lv_event_get_target(e) == flight_ui_trial_marker(ui, 0))
+        frame.drawn = true;
+}
+
+static void frame_flushed(lv_event_t *e)
+{
+    if (!frame.drawn || frame.flushed || !frame.sequence ||
+        !lv_display_flush_is_last(lv_event_get_target(e))) return;
+    frame.flushed = true;
+    const int64_t finish = utc_ms();
+    ESP_LOGI("trial", "FRAME seq=%u utc=%" PRId64 " age_ms=%" PRId64
+             " receipt_to_flush_ms=%" PRId64 " source_delta_ms=%" PRId64,
+             frame.sequence, finish, frame.source_ms ? finish - frame.source_ms : -1,
+             finish - frame.retrieved_ms,
+             frame.previous_ms && frame.source_ms ? frame.source_ms - frame.previous_ms : -1);
+}
+#endif
+
 static int device_http(const flight_http_request *request, flight_http_response *response, void *context)
 {
     flight_http_result info = {.retry_after_s = -1};
@@ -311,6 +352,11 @@ static int device_http(const flight_http_request *request, flight_http_response 
     int64_t started = esp_timer_get_time();
     (void)context;
     status = flight_https_exchange(request->url, NULL, request->timeout_ms, &body, &length, &info);
+#ifdef FLIGHT_FRAME_TRIAL
+    received_ms = utc_ms();
+    ESP_LOGI("trial", "FETCH status=%d utc=%" PRId64 " elapsed_ms=%" PRId64,
+             status, received_ms, (esp_timer_get_time() - started) / 1000);
+#endif
     response->status = status;
     response->timed_out = info.timed_out;
     response->retry_after_s = info.retry_after_s;
@@ -399,6 +445,10 @@ static void traffic_task(void *arg)
             if (result == FLIGHT_FEED_OK && selection == traffic_selection_tenths_nm && flight_feed_fix_same(&req, &current)) {
                 flight_traffic_expire(&parsed, time(NULL), FLIGHT_POSITION_STALE_S);
                 traffic_published = parsed;
+#ifdef FLIGHT_FRAME_TRIAL
+                published_ms = received_ms;
+                ++published_sequence;
+#endif
                 traffic_published.refresh_failed = false;
                 traffic_published_generation = req.generation;
                 traffic_published_range = selection;
@@ -575,6 +625,10 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
     static uint32_t shown_generation;
     static unsigned shown_range;
     static bool shown_valid;
+#ifdef FLIGHT_FRAME_TRIAL
+    static unsigned sequence;
+    static int64_t receipt;
+#endif
     char location[80], aircraft_status[352];
     char status[100];
     bool online = flight_wifi_online();
@@ -590,6 +644,10 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
     unsigned count = 0;
     if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
         shown = traffic_published;
+#ifdef FLIGHT_FRAME_TRIAL
+        sequence = published_sequence;
+        receipt = published_ms;
+#endif
         shown_generation = traffic_published_generation;
         shown_range = traffic_published_range;
         shown_valid = true;
@@ -678,6 +736,27 @@ static void draw(const flight_map *map, uint32_t generation, int64_t now)
         flight_ui_restore(ui, range_tenths_nm, photo, theme);
         flight_ui_set_ring_color(ui, ring_color);
         flight_ui_render(ui, &view);
+#ifdef FLIGHT_FRAME_TRIAL
+        if (sequence != frame.sequence && count && shown.count &&
+            strcmp(tracks[0].id, shown.aircraft[0].hex) == 0) {
+            lv_obj_t *marker = flight_ui_trial_marker(ui, 0);
+            static bool observing;
+            if (marker && !lv_obj_has_flag(marker, LV_OBJ_FLAG_HIDDEN)) {
+                if (!observing) {
+                    lv_obj_add_event_cb(marker, marker_drawn, LV_EVENT_DRAW_MAIN_END, NULL);
+                    observing = true;
+                }
+                frame.previous_ms = frame.flushed && !strcmp(frame.identity, tracks[0].id)
+                    ? frame.source_ms : 0;
+                memcpy(frame.identity, tracks[0].id, sizeof frame.identity);
+                frame.source_ms = shown.aircraft[0].position_time_ms;
+                frame.retrieved_ms = receipt;
+                frame.sequence = sequence;
+                frame.drawn = frame.flushed = false;
+                lv_obj_invalidate(marker);
+            }
+        }
+#endif
         bsp_display_unlock();
     }
 }
@@ -686,6 +765,9 @@ static void start_wifi(void *arg)
 {
     (void)arg;
     esp_err_t err = flight_wifi_start();
+#ifdef FLIGHT_FRAME_TRIAL
+    if (err == ESP_OK) err = flight_wifi_connect("myssid", "mypassword");
+#endif
     atomic_store(&wifi_ready, err == ESP_OK);
     if (err != ESP_OK) ESP_LOGW("flight", "Wi-Fi startup failed: %s", esp_err_to_name(err));
     vTaskDelete(NULL);
@@ -747,6 +829,9 @@ void app_main(void)
         ESP_LOGE("flight", "Display or settings queue unavailable");
         return;
     }
+#ifdef FLIGHT_FRAME_TRIAL
+    lv_display_add_event_cb(display, frame_flushed, LV_EVENT_FLUSH_FINISH, NULL);
+#endif
     ui = flight_ui_create(lv_display_get_screen_active(display), ui_action, NULL);
     if (ui) {
         flight_ui_restore(ui, range_tenths_nm, photo, theme);

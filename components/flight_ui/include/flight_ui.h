@@ -56,6 +56,9 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view);
 /* Range values use tenths of a nautical mile (25 means 2.5 NM). */
 void flight_ui_restore(flight_ui *ui, unsigned range_tenths_nm, bool photo_mode, unsigned theme);
 void flight_ui_set_ring_color(flight_ui *ui, unsigned color);
+#ifdef FLIGHT_FRAME_TRIAL
+lv_obj_t *flight_ui_trial_marker(flight_ui *ui, size_t index);
+#endif
 void flight_ui_destroy(flight_ui *ui);
 
 #endif

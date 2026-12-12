@@ -49,6 +49,12 @@ class PackageTests(unittest.TestCase):
             "PARTITION_TABLE_FILENAME": "partitions.csv", "ESPTOOLPY_FLASHSIZE": "32MB"}))
         self.write_flash()
 
+    def test_reject_simulator_trial(self):
+        (self.build / "CMakeCache.txt").write_text("FLIGHT_FRAME_TRIAL:UNINITIALIZED=ON\n")
+        with self.assertRaisesRegex(ValueError, "simulator trial"):
+            package(self.build, self.output)
+        self.assertFalse(self.output.exists())
+
     def test_mixed_revision_with_valid_hash(self):
         for offset in (0x2000, 0x10000):
             with self.subTest(offset=offset):

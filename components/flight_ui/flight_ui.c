@@ -596,3 +596,10 @@ void flight_ui_destroy(flight_ui *ui)
     lv_obj_delete(ui->root);
     lv_free(ui);
 }
+
+#ifdef FLIGHT_FRAME_TRIAL
+lv_obj_t *flight_ui_trial_marker(flight_ui *ui, size_t index)
+{
+    return index < FLIGHT_UI_TRACKS ? ui->track[index].button : NULL;
+}
+#endif

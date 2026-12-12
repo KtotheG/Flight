@@ -32,3 +32,11 @@ grep -F "FLIGHT_PRODUCTION_PROVIDER_PASS name=AWC" "$OUT/p4.log"
 grep -F "FLIGHT_PRODUCTION_PROVIDER_PASS name=IEM" "$OUT/p4.log"
 grep -F "FLIGHT_PRODUCTION_PROVIDER_PASS name=ADSB" "$OUT/p4.log"
 grep -F "FLIGHT_PRODUCTION_HTTPS_PASS" "$OUT/p4.log"
+
+# Only after the transport assertions, use the CI-installed IDF for an
+# isolated application build. Local users can supply a prepared trial build.
+if [[ -n "${FLIGHT_TRIAL_BUILD:-}" || -f "${RUNNER_TEMP:-}/idf/export.sh" ]]; then
+    cleanup
+    trap - EXIT
+    ESP_EMU="$EMU" bash "$(dirname "$0")/frame_trial.sh" "$C6_BUILD" "$OUT"
+fi

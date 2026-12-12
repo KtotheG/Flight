@@ -48,3 +48,11 @@ file(CONFIGURE OUTPUT "${wrapper_patched}" CONTENT "${wrapper_contents}" @ONLY)
 set_source_files_properties("${sdio_wrapper}" TARGET_DIRECTORY "${hosted}"
                             PROPERTIES HEADER_FILE_ONLY TRUE)
 target_sources("${hosted}" PRIVATE "${wrapper_patched}")
+
+# Opt-in only for the paired simulator. Never package this build.
+if(FLIGHT_FRAME_TRIAL)
+    foreach(component IN ITEMS main flight_ui)
+        idf_component_get_property(trial_target ${component} COMPONENT_LIB)
+        target_compile_definitions(${trial_target} PRIVATE FLIGHT_FRAME_TRIAL=1)
+    endforeach()
+endif()
