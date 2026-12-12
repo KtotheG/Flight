@@ -51,6 +51,7 @@ static core_loc_t home;
 static core_loc_nvs_t storage;
 static flight_ui *ui;
 static QueueHandle_t commands;
+static SemaphoreHandle_t display_wake;
 static nvs_handle_t settings;
 static bool settings_open;
 static unsigned range_nm = 25;
@@ -86,9 +87,26 @@ static const char *const report_names[] = {"METAR", "TAF", "ATIS", "ASOS", "AWOS
 static lv_obj_t *dialog, *first_field, *second_field, *dialog_status;
 static flight_ui_action dialog_action;
 
+/* A binary signal coalesces redraws without taking a user command slot. */
+static void wake_display(void)
+{
+    if (display_wake) xSemaphoreGive(display_wake);
+}
+
 static bool send_command(const command *value)
 {
-    return xQueueSend(commands, value, 0) == pdTRUE;
+    if (xQueueSend(commands, value, 0) != pdTRUE) return false;
+    wake_display();
+    return true;
+}
+
+static bool wait_for_display(command *value)
+{
+    if (!display_wake)
+        return xQueueReceive(commands, value, pdMS_TO_TICKS(500)) == pdTRUE;
+    /* Commands can outnumber signals. Never sleep with a queued command. */
+    xSemaphoreTake(display_wake, uxQueueMessagesWaiting(commands) ? 0 : pdMS_TO_TICKS(500));
+    return xQueueReceive(commands, value, 0) == pdTRUE;
 }
 
 static void close_dialog(lv_event_t *event)
@@ -395,7 +413,8 @@ static void traffic_task(void *arg)
         if (xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
             flight_feed_fix current = traffic_fix;
             /* Identity, not a second read of the separate fields, decides publication. */
-            if (result == FLIGHT_FEED_OK && flight_feed_fix_same(&req, &current)) {
+            bool current_request = flight_feed_fix_same(&req, &current);
+            if (result == FLIGHT_FEED_OK && current_request) {
                 if (traffic_published_generation == req.generation &&
                     traffic_published_range == req.range_nm &&
                     !flight_traffic_accept_snapshot(&parsed, &traffic_published)) {
@@ -414,6 +433,8 @@ static void traffic_task(void *arg)
                          flight_provider_name(plan.provider), feed.last_status, (int)result);
             }
             xSemaphoreGive(traffic_lock);
+            if (result != FLIGHT_FEED_OK || current_request)
+                wake_display();
         }
     }
 }
@@ -768,6 +789,7 @@ void app_main(void)
         }
     }
     commands = xQueueCreate(16, sizeof(command));
+    display_wake = xSemaphoreCreateBinary();
     /* Match the pinned 7B BSP defaults except for the LVGL task stack.
      * SD-backed JPEG decoding nests FatFS calls inside the draw task. */
     bsp_display_cfg_t cfg = {
@@ -812,7 +834,7 @@ void app_main(void)
     unsigned last_range = 0;
     for (;;) {
         command cmd;
-        if (xQueueReceive(commands, &cmd, pdMS_TO_TICKS(500)) == pdTRUE)
+        if (wait_for_display(&cmd))
             handle_command(&cmd);
         uint32_t generation = 0;
         flight_map map;

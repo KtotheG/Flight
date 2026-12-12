@@ -30,9 +30,15 @@ trap 'rm -f "$out" "$out2" "$out3" "$out4"' EXIT
 
 # Compile the actual firmware refresh path with mock storage and transport.
 refresh_dir=$(mktemp -d)
-trap 'rm -f "$out" "$out2" "$out3" "$out4" "$refresh_dir/refresh_map.inc"; rmdir "$refresh_dir"' EXIT
+trap 'rm -f "$out" "$out2" "$out3" "$out4" "$refresh_dir/refresh_map.inc" "$refresh_dir/display_wake.inc"; rmdir "$refresh_dir"' EXIT
 sed -n '/^static void refresh_map(/,/^}/p' main/main.c > "$refresh_dir/refresh_map.inc"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
     -fno-sanitize-recover=all -Icomponents/flight_data/include -I"$refresh_dir" \
     components/flight_data/flight_map.c host_tests/data/test_map_refresh.c -lm -o "$out4"
+"$out4"
+
+sed -n '/^static void wake_display(/,/^static void close_dialog(/{ /^static void close_dialog(/!p; }' \
+    main/main.c > "$refresh_dir/display_wake.inc"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -I"$refresh_dir" host_tests/data/test_display_wake.c -o "$out4"
 "$out4"
