@@ -58,7 +58,7 @@ struct flight_ui {
     lv_obj_t *location;
     lv_obj_t *traffic;
     lv_obj_t *weather_panel;
-    lv_obj_t *detail_panel;
+    lv_obj_t *detail_panel, *detail_close;
     lv_obj_t *detail_title;
     lv_obj_t *detail;
     lv_obj_t *detail_source;
@@ -465,6 +465,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     ui->detail_title = label(card, 18, 25, 250, "");
     lv_obj_set_style_text_letter_space(ui->detail_title, 2, 0);
     lv_obj_t *close = button(card, 278, 12, 96, "Close", close_detail, ui);
+    ui->detail_close = close;
     lv_obj_set_style_bg_color(close, lv_color_hex(0x305366), 0);
 
     lv_obj_t *body = panel(card, 12, 68, 364, 242);
@@ -568,7 +569,7 @@ static void render_detail(flight_ui *ui, const flight_ui_view *view,
          * +/-54 px of center. Keep Close still while a track jitters here. */
         bool left = selected->east > 0.18f ||
                     (!changed && ui->detail_left && selected->east >= -0.18f);
-        if (left != ui->detail_left) {
+        if (left != ui->detail_left && !lv_obj_has_state(ui->detail_close, LV_STATE_PRESSED)) {
             ui->detail_left = left;
             lv_obj_set_x(ui->detail_panel, left ? 16 : 620);
         }
@@ -591,6 +592,13 @@ static void render_detail(flight_ui *ui, const flight_ui_view *view,
     bool controls = !lv_obj_has_flag(ui->toolbar, LV_OBJ_FLAG_HIDDEN);
     visible(ui->weather_panel, controls && !selected);
     visible(ui->detail_panel, controls && selected);
+}
+
+bool flight_ui_in_view(float east, float north, bool photo)
+{
+    return isfinite(east) && isfinite(north) &&
+           fabsf(east) <= (float)FLIGHT_UI_WIDTH / FLIGHT_UI_HEIGHT && fabsf(north) <= 1.0f &&
+           (photo || east * east + north * north <= 1.0f);
 }
 
 void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
@@ -617,9 +625,7 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         track_marker *marker = &ui->track[i];
         const flight_ui_track *track = view->tracks && i < view->track_count ? &view->tracks[i] : NULL;
         if (!track || !track->id || strlen(track->id) != 6 ||
-            !isfinite(track->east) || !isfinite(track->north) ||
-            (!ui->photo_mode && track->east * track->east + track->north * track->north > 1.0f) ||
-            fabsf(track->east) > (float)FLIGHT_UI_WIDTH / FLIGHT_UI_HEIGHT || fabsf(track->north) > 1.0f) {
+            !flight_ui_in_view(track->east, track->north, ui->photo_mode)) {
             marker->pressed = false;
             if (marker->button) {
                 lv_obj_remove_state(marker->button, LV_STATE_CHECKED);

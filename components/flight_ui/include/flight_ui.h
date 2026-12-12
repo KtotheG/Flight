@@ -56,6 +56,9 @@ typedef struct flight_ui flight_ui;
 /* Create and update from the LVGL thread or under the board's display lock.
    Snapshot text and file paths are copied. Image descriptors remain borrowed until replaced. */
 flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void *context);
+/* Shared by selection lifetime and marker rendering. Projection alone
+ * does not clip aircraft from a previous, wider range. */
+bool flight_ui_in_view(float east, float north, bool photo);
 void flight_ui_render(flight_ui *ui, const flight_ui_view *view);
 /* Range values use tenths of a nautical mile (25 means 2.5 NM). */
 void flight_ui_restore(flight_ui *ui, unsigned range_tenths_nm, bool photo_mode, unsigned theme);

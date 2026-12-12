@@ -453,10 +453,19 @@ static void test(simulation *sim)
             exit(EXIT_FAILURE);
         }
     }
+    /* Previous-range photo positions must not retain a hidden selection. */
+    float edge = (float)FLIGHT_UI_WIDTH / FLIGHT_UI_HEIGHT;
+    if (!flight_ui_in_view(edge, 1, true) || flight_ui_in_view(edge + 0.01f, 0, true) ||
+        flight_ui_in_view(0, -1.01f, true) || flight_ui_in_view(0.9f, 0.9f, false))
+        exit(EXIT_FAILURE);
     pointer_button(340, 145, SDL_MOUSEBUTTONDOWN);
     sim->tracks[1].east = 0.17f;
     flight_ui_render(sim->ui, &sim->view);
     pump();
+    sim->tracks[1].east = -0.19f;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_get_x(card) != 16) { fputs("Close moved during press\n", stderr); exit(EXIT_FAILURE); }
     pointer_button(340, 145, SDL_MOUSEBUTTONUP);
     expect(sim, FLIGHT_UI_TRACK, 0, "", events_before + 3);
     expect_detail(root, NULL);

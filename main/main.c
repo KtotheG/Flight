@@ -681,7 +681,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
             float east, north;
             if (!flight_map_project(map, a->latitude, a->longitude, &east, &north)) continue;
             tracks[count++] = (flight_ui_track){a->hex, a->callsign[0] ? a->callsign : a->hex, east, north};
-            if (!strcmp(selected, a->hex) && (photo || east * east + north * north <= 1.0f))
+            if (!strcmp(selected, a->hex) && flight_ui_in_view(east, north, photo))
                 flight_aircraft_detail(detail, sizeof detail, &shown, a, now, stale,
                                        shown_range != range_tenths_nm);
         }
