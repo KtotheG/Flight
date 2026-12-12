@@ -37,10 +37,12 @@ class PackageTests(unittest.TestCase):
                 header[0], header[1], header[3], header[12], header[23] = 233, 1, 95, 18, 1
                 struct.pack_into("<HH", header, 15, 1, 199)
                 segment = b"P\0\0\0" if dest == "bootloader.bin" else bytes.fromhex("3254cdab")
+                if dest == "airspace_personal.bin":
+                    segment += b"FLIGHT:DEVICE:1\0"
                 checksum = 0xef
                 for byte in segment:
                     checksum ^= byte
-                image = header + struct.pack("<II", 0x40000000, 4) + segment + bytes(11) + bytes([checksum])
+                image = header + struct.pack("<II", 0x40000000, len(segment)) + segment + bytes(11) + bytes([checksum])
                 path.write_bytes(image + hashlib.sha256(image).digest())
         (self.build / "config").mkdir()
         (self.build / "config/sdkconfig.json").write_text(json.dumps({
@@ -57,6 +59,29 @@ class PackageTests(unittest.TestCase):
 
     def test_reject_companion_trial(self):
         (self.build / "CMakeCache.txt").write_text("FLIGHT_COMPANION_TRIAL:UNINITIALIZED=ON\n")
+        with self.assertRaisesRegex(ValueError, "simulator trial"):
+            package(self.build, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_wrong_mode_with_valid_hash_and_no_cache(self):
+        path = self.build / FILES[0x10000][0]
+        data = bytearray(path.read_bytes()[:-32])
+        data[36] ^= 1
+        data[-1] ^= 1
+        path.write_bytes(data + hashlib.sha256(data).digest())
+        with self.assertRaisesRegex(ValueError, "device marker"):
+            package(self.build, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_conflicting_mode_markers(self):
+        path = self.build / FILES[0x10000][0]
+        data = path.read_bytes()
+        segment = data[32:52] + b"FLIGHT:SIMULATOR:1".ljust(32, b"\0")
+        checksum = 0xef
+        for byte in segment:
+            checksum ^= byte
+        image = data[:28] + struct.pack("<I", len(segment)) + segment + bytes(11) + bytes([checksum])
+        path.write_bytes(image + hashlib.sha256(image).digest())
         with self.assertRaisesRegex(ValueError, "simulator trial"):
             package(self.build, self.output)
         self.assertFalse(self.output.exists())

@@ -85,3 +85,11 @@ if(FLIGHT_COMPANION_TRIAL)
     set_source_files_properties("${rpc_source}" TARGET_DIRECTORY "${hosted}" PROPERTIES HEADER_FILE_ONLY TRUE)
     target_sources("${hosted}" PRIVATE "${rpc_trial}")
 endif()
+
+# IDF maps the project root, leaving the output directory name in generated
+# SDIO diagnostics and debug records. Normalize only those translation units.
+if(CONFIG_APP_REPRODUCIBLE_BUILD)
+    set_property(SOURCE "${sdio_patched}" "${wrapper_patched}"
+                 TARGET_DIRECTORY "${hosted}" APPEND PROPERTY COMPILE_OPTIONS
+                 "-ffile-prefix-map=${CMAKE_CURRENT_BINARY_DIR}=/FLIGHT_GENERATED")
+endif()

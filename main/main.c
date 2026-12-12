@@ -852,6 +852,12 @@ static void start_wifi(void *arg)
 
 void app_main(void)
 {
+    /* Also checked in the packaged image, independently of the build cache. */
+#if defined(FLIGHT_FRAME_TRIAL) || defined(FLIGHT_COMPANION_TRIAL)
+    puts("FLIGHT:SIMULATOR:1");
+#else
+    puts("FLIGHT:DEVICE:1");
+#endif
     if (nvs_flash_init() == ESP_OK) {
         if (core_loc_nvs_open(&storage) == ESP_OK)
             core_loc_init(&home, core_loc_nvs_ops(&storage));

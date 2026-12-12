@@ -99,6 +99,11 @@ def package(build, output):
     validate_table(payload["partition-table.bin"])
     validate_image(payload["bootloader.bin"], b"\x50\0\0\0", revisions)
     validate_image(payload["airspace_personal.bin"], b"\x32\x54\xcd\xab", revisions)
+    # Guard against a stale cache or mixed build directories. This marker
+    # identifies the intended build mode, not a cryptographic signature.
+    app = payload["airspace_personal.bin"]
+    if b"FLIGHT:DEVICE:1\0" not in app or b"FLIGHT:SIMULATOR:1" in app:
+        raise ValueError("Missing device marker or simulator trial image")
     instructions = Path(__file__).with_name("README.md").read_bytes()
     hashes = "".join(
         f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in payload.items()

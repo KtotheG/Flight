@@ -68,3 +68,10 @@ December 12 live replay at b94c6f0: 0/15 frames within five seconds of
 source at runner UART, radar failed closed during signature verification
 after MPI allocation failure. [Diagnosis and follow-up tests](chatgpt/2026-12-12-radar.md#live-paired-baseline-and-recovery-diagnostics).
 Keep freshness, live precipitation and sustained radio recovery open.
+
+Follow-up to 3bc5a3d on #25: two five-second companion outages recovered
+in ESP-EMU using controlled host resets with settings retained. Continuous
+rearm has only simulated-clock evidence. The device installer now requires
+an in-image build mode marker even if the cache is absent. This detects
+mixed build artifacts and excludes older unmarked images. It does not
+authenticate the builder or establish that the firmware is safe to flash.
