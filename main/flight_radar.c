@@ -255,12 +255,12 @@ static bool rain_tile_header(const unsigned char *bytes, size_t size)
 typedef struct {
     flight_map map;
     int64_t stamp;
+    char path[FLIGHT_RAIN_PATH];
     uint8_t *pixels;
 } image;
 
 static image front, back;
 static flight_radar_plan plan;
-static char path[FLIGHT_RAIN_PATH];
 static unsigned tile;
 static int64_t next_us, refresh_us;
 static bool failed, ready, reuse;
@@ -354,7 +354,7 @@ bool flight_radar_refresh(const flight_map *map, int64_t now)
         tile = 0;
     } else {
         int n = snprintf(url, sizeof url, RAIN_HOST "%s/256/%u/%u/%u/2/1_1.png",
-                         path, plan.zoom, plan.tiles[tile].x, plan.tiles[tile].y);
+                         back.path, plan.zoom, plan.tiles[tile].x, plan.tiles[tile].y);
         if (n <= 0 || (size_t)n >= sizeof url) return reject(300);
         request = url;
     }
@@ -369,11 +369,12 @@ bool flight_radar_refresh(const flight_map *map, int64_t now)
         return reject(info.retry_after_s > cooldown ? info.retry_after_s : cooldown);
     }
     if (!back.stamp) {
-        back.stamp = latest(data, size, now, path);
+        back.stamp = latest(data, size, now, back.path);
         free(data);
         if (!back.stamp || (fresh(front.stamp, now) && back.stamp < front.stamp))
             return reject(300);
-        reuse = same_map(map, &front.map) && front.stamp == back.stamp;
+        reuse = same_map(map, &front.map) && front.stamp == back.stamp &&
+                !strcmp(front.path, back.path);
         if (!reuse) {
             if (!back.pixels)
                 back.pixels = heap_caps_malloc(FLIGHT_RADAR_CANVAS_BYTES,

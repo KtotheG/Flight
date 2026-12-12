@@ -103,7 +103,7 @@ static void pixel_checks(void)
 
 static int64_t elapsed, stamp = 1800000000;
 static int calls, allocations, status = 200, retry = -1;
-static bool locked, online = true, oom;
+static bool locked, online = true, oom, corrected;
 static unsigned char *png;
 static size_t pnglen;
 
@@ -141,12 +141,13 @@ int flight_https_exchange(const char *url, const char *payload, int timeout,
     if (!strcmp(url, MANIFEST)) {
         *data = malloc(512);
         *size = snprintf(*data, 512, "{\"host\":\"" RAIN_HOST "\",\"radar\":{\"past\":["
-                         "{\"time\":%" PRId64 ",\"path\":\"/v2/radar/opaque_id-777\"}]}}", stamp);
+                         "{\"time\":%" PRId64 ",\"path\":\"/v2/radar/opaque_id-%u\"}]}}", stamp, corrected ? 778U : 777U);
     } else {
-        unsigned z, x, y;
+        unsigned id, z, x, y;
         int consumed = 0;
-        assert(sscanf(url, RAIN_HOST "/v2/radar/opaque_id-777/256/%u/%u/%u/2/1_1.png%n",
-                      &z, &x, &y, &consumed) == 3);
+        assert(sscanf(url, RAIN_HOST "/v2/radar/opaque_id-%u/256/%u/%u/%u/2/1_1.png%n",
+                      &id, &z, &x, &y, &consumed) == 4);
+        assert(id == (corrected ? 778U : 777U));
         assert(consumed && !url[consumed] && z <= 7 && x < (1U << z) && y < (1U << z));
         *data = malloc(pnglen);
         memcpy(*data, png, pnglen);
@@ -268,6 +269,23 @@ int main(void)
     assert(!get(&map, 0) && calls == before);
     elapsed += INT64_C(300000000);
     assert(flight_radar_release_idle() && !front.pixels);
+    assert(flight_radar_release_idle());
+    /* A revised path at the same observation time identifies a different
+     * tile set. Never acknowledge it using the old visible canvas. */
+    allocations = 0;
+    complete(&map);
+    first = flight_radar_publish(&map, &observed);
+    assert(first && observed == stamp);
+    corrected = true;
+    assert(!get(&map, 300));
+    assert(!flight_radar_publish(&map, &observed));
+    complete(&map);
+    second = flight_radar_publish(&map, &observed);
+    assert(second && second != first && observed == stamp);
+    before = calls;
+    assert(get(&map, 300) && calls == before + 1);
+    assert(flight_radar_publish(&map, &observed) == second);
+    elapsed += INT64_C(300000000);
     assert(flight_radar_release_idle());
     lv_free(png);
     lv_deinit();
