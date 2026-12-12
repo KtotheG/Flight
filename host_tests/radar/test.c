@@ -220,6 +220,8 @@ int main(void)
     assert(!get(&map, 1) && flight_radar_failed());
     before = calls;
     assert(!get(&other, 7199) && calls == before);
+    assert(!flight_radar_failed()); /* A throttled request belongs to the first viewport. */
+    assert(!get(&map, 0) && flight_radar_failed() && calls == before);
     status = 200;
     retry = -1;
     assert(!get(&other, 1));

@@ -264,6 +264,7 @@ static char path[FLIGHT_RAIN_PATH];
 static unsigned tile;
 static int64_t next_us, refresh_us;
 static bool failed, ready, reuse;
+static flight_map failed_map, requested_map;
 
 static bool same_map(const flight_map *a, const flight_map *b)
 {
@@ -309,6 +310,7 @@ static bool decode_tile(const unsigned char *data, size_t size)
 
 static bool reject(int64_t seconds)
 {
+    failed_map = requested_map;
     failed = true;
     back.stamp = 0;
     ready = false;
@@ -319,6 +321,7 @@ static bool reject(int64_t seconds)
 bool flight_radar_refresh(const flight_map *map, int64_t now)
 {
     if (!map || now <= 0) return false;
+    requested_map = *map;
     if (back.stamp && (!same_map(map, &back.map) || !fresh(back.stamp, now))) {
         back.stamp = 0;
         ready = false;
@@ -379,7 +382,7 @@ bool flight_radar_refresh(const flight_map *map, int64_t now)
 
 bool flight_radar_failed(void)
 {
-    return failed && !ready;
+    return failed && !ready && same_map(&failed_map, &requested_map);
 }
 
 const uint8_t *flight_radar_publish(const flight_map *map, int64_t *observed)

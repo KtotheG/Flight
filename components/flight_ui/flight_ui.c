@@ -200,6 +200,10 @@ static void apply_mode(flight_ui *ui)
 static void range_clicked(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
+    /* The application may be waiting on foreground HTTPS. Do not leave
+       precipitation for the previous radius under the new label. */
+    visible(ui->rain, false);
+    visible(ui->rain_status, false);
     ui->range_index = (ui->range_index + 1) % (sizeof ranges / sizeof *ranges);
     char text[24];
     format_range(text, sizeof text, ranges[ui->range_index]);

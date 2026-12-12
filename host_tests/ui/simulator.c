@@ -36,6 +36,11 @@ static void dispatch(flight_ui_action action, unsigned value, const char *text, 
     ++sim->events;
     snprintf(sim->text, sizeof sim->text, "%s", text ? text : "");
     if (action == FLIGHT_UI_RANGE) {
+        lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
+        lv_obj_t *map = lv_obj_get_child(root, 0);
+        if (!lv_obj_has_flag(lv_obj_get_child(map, 3), LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+        sim->view.rain = NULL;
+        sim->view.rain_status = NULL;
         project_fixture(sim, value);
     } else if (action == FLIGHT_UI_WEATHER) {
         const char *const reports[] = {
@@ -191,13 +196,10 @@ static void test(simulation *sim)
         exit(EXIT_FAILURE);
     click(800, 570);
     if (lv_obj_get_style_image_opa(layer, 0) != 191) exit(EXIT_FAILURE);
-    sim->view.rain = NULL;
-    sim->view.rain_status = NULL;
-    flight_ui_render(sim->ui, &sim->view);
+    click(85, 570);
     if (!lv_obj_has_flag(layer, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
     click(800, 570);
     if (flight_ui_rain_enabled(sim->ui)) exit(EXIT_FAILURE);
-    click(85, 570);
     expect(sim, FLIGHT_UI_RANGE, 300, "", 1);
     lv_obj_get_coords(outer_ring, &ring_after);
     lv_obj_get_coords(west_marker, &marker_after);
