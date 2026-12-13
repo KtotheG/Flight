@@ -9,6 +9,7 @@
 
 static esp_netif_t netif;
 static uint32_t address;
+static int64_t phone_expires;
 static httpd_uri_t routes[2];
 static unsigned stop_count;
 static bool fail_registration;
@@ -135,6 +136,17 @@ static esp_err_t post(const char *text, size_t length)
     return routes[HTTP_POST].handler(&request);
 }
 
+static bool flight_wifi_online(void)
+{
+    /* A DHCP renewal can replace the IP while the station stays online. */
+    return true;
+}
+
+static void maintain_phone(int64_t monotonic)
+{
+#include "phone_expiry.inc"
+}
+
 int main(void)
 {
     char url[64], old_url[64];
@@ -176,11 +188,19 @@ int main(void)
     queue_available = false;
     assert(post("r=25", 4) == ESP_OK && status == 400 && calls == 13);
 
-    flight_phone_stop();
+    phone_expires = 400;
+    maintain_phone(100);
+    assert(phone_expires == 400 && routes[HTTP_GET].handler);
     address = 0x0301a8c0;
+    maintain_phone(101);
+    assert(phone_expires == 0 && !routes[HTTP_GET].handler);
     assert(flight_phone_start(enqueue, url, sizeof url));
     assert(strncmp(url, "http://192.168.1.3:8080/", 24) == 0);
     assert(strcmp(url + 24, old_url + 24) != 0);
-    flight_phone_stop();
+    phone_expires = 401;
+    maintain_phone(400);
+    assert(phone_expires == 401 && routes[HTTP_GET].handler);
+    maintain_phone(401);
+    assert(phone_expires == 0 && !routes[HTTP_GET].handler);
     puts("Production phone handlers passed with simulated HTTP and network interfaces");
 }

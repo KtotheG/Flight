@@ -878,7 +878,8 @@ void app_main(void)
         int64_t now = time(NULL);
         int64_t monotonic = esp_timer_get_time() / 1000000;
         bool online = flight_wifi_online() && now >= CORE_SOLAR_MIN_SYNCED_UTC;
-        if (phone_expires && (!flight_wifi_online() || monotonic >= phone_expires)) {
+        if (phone_expires && (!flight_wifi_online() || monotonic >= phone_expires ||
+                              !flight_phone_address_current())) {
             flight_phone_stop();
             phone_expires = 0;
         }
