@@ -210,6 +210,31 @@ int main(void)
     queue_available = false;
     assert(post("r=25", 4) == ESP_OK && status == 400 && calls == 13);
 
+    assert(post("c=3", 3) == ESP_OK && status == 400 && calls == 14);
+    queue_available = true;
+    const struct {
+        const char *body, *button;
+        flight_ui_action action;
+        unsigned value;
+    } settings[] = {
+        {"t=0", "name=t value=0>Cool", FLIGHT_UI_THEME, 0},
+        {"t=1", "name=t value=1>Warm", FLIGHT_UI_THEME, 1},
+        {"c=0", "name=c value=0>White", FLIGHT_UI_RING_COLOR, FLIGHT_RING_WHITE},
+        {"c=1", "name=c value=1>Cyan", FLIGHT_UI_RING_COLOR, FLIGHT_RING_CYAN},
+        {"c=2", "name=c value=2>Green", FLIGHT_UI_RING_COLOR, FLIGHT_RING_GREEN},
+        {"c=3", "name=c value=3>Amber", FLIGHT_UI_RING_COLOR, FLIGHT_RING_AMBER},
+    };
+    for (size_t i = 0; i < sizeof settings / sizeof *settings; ++i) {
+        assert(strstr(response, settings[i].button));
+        assert(post(settings[i].body, 3) == ESP_OK && status == 303);
+        assert(location && strcmp(location, routes[HTTP_GET].uri) == 0);
+        assert(action == settings[i].action && value == settings[i].value && !station[0]);
+    }
+    assert(calls == 20);
+    const char *const invalid[] = {"c=4", "c=-1", "c=00", "c=3&t=0", "c=a", "t=2", "t=01", "t=1&r=50"};
+    for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i)
+        assert(post(invalid[i], strlen(invalid[i])) == ESP_OK && status == 400 && calls == 20);
+
     flight_phone_stop();
     address = 0x0301a8c0;
     assert(flight_phone_start(enqueue, url, sizeof url));
