@@ -187,6 +187,25 @@ int main(void)
     assert(!latest(DOC("1800000000"), sizeof DOC("1800000000") - 1, stamp + 1800, selected));
     assert(!latest(DOC("1800000000"), sizeof DOC("1800000000") - 1, stamp - 1, selected));
 
+    /* A conflicting pair cannot become valid just by moving the newest
+       frame ahead of it. Identical repeats are harmless. */
+#define SERIES(items) "{\"host\":\"" RAIN_HOST "\",\"radar\":{\"past\":[" items "]}}"
+#define OLD_A "{\"time\":1799999999,\"path\":\"/v2/radar/opaque_id-777\"}"
+#define OLD_B "{\"time\":1799999999,\"path\":\"/v2/radar/opaque_id-778\"}"
+#define NEWEST "{\"time\":1800000000,\"path\":\"/v2/radar/1800000000\"}"
+    assert(!READ(SERIES(OLD_A "," OLD_B "," NEWEST)));
+    assert(!READ(SERIES(NEWEST "," OLD_A "," OLD_B)));
+    assert(!READ(SERIES(OLD_B "," NEWEST "," OLD_A)));
+    assert(!READ(SERIES(OLD_B "," OLD_A "," NEWEST)));
+    assert(!READ(SERIES(NEWEST "," OLD_B "," OLD_A)));
+    assert(!READ(SERIES(OLD_A "," NEWEST "," OLD_B)));
+    assert(READ(SERIES(OLD_A "," NEWEST "," OLD_A)) == stamp);
+    assert(!strcmp(selected, "/v2/radar/1800000000"));
+#undef NEWEST
+#undef OLD_B
+#undef OLD_A
+#undef SERIES
+
     lv_init();
     memset(rgba, 0, sizeof rgba);
     for (size_t i = 0; i < sizeof rgba; i += 4) memcpy(rgba + i, "\030\023\145\201", 4);
