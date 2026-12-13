@@ -904,8 +904,64 @@ static void test_selection_hex_case(void)
     }
 }
 
+static void test_same_response_aircraft_identity(void)
+{
+    const char older[] = "{\"hex\":\"ABCDEF\",\"lat\":33.45,\"lon\":-112.07,\"seen_pos\":9}";
+    const char fresh[] = "{\"hex\":\"aBcDeF\",\"lat\":33.50,\"lon\":-112.07,\"seen_pos\":1,\"flight\":\"AAA\"}";
+    const char other[] = "{\"hex\":\"001abc\",\"lat\":33.46,\"lon\":-112.07,\"seen_pos\":2}";
+    const char tied[] = "{\"hex\":\"abcdef\",\"lat\":33.51,\"lon\":-112.07,\"seen_pos\":1}";
+    const char tied_metadata[] = "{\"hex\":\"ABcDEF\",\"lat\":33.50,\"lon\":-112.07,\"seen_pos\":1,\"flight\":\"ZZZ\"}";
+    const char *order[][5] = {
+        {older, other, fresh, tied, tied_metadata},
+        {tied_metadata, other, tied, older, fresh},
+    };
+    const flight_traffic_query query = {.fetched_at = DEVICE_NOW, .home_lat = HOME_LAT, .home_lon = HOME_LON};
+    flight_traffic traffic;
+    char json[8192];
+    for (size_t i = 0; i < sizeof order / sizeof order[0]; ++i) {
+        int n = snprintf(json, sizeof json, "{\"ac\":[%s,%s,%s,%s,%s]}",
+                         order[i][0], order[i][1], order[i][2], order[i][3], order[i][4]);
+        assert(n > 0 && (size_t)n < sizeof json);
+        assert(flight_traffic_parse(&traffic, json, (size_t)n, DEVICE_NOW) == FLIGHT_PARSE_OK);
+        assert(traffic.count == 2 && !traffic.truncated);
+        assert(!strcmp(traffic.aircraft[0].hex, "abcdef"));
+        assert(!strcmp(traffic.aircraft[1].hex, "001abc"));
+        assert(traffic.aircraft[0].latitude == 33.50 && traffic.aircraft[0].position_age_s == 1);
+        assert(!strcmp(traffic.aircraft[0].callsign, "AAA"));
+        assert(flight_traffic_parse_near(&traffic, json, (size_t)n, &query) == FLIGHT_PARSE_OK);
+        assert(traffic.count == 2 && !traffic.truncated);
+        assert(!strcmp(traffic.aircraft[0].hex, "001abc"));
+        assert(!strcmp(traffic.aircraft[1].hex, "abcdef"));
+        assert(traffic.aircraft[1].latitude == 33.50 && traffic.aircraft[1].position_age_s == 1);
+        assert(!strcmp(traffic.aircraft[1].callsign, "AAA"));
+    }
+
+    /* Canonicalization must run before ranking and truncation even when
+       the final duplicate moves a previously close aircraft out of range. */
+    for (unsigned count = 63; count <= 64; ++count) {
+        int n = snprintf(json, sizeof json, "{\"ac\":[%s", older);
+        for (unsigned i = 0; i < count; ++i) {
+            int added = snprintf(json + n, sizeof json - (size_t)n,
+                                 ",{\"hex\":\"%06x\",\"lat\":33.46,\"lon\":-112.07,\"seen_pos\":2}", i);
+            assert(added > 0 && (size_t)(n + added) < sizeof json);
+            n += added;
+        }
+        int rest = snprintf(json + n, sizeof json - (size_t)n, ",%s]}", fresh);
+        assert(rest > 0 && (size_t)(n + rest) < sizeof json);
+        assert(flight_traffic_parse_near(&traffic, json, (size_t)(n + rest), &query) == FLIGHT_PARSE_OK);
+        assert(traffic.count == 64 && traffic.truncated == (count == 64));
+        const flight_aircraft *candidate = find_hex(&traffic, "abcdef");
+        assert(count == 64 ? !candidate : candidate && candidate->position_age_s == 1);
+        assert(flight_traffic_parse(&traffic, json, (size_t)(n + rest), DEVICE_NOW) == FLIGHT_PARSE_OK);
+        assert(traffic.count == 64 && traffic.truncated == (count == 64));
+        assert(!strcmp(traffic.aircraft[0].hex, "abcdef"));
+        assert(traffic.aircraft[0].position_age_s == 1);
+    }
+}
+
 int main(void)
 {
+    test_same_response_aircraft_identity();
     test_selection_hex_case();
     test_position_age_precision();
     assert(FLIGHT_AIRCRAFT_LIMIT == 64);
