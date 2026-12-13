@@ -58,3 +58,24 @@ change the critical path, and record the reason in issue #1.
   production parser, decoder and compositor, publishing both a transparent
   and a precipitation-covered viewport. Landing CI is active and the native
   device provider path remains open.
+
+### Worker recovery evidence, December 13
+
+- **Isolated HOST recovery** — Temporal CLI 1.10.2 and Python SDK 1.36.0
+  ran the production host suites at [#46 exact head](https://github.com/KtotheG/Flight/commit/714d0a105f0af773855b27affc14fc13a719eb0c).
+  The original worker passed `bash host_tests/radar/run.sh` (38 canvases,
+  radar framing, cache, and bounds), then synced the receipt before its
+  activity completed. After an intentional stop, a replacement rebuilt the
+  exact source in a fresh directory, verified the test and log SHA-256
+  digests, and resumed the same radar activity on attempt two. It then passed
+  `bash host_tests/data/run_tests.sh`, including 512 dispatch states. Each
+  suite executed once. The checks used LVGL 9.3.0, cJSON 1.7.19, and radar
+  ASan/UBSan with local leak detection disabled.
+- **Recovery scope** — The test used separate workers on one host and a
+  shared evidence directory. It did not stop the scheduled worker. R3
+  separately showed a substantive connector geometry check after shell
+  failure and a later shell-backed reproduction and fix. An independent
+  replacement of the scheduled worker and host/storage-loss recovery
+  remain open.
+  [Connector fallback](https://github.com/KtotheG/Flight/issues/1#issuecomment-7665241243) ·
+  [Shell recovery](https://github.com/KtotheG/Flight/issues/1#issuecomment-7665963976)
