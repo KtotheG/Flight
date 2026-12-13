@@ -742,7 +742,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     if (bsp_display_lock(100)) {
         flight_ui_restore(ui, range_tenths_nm, photo, theme);
         flight_ui_set_ring_color(ui, ring_color);
-        flight_ui_render(ui, &view);
+        if (!flight_ui_render(ui, &view)) selected[0] = 0;
         bsp_display_unlock();
         return true;
     }

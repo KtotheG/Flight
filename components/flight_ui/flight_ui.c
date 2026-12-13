@@ -194,13 +194,14 @@ static void update_sweep(lv_timer_t *timer)
     lv_obj_invalidate_area(ui->sweep, &dirty);
 }
 
-static void apply_mode(flight_ui *ui)
+static bool apply_mode(flight_ui *ui)
 {
     bool showing_photo = ui->photo_mode && lv_image_get_src(ui->photo);
     visible(ui->photo, showing_photo);
     visible(ui->lights, showing_photo && lv_image_get_src(ui->lights));
     visible(ui->darkness, showing_photo);
     visible(ui->map_status, ui->photo_mode);
+    return showing_photo;
 }
 
 static void range_clicked(lv_event_t *event)
@@ -601,7 +602,7 @@ bool flight_ui_in_view(float east, float north, bool photo)
            (photo || east * east + north * north <= 1.0f);
 }
 
-void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
+bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
 {
     lv_label_set_text(ui->status, view->status ? view->status : "Offline");
     lv_label_set_text(ui->location, view->location ? view->location : "Home location required");
@@ -619,13 +620,13 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     update_source(ui->lights, view->lights, true);
     lv_obj_set_style_bg_opa(ui->darkness, view->darkness, 0);
     lv_obj_set_style_image_opa(ui->lights, view->lights_opacity, 0);
-    apply_mode(ui);
+    bool showing_photo = apply_mode(ui);
     const flight_ui_track *selected = NULL;
     for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
         track_marker *marker = &ui->track[i];
         const flight_ui_track *track = view->tracks && i < view->track_count ? &view->tracks[i] : NULL;
         if (!track || !track->id || strlen(track->id) != 6 ||
-            !flight_ui_in_view(track->east, track->north, ui->photo_mode)) {
+            !flight_ui_in_view(track->east, track->north, showing_photo)) {
             marker->pressed = false;
             if (marker->button) {
                 lv_obj_remove_state(marker->button, LV_STATE_CHECKED);
@@ -658,6 +659,7 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         visible(marker->button, true);
     }
     render_detail(ui, view, selected);
+    return selected != NULL;
 }
 
 void flight_ui_restore(flight_ui *ui, unsigned range_tenths_nm, bool photo_mode, unsigned theme)

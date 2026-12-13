@@ -470,6 +470,34 @@ static void test(simulation *sim)
     expect(sim, FLIGHT_UI_TRACK, 0, "", events_before + 3);
     expect_detail(root, NULL);
     expect_controls(root, true);
+    /* The same aircraft is visible with imagery and must disappear when the
+       requested Photo view falls back to radar. */
+    static const uint8_t full_pixels[FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT * 2];
+    static const lv_image_dsc_t full_photo = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565,
+                   .w = FLIGHT_UI_WIDTH, .h = FLIGHT_UI_HEIGHT, .stride = FLIGHT_UI_WIDTH * 2},
+        .data = full_pixels, .data_size = sizeof full_pixels
+    };
+    const flight_ui_track outside = {"abcdef", "SIM100", 1.25f, 0};
+    sim->view = (flight_ui_view){.photo = &full_photo, .tracks = &outside, .track_count = 1,
+                                .selected_id = outside.id, .detail = "Selected fixture"};
+    flight_ui_restore(sim->ui, 250, true, 0);
+    bool selected_visible = flight_ui_render(sim->ui, &sim->view);
+    pump();
+    lv_obj_t *outside_marker = lv_obj_get_child(map, 7);
+    if (!selected_visible || lv_obj_has_flag(photo, LV_OBJ_FLAG_HIDDEN) ||
+        !outside_marker || lv_obj_has_flag(outside_marker, LV_OBJ_FLAG_HIDDEN)) {
+        fputs("Photo view did not show aircraft within the rectangular map\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    sim->view.photo = &tiny_photo;
+    selected_visible = flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (selected_visible || !lv_obj_has_flag(photo, LV_OBJ_FLAG_HIDDEN) ||
+        !lv_obj_has_flag(outside_marker, LV_OBJ_FLAG_HIDDEN)) {
+        fputs("Radar fallback displayed an aircraft outside the range circle\n", stderr);
+        exit(EXIT_FAILURE);
+    }
     puts("SDL pointer workflow passed: range, mode, theme, track details, scroll, expiry, switch, close, five weather tabs, "
          "report scrolling, full-screen map, controls toggle, ICAO keyboard, relocation confirmation/cancel, offline view, and ring colors");
 }

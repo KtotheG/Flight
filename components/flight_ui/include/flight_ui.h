@@ -59,7 +59,8 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
 /* Shared by selection lifetime and marker rendering. Projection alone
  * does not clip aircraft from a previous, wider range. */
 bool flight_ui_in_view(float east, float north, bool photo);
-void flight_ui_render(flight_ui *ui, const flight_ui_view *view);
+/* Return whether the selected track survived clipping in the displayed map. */
+bool flight_ui_render(flight_ui *ui, const flight_ui_view *view);
 /* Range values use tenths of a nautical mile (25 means 2.5 NM). */
 void flight_ui_restore(flight_ui *ui, unsigned range_tenths_nm, bool photo_mode, unsigned theme);
 void flight_ui_set_ring_color(flight_ui *ui, unsigned color);
