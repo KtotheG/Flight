@@ -43,7 +43,7 @@ sed -n '/^static void wake_display(/,/^static void close_dialog(/{ /^static void
     -fno-sanitize-recover=all -I"$refresh_dir" host_tests/data/test_display_wake.c -o "$out4"
 "$out4"
 
-sed -n '/^static int64_t awc_/p; /^static int awc_request(/,/^}/p; /^static bool refresh_nearest(/,/^}/p; /^static void refresh_awc(/,/^}/p; /^static void refresh_weather(/,/^}/p' \
+sed -n '/^#define AWC_STATION_SWITCH_INTERVAL /p; /^static int64_t awc_/p; /^static char awc_/p; /^static int awc_request(/,/^}/p; /^static bool refresh_nearest(/,/^}/p; /^static void refresh_awc(/,/^}/p; /^static void refresh_weather(/,/^}/p' \
     main/main.c > "$refresh_dir/awc.inc"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
     -fno-sanitize-recover=all -Icomponents/flight_data/include -I"$refresh_dir" -I"$CJSON_DIR" \
