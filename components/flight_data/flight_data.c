@@ -84,9 +84,9 @@ static int64_t utc_time(const char *iso)
     return ((int64_t)days * 24 + values[3]) * 3600 + values[4] * 60 + values[5];
 }
 
-flight_parse_result flight_weather_parse(flight_weather *out, flight_report_type type,
-                                        const char *icao, const char *json, size_t length,
-                                        int64_t fetched_at)
+static flight_parse_result parse_weather(flight_weather *out, flight_report_type type,
+                                         const char *icao, const char *json, size_t length,
+                                         int64_t fetched_at, bool refresh)
 {
     char station[5];
     if (!out || (type != FLIGHT_METAR && type != FLIGHT_TAF) ||
@@ -120,8 +120,29 @@ flight_parse_result flight_weather_parse(flight_weather *out, flight_report_type
     const bool empty = cJSON_GetArraySize(document) == 0;
     cJSON_Delete(document);
     if (!empty && !next.text[0]) return FLIGHT_PARSE_INVALID;
+    /* A delayed response must not replace newer weather. Accept equal
+       timestamps for corrections and allow recovery after a clock rollback. */
+    if (refresh && !empty && out->type == type && !memcmp(out->icao, station, sizeof station) &&
+        out->reported_at <= fetched_at && next.reported_at < out->reported_at) {
+        out->refresh_failed = true;
+        return FLIGHT_PARSE_INVALID;
+    }
     *out = next;
     return empty ? FLIGHT_PARSE_EMPTY : FLIGHT_PARSE_OK;
+}
+
+flight_parse_result flight_weather_parse(flight_weather *out, flight_report_type type,
+                                        const char *icao, const char *json, size_t length,
+                                        int64_t fetched_at)
+{
+    return parse_weather(out, type, icao, json, length, fetched_at, false);
+}
+
+flight_parse_result flight_weather_refresh(flight_weather *out, flight_report_type type,
+                                        const char *icao, const char *json, size_t length,
+                                        int64_t fetched_at)
+{
+    return parse_weather(out, type, icao, json, length, fetched_at, true);
 }
 
 static bool bounded_number(const cJSON *item, double minimum, double maximum)
