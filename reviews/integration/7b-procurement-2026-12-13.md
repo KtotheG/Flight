@@ -97,3 +97,26 @@ run metadata and bench checklist. All three binary hashes matched each
 package manifest. The offline bench helper prepared both revisions and
 reported the expected addresses with no device attached.
 [Package run](https://github.com/KtotheG/Flight/actions/runs/49034422658)
+
+## Updated bench package after the radar and marker landings
+
+The December 13 integration candidate
+[f253c7a7888db81edff2040fd05f733a19483156](https://github.com/KtotheG/Flight/commit/f253c7a7888db81edff2040fd05f733a19483156)
+completed its [landing build](https://github.com/KtotheG/Flight/actions/runs/49070785550).
+Downloaded both artifacts and verified Actions archive digests, all six
+manifest entries, P4 revision headers and segment/digest validity, and
+the partition table boundaries. The NVS region still starts at 0x9000
+and is outside the three packaged writes.
+
+| Profile | Package | Inner ZIP SHA-256 |
+| --- | --- | --- |
+| Early | [Artifact 16657773085](https://github.com/KtotheG/Flight/actions/runs/49070785550/artifacts/16657773085) | `f71895a1c6728e23548dd907f2faf6e85db9b3ce75b862981970e4b0af0815a6` |
+| Rev3 | [Artifact 16657738349](https://github.com/KtotheG/Flight/actions/runs/49070785550/artifacts/16657738349) | `08d88c5f8c1bbc34cbff34157700d54b3c8a1dc1a608f44abb84e86722bb15d8` |
+
+The [rev3 emulator logs](https://github.com/KtotheG/Flight/actions/runs/49070785550/artifacts/16657962500)
+showed three successful boots with saved home. Legacy 50 NM settings were
+restored, invalid settings fell back to 25 NM and white, and saved 2.5 NM and
+amber settings were retained. The separate
+[production network run](https://github.com/KtotheG/Flight/actions/runs/49070789070)
+was canceled. These are bench package checks. Live networking and physical
+acceptance remain open.
