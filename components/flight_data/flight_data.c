@@ -373,12 +373,8 @@ double flight_aircraft_position_age_s(const flight_traffic *traffic, const fligh
     /* UTC and uptime measure the same interval. Never add them together. */
     if (traffic->has_mono_clock)
         elapsed = fmax(elapsed, traffic->elapsed_ms / 1000.0);
-    if (traffic->provider_time_known && traffic->provider_now_ms > 0 &&
-        aircraft->position_time_ms > 0) {
-        double at_receipt = (double)(traffic->provider_now_ms - aircraft->position_time_ms) / 1000.0;
-        if (at_receipt < 0) at_receipt = 0;
-        return at_receipt + elapsed;
-    }
+    /* position_time_ms is rounded for the timestamp. Keep the original
+       seen_pos precision for alert and expiry comparisons. */
     if (!isfinite(aircraft->position_age_s) || aircraft->position_age_s < 0)
         return INFINITY;
     return aircraft->position_age_s + elapsed;
