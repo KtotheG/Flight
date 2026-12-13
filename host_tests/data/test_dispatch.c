@@ -30,15 +30,17 @@ static void refresh_weather(int tick, int now)
     ++calls;
 }
 
-static bool lock_available;
+static bool lock_available, selected_visible;
+static char selected[7];
 static unsigned renders, unlocks, queued;
 static int commands;
 static unsigned uxQueueMessagesWaiting(int queue) { assert(queue == commands); return queued; }
 static bool bsp_display_lock(unsigned timeout) { assert(timeout == 100); return lock_available; }
 static void bsp_display_unlock(void) { ++unlocks; }
+#define rain_layer_update(...) ((void)0)
 #define flight_ui_restore(...) ((void)0)
 #define flight_ui_set_ring_color(...) ((void)0)
-#define flight_ui_render(...) (++renders)
+#define flight_ui_render(...) (++renders, selected_visible)
 
 #include "pending.inc"
 
@@ -60,7 +62,10 @@ int main(void)
             calls = renders = unlocks = 0;
             lock_available = monotonic || !(mask & 32);
             queued = !monotonic && (mask & 64);
+            selected[0] = 'a';
+            selected_visible = monotonic % 2 == 0;
             bool rendered = render();
+            assert((selected[0] != 0) == (!lock_available || selected_visible));
             assert(rendered == lock_available && renders == rendered && unlocks == renders);
             /* Aircraft publication after the snapshot or during an SD lookup.
                wait_for_display consumes this signal on the next iteration. */

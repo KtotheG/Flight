@@ -37,6 +37,8 @@ jobs:
       - run: CJSON_DIR="$RUNNER_TEMP/cjson" bash host_tests/phone/run_tests.sh
       - run: cmake -S host_tests/ui -B build/simulator -DLVGL_DIR="$RUNNER_TEMP/lvgl"
       - run: cmake --build build/simulator --parallel
+      - name: Radar frame, cache, and bounds regressions
+        run: LVGL_DIR="$RUNNER_TEMP/lvgl" CJSON_DIR="$RUNNER_TEMP/cjson" UI_BUILD="$PWD/build/simulator" bash host_tests/radar/run.sh
       - run: ctest --test-dir build/simulator --output-on-failure
   p4:
     runs-on: ubuntu-24.04

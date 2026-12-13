@@ -59,8 +59,14 @@ sed -n '/^        \/\* At most one foreground HTTPS/,/^    }$/ { /^    }$/!p; }'
     host_tests/data/test_dispatch.c -o "$out4"
 "$out4"
 
+# Validate recovered station preferences with mock NVS.
 sed -n '/^static void restore_stations(/,/^}/p' main/main.c > "$refresh_dir/restore_stations.inc"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
     -fno-sanitize-recover=all -Icomponents/flight_data/include -I"$refresh_dir" -I"$CJSON_DIR" \
     components/flight_data/flight_data.c "$CJSON_DIR/cJSON.c" host_tests/data/test_restore_stations.c -lm -o "$out4"
+"$out4"
+
+# Exercise the optional aircraft timing diagnostic with a deterministic clock.
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \
+    -fno-sanitize-recover=all -Imain host_tests/data/test_freshness_timing.c -o "$out4"
 "$out4"

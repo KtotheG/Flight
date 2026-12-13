@@ -23,6 +23,11 @@ typedef struct {
     /* East and north offsets in units of the selected radius. */
     float east;
     float north;
+    /* Bearings are clockwise from true north, valid only when marked known. */
+    float true_heading_deg;
+    float ground_track_deg;
+    bool true_heading_known;
+    bool ground_track_known;
 } flight_ui_track;
 
 typedef struct {
@@ -33,10 +38,16 @@ typedef struct {
     const char *map_status;
     const void *photo;
     const void *lights;
+    const void *rain;
+    const char *rain_status;
     lv_opa_t darkness;
     lv_opa_t lights_opacity;
     const flight_ui_track *tracks;
     size_t track_count;
+    /* Fresh selection only. Clear both when the position expires.
+       FLIGHT_UI_TRACK carries a six-character ID or "" to close. */
+    const char *selected_id;
+    const char *detail;
 } flight_ui_view;
 
 typedef enum {
@@ -52,10 +63,15 @@ typedef struct flight_ui flight_ui;
 /* Create and update from the LVGL thread or under the board's display lock.
    Snapshot text and file paths are copied. Image descriptors remain borrowed until replaced. */
 flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void *context);
-void flight_ui_render(flight_ui *ui, const flight_ui_view *view);
+/* Shared by selection lifetime and marker rendering. Projection alone
+ * does not clip aircraft from a previous, wider range. */
+bool flight_ui_in_view(float east, float north, bool photo);
+/* Return whether the selected track survived clipping in the displayed map. */
+bool flight_ui_render(flight_ui *ui, const flight_ui_view *view);
 /* Range values use tenths of a nautical mile (25 means 2.5 NM). */
 void flight_ui_restore(flight_ui *ui, unsigned range_tenths_nm, bool photo_mode, unsigned theme);
 void flight_ui_set_ring_color(flight_ui *ui, unsigned color);
+bool flight_ui_rain_enabled(const flight_ui *ui);
 void flight_ui_destroy(flight_ui *ui);
 
 #endif

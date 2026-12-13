@@ -843,9 +843,51 @@ static void test_snapshot_clock_correction(void)
     assert(flight_traffic_status(&replay, DEVICE_NOW + 1) == FLIGHT_STALE);
 }
 
+static void test_aircraft_details(void)
+{
+    flight_traffic t = {0};
+    char text[384];
+    const char sample[] =
+        "{\"ac\":[{\"hex\":\"123abc\",\"lat\":33,\"lon\":-112,\"seen_pos\":3.5,"
+        "\"gs\":129.9,\"track\":359.9,\"squawk\":\"7700\",\"emergency\":\"general\"},"
+        "{\"hex\":\"456def\",\"lat\":33,\"lon\":-112,\"seen_pos\":1,\"gs\":-1,\"track\":400}]}";
+    assert(flight_traffic_parse(&t, sample, strlen(sample), DEVICE_NOW) == FLIGHT_PARSE_OK);
+    strcpy(t.provider, "adsb.fi");
+    const flight_aircraft *a = find_hex(&t, "123abc");
+    assert(flight_aircraft_detail(text, sizeof text, &t, a, DEVICE_NOW, false, true));
+    assert(strstr(text, "STALE") && strstr(text, "adsb.fi (previous range)") &&
+           strstr(text, "3.5 s") && strstr(text, "130 kt") && strstr(text, "000 deg") &&
+           strstr(text, "7700") && strstr(text, "general") && strstr(text, "ICAO 123abc"));
+    assert(!flight_aircraft_detail(text, 8, &t, a, DEVICE_NOW, false, false) && !text[0]);
+    assert(!flight_aircraft_detail(text, sizeof text, &t, a, DEVICE_NOW + 57, false, false));
+    assert(!text[0]);
+    a = find_hex(&t, "456def");
+    assert(flight_aircraft_detail(text, sizeof text, &t, a, DEVICE_NOW, false, false));
+    assert(strstr(text, "speed Unknown") && strstr(text, "Track Unknown") && !strstr(text, "7700"));
+}
+
+static void test_position_age_precision(void)
+{
+    const char body[] = "{\"now\":1796911490,\"ac\":["
+        "{\"hex\":\"abc123\",\"lat\":33.45,\"lon\":-112.07,\"seen_pos\":29.0004},"
+        "{\"hex\":\"abc124\",\"lat\":33.45,\"lon\":-112.07,\"seen_pos\":29}]}";
+    flight_traffic t;
+    assert(flight_traffic_parse(&t, body, sizeof body - 1, DEVICE_NOW) == FLIGHT_PARSE_OK);
+    assert(t.count == 2 && t.provider_time_known);
+    const flight_aircraft *older = find_hex(&t, "abc123");
+    const flight_aircraft *exact = find_hex(&t, "abc124");
+    assert(older && exact && older->position_time_ms == exact->position_time_ms);
+    assert(flight_aircraft_alert_eligible(&t, exact, DEVICE_NOW + 1));
+    assert(!flight_aircraft_alert_eligible(&t, older, DEVICE_NOW + 1));
+    flight_traffic_expire(&t, DEVICE_NOW + 31, FLIGHT_POSITION_STALE_S);
+    assert(t.count == 1 && find_hex(&t, "abc124"));
+}
+
 int main(void)
 {
+    test_position_age_precision();
     assert(FLIGHT_AIRCRAFT_LIMIT == 64);
+    test_aircraft_details();
     test_contract_fields();
     test_replayed_snapshot();
     test_nearest_and_stale();

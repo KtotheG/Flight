@@ -96,5 +96,35 @@ int main(void)
     assert(requests == 10);
     refresh_weather(5717, 25400); /* Stale area report must not suppress a lookup. */
     assert(requests == 11);
-    puts("AWC reuse, station isolation and shared throttling passed");
+    /* A late response must not roll the selected station back. */
+    assert(reports[FLIGHT_METAR].reported_at == 19999);
+    response = "[{\"icaoId\":\"KJFK\",\"obsTime\":19990,\"rawOb\":\"old\"}]";
+    refresh_awc(FLIGHT_METAR, "KJFK", 6100, 25401);
+    assert(reports[FLIGHT_METAR].reported_at == 19999);
+    assert(reports[FLIGHT_METAR].refresh_failed);
+    response = "[{\"icaoId\":\"KJFK\",\"obsTime\":19999,\"rawOb\":\"corrected\"}]";
+    refresh_awc(FLIGHT_METAR, "KJFK", 6500, 25402);
+    assert(!strcmp(reports[FLIGHT_METAR].text, "corrected"));
+    assert(!reports[FLIGHT_METAR].refresh_failed);
+    response = "[{\"icaoId\":\"KLGA\",\"obsTime\":19900,\"rawOb\":\"other\"}]";
+    refresh_awc(FLIGHT_METAR, "KLGA", 6900, 25403);
+    assert(!strcmp(reports[FLIGHT_METAR].text, "other"));
+    status = 204;
+    refresh_awc(FLIGHT_METAR, "KLGA", 7300, 25404);
+    assert(!reports[FLIGHT_METAR].text[0]);
+    status = 200;
+    response = "[{\"icaoId\":\"KJFK\",\"issueTime\":\"2026-12-06T23:33:00Z\","
+               "\"rawTAF\":\"latest\",\"validTimeTo\":1796709600}]";
+    refresh_awc(FLIGHT_TAF, "KJFK", 7700, 1796601600);
+    response = "[{\"icaoId\":\"KJFK\",\"issueTime\":\"2026-12-06T22:33:00Z\","
+               "\"rawTAF\":\"earlier\",\"validTimeTo\":1796709600}]";
+    refresh_awc(FLIGHT_TAF, "KJFK", 8100, 1796602000);
+    assert(!strcmp(reports[FLIGHT_TAF].text, "latest"));
+    assert(reports[FLIGHT_TAF].refresh_failed);
+    assert(reports[FLIGHT_TAF].fetched_at == 1796601600);
+    /* Recover when the cached issue time lies ahead of a corrected clock. */
+    refresh_awc(FLIGHT_TAF, "KJFK", 8500, 1796598000);
+    assert(!strcmp(reports[FLIGHT_TAF].text, "earlier"));
+    assert(!reports[FLIGHT_TAF].refresh_failed);
+    puts("AWC reuse, station isolation, throttling and report ordering passed");
 }

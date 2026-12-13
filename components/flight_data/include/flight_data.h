@@ -94,7 +94,13 @@ typedef struct {
     bool military;
     bool positioned;
     int64_t position_time_ms;
+    int16_t ground_speed_kt, track_deg; /* -1 when unavailable */
     double distance_nm;
+    /* True-north bearings in [0, 360). Zero is north when marked known. */
+    float true_heading_deg;
+    float ground_track_deg;
+    bool true_heading_known;
+    bool ground_track_known;
 } flight_aircraft;
 
 typedef struct {
@@ -130,6 +136,10 @@ bool flight_weather_nearest(const char *json, size_t length, double latitude, do
 flight_parse_result flight_weather_parse(flight_weather *out, flight_report_type type,
                                         const char *icao, const char *json, size_t length,
                                         int64_t fetched_at);
+/* Requires an initialized cache. Older same-station reports mark it stale. */
+flight_parse_result flight_weather_refresh(flight_weather *out, flight_report_type type,
+                                        const char *icao, const char *json, size_t length,
+                                        int64_t fetched_at);
 flight_parse_result flight_atis_parse(flight_weather *out, const char *icao, const char *json,
                                       size_t length, int64_t fetched_at);
 /* Use catalog provenance to select the actual station type before reading MADIS HF. */
@@ -150,6 +160,8 @@ void flight_traffic_sample_clock(flight_traffic *traffic, int64_t mono_ms);
 /* Provider-derived age: seen_pos plus elapsed time since receipt. */
 double flight_aircraft_position_age_s(const flight_traffic *traffic, const flight_aircraft *aircraft,
                                      int64_t device_now_s);
+bool flight_aircraft_detail(char *out, size_t capacity, const flight_traffic *traffic,
+                            const flight_aircraft *a, int64_t now, bool stale, bool previous_range);
 /* True only when the record is positioned and its position age is fresh. */
 bool flight_aircraft_alert_eligible(const flight_traffic *traffic, const flight_aircraft *aircraft,
                                    int64_t device_now_s);

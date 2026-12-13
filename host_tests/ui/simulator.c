@@ -14,6 +14,7 @@ typedef struct {
     unsigned value;
     unsigned events;
     char text[16];
+    char selected_id[7];
     flight_ui_track tracks[2];
 } simulation;
 
@@ -36,6 +37,11 @@ static void dispatch(flight_ui_action action, unsigned value, const char *text, 
     ++sim->events;
     snprintf(sim->text, sizeof sim->text, "%s", text ? text : "");
     if (action == FLIGHT_UI_RANGE) {
+        lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
+        lv_obj_t *map = lv_obj_get_child(root, 0);
+        if (!lv_obj_has_flag(lv_obj_get_child(map, 3), LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+        sim->view.rain = NULL;
+        sim->view.rain_status = NULL;
         project_fixture(sim, value);
     } else if (action == FLIGHT_UI_WEATHER) {
         const char *const reports[] = {
@@ -44,7 +50,14 @@ static void dispatch(flight_ui_action action, unsigned value, const char *text, 
         };
         sim->view.weather = reports[value];
     } else if (action == FLIGHT_UI_TRACK) {
-        sim->view.traffic = "Fixture aircraft SIM100\nAltitude 5200 ft";
+        snprintf(sim->selected_id, sizeof sim->selected_id, "%s", text);
+        sim->view.selected_id = sim->selected_id;
+        sim->view.detail = !text[0] ? NULL : !strcmp(text, "abcdef") ?
+            "SIM100   |   5,200 ft\nPosition 3 s old   |   0.0 NM from home\n"
+            "Ground speed   218 kt\nTrack   087 deg   |   Heading unknown\n"
+            "Vertical rate   +600 ft/min\nSquawk   1243\n"
+            "Registration   Unknown\nAircraft type   Unknown\nOperator   Unknown" :
+            "SIM204   |   Altitude unavailable";
     } else if (action == FLIGHT_UI_RELOCATE) {
         sim->view.location = "Home setup requested (simulated)";
     }
@@ -107,17 +120,17 @@ static void click(int x, int y)
     pointer_button(x, y, SDL_MOUSEBUTTONUP);
 }
 
-static void scroll_report(void)
+static void scroll_report(int start_y)
 {
     SDL_Event event = {0};
     event.button.windowID = SDL_GetWindowID(sim_window());
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = 810;
-    event.button.y = 515;
+    event.button.y = start_y;
     event.type = SDL_MOUSEBUTTONDOWN;
     SDL_PushEvent(&event);
     pump();
-    for (int y = 490; y >= 365; y -= 25) {
+    for (int y = start_y - 25; y >= start_y - 150; y -= 25) {
         event = (SDL_Event){0};
         event.type = SDL_MOUSEMOTION;
         event.motion.windowID = SDL_GetWindowID(sim_window());
@@ -132,7 +145,7 @@ static void scroll_report(void)
     event.button.windowID = SDL_GetWindowID(sim_window());
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = 810;
-    event.button.y = 365;
+    event.button.y = start_y - 150;
     SDL_PushEvent(&event);
     pump();
 }
@@ -159,12 +172,193 @@ static void expect_controls(lv_obj_t *root, bool shown)
     }
 }
 
+static void expect_detail(lv_obj_t *root, const char *expected)
+{
+    lv_obj_t *card = lv_obj_get_child(root, 5);
+    lv_obj_t *body = lv_obj_get_child(card, 2);
+    if (lv_obj_has_flag(card, LV_OBJ_FLAG_HIDDEN) != !expected ||
+        lv_obj_has_flag(lv_obj_get_child(root, 4), LV_OBJ_FLAG_HIDDEN) != !!expected ||
+        strcmp(lv_label_get_text(lv_obj_get_child(body, 0)), expected ? expected : "")) {
+        fputs("Aircraft details and weather visibility disagree with selection\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+}
+
+enum { ICON_SAMPLE = 48 };
+
+static void read_aircraft(int center_x, int center_y, uint32_t pixels[ICON_SAMPLE][ICON_SAMPLE])
+{
+    SDL_Rect area = {center_x - ICON_SAMPLE / 2, center_y - ICON_SAMPLE / 2,
+                     ICON_SAMPLE, ICON_SAMPLE};
+    SDL_Renderer *renderer = SDL_GetRenderer(sim_window());
+    if (SDL_RenderReadPixels(renderer, &area, SDL_PIXELFORMAT_ARGB8888, pixels,
+                             ICON_SAMPLE * sizeof(uint32_t))) {
+        fprintf(stderr, "Could not read aircraft pixels: %s\n", SDL_GetError());
+        exit(EXIT_FAILURE);
+    }
+}
+
+static bool airplane_pixel(uint32_t color)
+{
+    return ((color >> 16) & 255) >= 210 && ((color >> 8) & 255) >= 210 && (color & 255) >= 210;
+}
+
+static void test_marker_bearings(simulation *sim)
+{
+    static const unsigned ranges[] = {10, 25, 50, 100, 250, 300, 400, 500, 1000};
+    static const unsigned spans[] = {40, 40, 40, 40, 25, 21, 16, 13, 12};
+    static const char *const names[] = {"1", "2.5", "5", "10", "25", "30", "40", "50", "100"};
+    const char *capture_dir = getenv("FLIGHT_SIM_AIRCRAFT_DIR");
+    lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
+    lv_obj_t *map = lv_obj_get_child(root, 0);
+    lv_obj_t *sweep = lv_obj_get_child_by_type(map, -1, &lv_obj_class);
+    lv_obj_add_flag(sweep, LV_OBJ_FLAG_HIDDEN);
+    if (!lv_obj_has_flag(lv_obj_get_child(root, 3), LV_OBJ_FLAG_HIDDEN)) click(950, 570);
+    flight_ui_set_ring_color(sim->ui, FLIGHT_RING_WHITE);
+    flight_ui_track track = {.id = "abcdef", .label = "SIM100", .true_heading_known = true};
+    sim->view = (flight_ui_view){.tracks = &track, .track_count = 1,
+                               .location = "Tucson simulator", .status = "Simulated aircraft"};
+    lv_obj_t *marker = lv_obj_get_child_by_type(map, 0, &lv_button_class);
+    int hit_width = lv_obj_get_width(marker), hit_height = lv_obj_get_height(marker);
+    uint32_t pixels[ICON_SAMPLE][ICON_SAMPLE], north[ICON_SAMPLE][ICON_SAMPLE];
+    uint32_t reference_north[ICON_SAMPLE][ICON_SAMPLE];
+    for (size_t i = 0; i < sizeof ranges / sizeof *ranges; ++i) {
+        flight_map projection;
+        if (!flight_map_init(&projection, 32222600, -110974700, ranges[i]) ||
+            !flight_map_project(&projection, 32.2226, -110.9727, &track.east, &track.north))
+            exit(EXIT_FAILURE);
+        flight_ui_restore(sim->ui, ranges[i], false, 0);
+        track.true_heading_deg = 0;
+        flight_ui_render(sim->ui, &sim->view);
+        pump();
+        int x = FLIGHT_UI_WIDTH / 2 + (int)(track.east * FLIGHT_UI_HEIGHT / 2);
+        int y = FLIGHT_UI_HEIGHT / 2 - (int)(track.north * FLIGHT_UI_HEIGHT / 2);
+        read_aircraft(x, y, north);
+        if (ranges[i] == 250) memcpy(reference_north, north, sizeof reference_north);
+        if (capture_dir) {
+            char path[256];
+            snprintf(path, sizeof path, "%s/range-%s.bmp", capture_dir, names[i]);
+            capture(path);
+        }
+        int top = ICON_SAMPLE, bottom = -1;
+        unsigned widest = 0;
+        for (int row = 0; row < ICON_SAMPLE; ++row) {
+            unsigned width = 0;
+            for (int col = 0; col < ICON_SAMPLE; ++col) width += airplane_pixel(north[row][col]);
+            if (width) {
+                if (top == ICON_SAMPLE) top = row;
+                bottom = row;
+                if (width > widest) widest = width;
+            }
+        }
+        lv_area_t bounds;
+        lv_obj_get_coords(marker, &bounds);
+        if (abs(bottom - top + 1 - (int)spans[i]) > 3 || widest < spans[i] / 2 ||
+            bounds.x1 + hit_width / 2 != x || bounds.y1 + 26 != y ||
+            lv_obj_get_width(marker) != hit_width || lv_obj_get_height(marker) != hit_height ||
+            hit_width < 44 || hit_height < 44) {
+            fprintf(stderr, "Aircraft silhouette, anchor or touch target failed at %s NM (height %d, width %u)\n",
+                    names[i], bottom - top + 1, widest);
+            exit(EXIT_FAILURE);
+        }
+        track.true_heading_deg = 90;
+        track.ground_track_known = true;
+        track.ground_track_deg = 180;
+        flight_ui_render(sim->ui, &sim->view);
+        pump();
+        read_aircraft(x, y, pixels);
+        unsigned reference = 0, overlap = 0, unchanged = 0;
+        for (int row = 1; row < ICON_SAMPLE; ++row) {
+            for (int col = 1; col < ICON_SAMPLE; ++col) {
+                if (!airplane_pixel(north[row][col])) continue;
+                ++reference;
+                overlap += airplane_pixel(pixels[col][ICON_SAMPLE - row]);
+                unchanged += airplane_pixel(pixels[row][col]);
+            }
+        }
+        if (overlap * 10 < reference * 7 || overlap <= unchanged) {
+            fprintf(stderr, "Aircraft did not rotate clockwise at %s NM (%u/%u, unchanged %u)\n",
+                    names[i], overlap, reference, unchanged);
+            exit(EXIT_FAILURE);
+        }
+        if (capture_dir) {
+            char path[256];
+            snprintf(path, sizeof path, "%s/rotate-%s.bmp", capture_dir, names[i]);
+            capture(path);
+        }
+    }
+    /* The smallest visual aircraft still uses the full touch target. */
+    unsigned before = sim->events;
+    click(FLIGHT_UI_WIDTH / 2 + 32, FLIGHT_UI_HEIGHT / 2 + 9);
+    expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", before + 1);
+    click(950, 570);
+    track.true_heading_known = false;
+    flight_ui_restore(sim->ui, 250, false, 0);
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    lv_obj_t *name = lv_obj_get_child(marker, 0);
+    if (strcmp(lv_label_get_text(name), "SIM100")) exit(EXIT_FAILURE);
+    int x = FLIGHT_UI_WIDTH / 2 + (int)(track.east * FLIGHT_UI_HEIGHT / 2);
+    int y = FLIGHT_UI_HEIGHT / 2 - (int)(track.north * FLIGHT_UI_HEIGHT / 2);
+    read_aircraft(x, y, pixels);
+    unsigned matched = 0, reference = 0;
+    for (int row = 1; row < ICON_SAMPLE; ++row) {
+        for (int col = 1; col < ICON_SAMPLE; ++col) {
+            if (!airplane_pixel(reference_north[row][col])) continue;
+            ++reference;
+            matched += airplane_pixel(pixels[ICON_SAMPLE - row][ICON_SAMPLE - col]);
+        }
+    }
+    if (!reference || matched * 10 < reference * 7) {
+        fputs("Ground track did not rotate the airplane when heading was missing\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    track.ground_track_known = false;
+    flight_ui_set_ring_color(sim->ui, FLIGHT_RING_AMBER);
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (strcmp(lv_label_get_text(name), "SIM100 ?")) exit(EXIT_FAILURE);
+    /* Use the brightest possible photo and its night rendering. The
+       palette fill and the black outline must survive both backgrounds. */
+    static uint16_t bright[FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT];
+    memset(bright, 255, sizeof bright);
+    const lv_image_dsc_t backing = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565,
+                   .w = FLIGHT_UI_WIDTH, .h = FLIGHT_UI_HEIGHT, .stride = FLIGHT_UI_WIDTH * 2},
+        .data = (const uint8_t *)bright, .data_size = sizeof bright
+    };
+    sim->view.photo = &backing;
+    flight_ui_restore(sim->ui, 250, true, 0);
+    for (unsigned dark = 0; dark <= 1; ++dark) {
+        sim->view.darkness = dark ? LV_OPA_90 : LV_OPA_TRANSP;
+        flight_ui_render(sim->ui, &sim->view);
+        pump();
+        read_aircraft(x, y, pixels);
+        const uint32_t center = pixels[ICON_SAMPLE / 2][ICON_SAMPLE / 2];
+        bool dark_outline = false;
+        for (int dx = 3; dx <= 5; ++dx) {
+            uint32_t edge = pixels[ICON_SAMPLE / 2 - 7][ICON_SAMPLE / 2 + dx];
+            if ((edge & 0xffffffu) < 0x181818u) dark_outline = true;
+        }
+        if (((center >> 16) & 255) < 210 || ((center >> 8) & 255) < 150 ||
+            (center & 255) > 130 || (dark == 0 && !dark_outline)) {
+            fputs("Aircraft color or outline lost contrast against the photo\n", stderr);
+            exit(EXIT_FAILURE);
+        }
+    }
+    sim->view.photo = NULL;
+    flight_ui_render(sim->ui, &sim->view);
+    lv_obj_remove_flag(sweep, LV_OBJ_FLAG_HIDDEN);
+    sim->view.tracks = sim->tracks;
+    sim->view.track_count = 2;
+}
+
 static void test(simulation *sim)
 {
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
     expect_controls(root, false);
     lv_obj_t *map = lv_obj_get_child(root, 0);
-    lv_obj_t *outer_ring = lv_obj_get_child(map, 5);
+    lv_obj_t *outer_ring = lv_obj_get_child(map, 6);
     lv_obj_t *west_marker = lv_obj_get_child(map, -1);
     lv_area_t ring_before, ring_after, marker_before, marker_after;
     lv_obj_get_coords(outer_ring, &ring_before);
@@ -172,9 +366,58 @@ static void test(simulation *sim)
     const char *range_25_capture = getenv("FLIGHT_SIM_RADAR_25");
     const char *range_50_capture = getenv("FLIGHT_SIM_RADAR_50");
     if (range_25_capture) capture(range_25_capture);
+    /* Weather radar can be enabled directly from the bare map. */
+    lv_obj_t *rain_button = lv_obj_get_child(root, 7);
+    lv_obj_t *rain_label = lv_obj_get_child(rain_button, 0);
+    if (!lv_obj_is_visible(rain_button) ||
+        strcmp(lv_label_get_text(rain_label), "Weather radar\nOff"))
+        exit(EXIT_FAILURE);
+    /* Exercise the precipitation controls with a bounded synthetic overlay. */
+    static uint32_t rain_pixels[FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT];
+    static const lv_image_dsc_t rain = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+                   .w = FLIGHT_UI_WIDTH, .h = FLIGHT_UI_HEIGHT, .stride = FLIGHT_UI_WIDTH * 4},
+        .data_size = sizeof rain_pixels, .data = (const uint8_t *)rain_pixels
+    };
+    lv_obj_t *layer = lv_obj_get_child(map, 3);
+    click(800, 570);
+    if (!flight_ui_rain_enabled(sim->ui) || sim->events ||
+        strcmp(lv_label_get_text(rain_label), "Weather radar\nOn (45%)"))
+        exit(EXIT_FAILURE);
+    expect_controls(root, false);
     click(950, 570);
     expect_controls(root, true);
+    lv_obj_t *mode_label = lv_obj_get_child(lv_obj_get_child(lv_obj_get_child(root, 3), 1), 0);
+    if (strcmp(lv_label_get_text(mode_label), "Map: Radar")) exit(EXIT_FAILURE);
+    sim->view.rain = &rain;
+    sim->view.map_status = FLIGHT_PHOTO_CREDIT " | NASA VIIRS";
+    sim->view.rain_status = "RainViewer.com | Radar 23:59 UTC | STALE | Blank may mean no coverage";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    /* Keep the timestamp between map credit and the movable inspector. */
+    lv_obj_t *caption = lv_obj_get_child(root, -4);
+    lv_area_t bounds, credit;
+    lv_obj_get_coords(caption, &bounds);
+    lv_obj_get_coords(lv_obj_get_child(root, 2), &credit);
+    if (!lv_obj_is_visible(caption) || !lv_obj_check_type(caption, &lv_label_class) ||
+        strcmp(lv_label_get_text(caption), sim->view.rain_status) ||
+        bounds.y1 <= credit.y2 || bounds.y2 >= 112 || bounds.x2 >= 620) {
+        fprintf(stderr, "Radar caption outside safe strip y=%d..%d credit ends %d\n",
+                bounds.y1, bounds.y2, credit.y2);
+        exit(EXIT_FAILURE);
+    }
+    if (lv_obj_has_flag(layer, LV_OBJ_FLAG_HIDDEN) || lv_image_get_src(layer) != &rain)
+        exit(EXIT_FAILURE);
+    click(800, 570);
+    if (lv_obj_get_style_image_opa(layer, 0) != 191 ||
+        strcmp(lv_label_get_text(rain_label), "Weather radar\nOn (75%)"))
+        exit(EXIT_FAILURE);
     click(85, 570);
+    if (!lv_obj_has_flag(layer, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+    click(800, 570);
+    if (flight_ui_rain_enabled(sim->ui) || lv_image_get_src(layer) ||
+        strcmp(lv_label_get_text(rain_label), "Weather radar\nOff"))
+        exit(EXIT_FAILURE);
     expect(sim, FLIGHT_UI_RANGE, 300, "", 1);
     lv_obj_get_coords(outer_ring, &ring_after);
     lv_obj_get_coords(west_marker, &marker_after);
@@ -196,12 +439,14 @@ static void test(simulation *sim)
     }
     click(205, 570);
     expect(sim, FLIGHT_UI_MODE, 1, "", 2);
+    if (flight_ui_rain_enabled(sim->ui) || strcmp(lv_label_get_text(mode_label), "Map: Photo"))
+        exit(EXIT_FAILURE);
     click(310, 570);
     expect(sim, FLIGHT_UI_THEME, 1, "", 3);
     /* A refresh can reuse a marker slot while a finger is down. */
     flight_ui_track original = sim->tracks[0];
     pointer_button(512, 300, SDL_MOUSEBUTTONDOWN);
-    sim->tracks[0] = (flight_ui_track){"123456", "SIM300", 0, 0};
+    sim->tracks[0] = (flight_ui_track){.id = "123456", .label = "SIM300"};
     flight_ui_render(sim->ui, &sim->view);
     pointer_button(512, 300, SDL_MOUSEBUTTONUP);
     expect(sim, FLIGHT_UI_THEME, 1, "", 3);
@@ -218,6 +463,29 @@ static void test(simulation *sim)
     flight_ui_render(sim->ui, &sim->view);
     pointer_button(512, 300, SDL_MOUSEBUTTONUP);
     expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", 4);
+    expect_detail(root, sim->view.detail);
+    char long_detail[1024] = {0};
+    for (unsigned i = 0; i < 30; ++i) strcat(long_detail, "Test aircraft detail line\n");
+    sim->view.detail = long_detail;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    scroll_report(390);
+    lv_obj_t *card = lv_obj_get_child(root, 5);
+    lv_obj_t *body = lv_obj_get_child(card, 2);
+    if (lv_obj_get_scroll_y(body) < 50) {
+        fputs("Aircraft details did not scroll\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    /* Even a stale detail string cannot survive loss of its matching marker. */
+    sim->view.track_count = 0;
+    flight_ui_render(sim->ui, &sim->view);
+    expect_detail(root, NULL);
+    sim->view.track_count = 2;
+    sim->view.selected_id = NULL;
+    sim->view.detail = NULL;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    expect_detail(root, NULL);
     for (unsigned i = 0; i < 5; ++i) {
         click(670 + 72 * i, 236);
         expect(sim, FLIGHT_UI_WEATHER, i, "", 5 + i);
@@ -228,7 +496,7 @@ static void test(simulation *sim)
     sim->view.weather = long_report;
     flight_ui_render(sim->ui, &sim->view);
     pump();
-    scroll_report();
+    scroll_report(515);
     lv_area_t viewport;
     lv_obj_get_coords(map, &viewport);
     if (viewport.x1 != 0 || viewport.y1 != 0 ||
@@ -291,7 +559,9 @@ static void test(simulation *sim)
     const char *lights = getenv("FLIGHT_SIM_LIGHTS");
     if (capture_path) {
         static const flight_ui_track photo_tracks[] = {
-            {"abcdef", "SIM100", 0, 0}, {"bcdef0", "SIM204", -0.82f, -0.38f}
+            {.id = "abcdef", .label = "SIM100", .true_heading_deg = 40, .true_heading_known = true},
+            {.id = "bcdef0", .label = "SIM204", .east = -0.82f, .north = -0.38f,
+             .ground_track_deg = 260, .ground_track_known = true}
         };
         sim->view.tracks = photo_tracks;
         sim->view.track_count = sizeof photo_tracks / sizeof *photo_tracks;
@@ -330,9 +600,12 @@ static void test(simulation *sim)
         capture(capture_path);
         click(512, 300);
         expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", 12);
+        expect_detail(root, sim->view.detail);
+        click(940, 144);
+        expect(sim, FLIGHT_UI_TRACK, 0, "", 13);
         expect_controls(root, true);
     }
-    for (int i = 3; i <= 5; ++i) {
+    for (int i = 4; i <= 6; ++i) {
         if (lv_obj_has_flag(lv_obj_get_child(map, i), LV_OBJ_FLAG_HIDDEN)) {
             fputs("Range rings must remain visible with the satellite imagery\n", stderr);
             exit(EXIT_FAILURE);
@@ -363,7 +636,105 @@ static void test(simulation *sim)
     flight_ui_set_ring_color(sim->ui, FLIGHT_RING_COLOR_COUNT);
     if (!lv_color_eq(lv_obj_get_style_border_color(outer_ring, 0), lv_color_hex(colors[FLIGHT_RING_WHITE])))
         exit(EXIT_FAILURE);
-    puts("SDL pointer workflow passed: range, mode, theme, track, five weather tabs, "
+    /* Open from the bare map, change tracks, move east and close on the left. */
+    flight_ui_restore(sim->ui, 250, false, 0);
+    flight_ui_set_ring_color(sim->ui, FLIGHT_RING_CYAN);
+    project_fixture(sim, 250);
+    sim->view = (flight_ui_view){.tracks = sim->tracks, .track_count = 2,
+        .location = "New York area", .status = "Simulator fixture",
+        .traffic = "Simulator   |   oldest position 5 s\n2 positions\nSynthetic data"};
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    events_before = sim->events;
+    click(512, 300);
+    expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", events_before + 1);
+    expect_detail(root, sim->view.detail);
+    if (lv_obj_get_scroll_y(body)) exit(EXIT_FAILURE);
+    const char *detail_capture = getenv("FLIGHT_SIM_DETAIL");
+    pump();
+    if (detail_capture) capture(detail_capture);
+    click(512 - west_25, 300);
+    expect(sim, FLIGHT_UI_TRACK, 0, "bcdef0", events_before + 2);
+    expect_detail(root, sim->view.detail);
+    sim->tracks[1].east = 0.8f;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_get_x(card) != 16 || !lv_obj_has_state(west_marker, LV_STATE_CHECKED))
+        exit(EXIT_FAILURE);
+    flight_ui_set_ring_color(sim->ui, FLIGHT_RING_AMBER);
+    pump();
+    uint32_t selection_pixels[ICON_SAMPLE][ICON_SAMPLE];
+    read_aircraft(752, 300, selection_pixels);
+    unsigned amber = 0;
+    for (int dx = 14; dx <= 16; ++dx) {
+        uint32_t color = selection_pixels[ICON_SAMPLE / 2][ICON_SAMPLE / 2 + dx];
+        if (((color >> 16) & 255) >= 215 && ((color >> 8) & 255) >= 150 &&
+            (color & 255) <= 130) ++amber;
+    }
+    if (!amber || lv_obj_get_style_border_width(west_marker, 0) != 0) {
+        fputs("Selection must use an accent halo without a rectangular border\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    /* East/west jitter should not move Close out from under the finger when
+     * the selected marker is clear of both possible card locations. */
+    const float positions[] = {0.17f, 0.19f, -0.19f, -0.17f, 0.19f};
+    const int sides[] = {16, 16, 620, 620, 16};
+    for (size_t i = 0; i < sizeof positions / sizeof positions[0]; ++i) {
+        sim->tracks[1].east = positions[i];
+        flight_ui_render(sim->ui, &sim->view);
+        pump();
+        if (lv_obj_get_x(card) != sides[i]) {
+            fprintf(stderr, "Inspector changed sides incorrectly at east %.2f\n", positions[i]);
+            exit(EXIT_FAILURE);
+        }
+    }
+    /* Previous-range photo positions must not retain a hidden selection. */
+    float edge = (float)FLIGHT_UI_WIDTH / FLIGHT_UI_HEIGHT;
+    if (!flight_ui_in_view(edge, 1, true) || flight_ui_in_view(edge + 0.01f, 0, true) ||
+        flight_ui_in_view(0, -1.01f, true) || flight_ui_in_view(0.9f, 0.9f, false))
+        exit(EXIT_FAILURE);
+    pointer_button(340, 145, SDL_MOUSEBUTTONDOWN);
+    sim->tracks[1].east = 0.17f;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    sim->tracks[1].east = -0.19f;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_get_x(card) != 16) { fputs("Close moved during press\n", stderr); exit(EXIT_FAILURE); }
+    pointer_button(340, 145, SDL_MOUSEBUTTONUP);
+    expect(sim, FLIGHT_UI_TRACK, 0, "", events_before + 3);
+    expect_detail(root, NULL);
+    expect_controls(root, true);
+    /* The same aircraft is visible with imagery and must disappear when the
+       requested Photo view falls back to radar. */
+    static const uint8_t full_pixels[FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT * 2];
+    static const lv_image_dsc_t full_photo = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565,
+                   .w = FLIGHT_UI_WIDTH, .h = FLIGHT_UI_HEIGHT, .stride = FLIGHT_UI_WIDTH * 2},
+        .data = full_pixels, .data_size = sizeof full_pixels
+    };
+    const flight_ui_track outside = {.id = "abcdef", .label = "SIM100", .east = 1.25f};
+    sim->view = (flight_ui_view){.photo = &full_photo, .tracks = &outside, .track_count = 1,
+                                .selected_id = outside.id, .detail = "Selected fixture"};
+    flight_ui_restore(sim->ui, 250, true, 0);
+    bool selected_visible = flight_ui_render(sim->ui, &sim->view);
+    pump();
+    lv_obj_t *outside_marker = lv_obj_get_child_by_type(map, 0, &lv_button_class);
+    if (!selected_visible || lv_obj_has_flag(photo, LV_OBJ_FLAG_HIDDEN) ||
+        !outside_marker || lv_obj_has_flag(outside_marker, LV_OBJ_FLAG_HIDDEN)) {
+        fputs("Photo view did not show aircraft within the rectangular map\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    sim->view.photo = &tiny_photo;
+    selected_visible = flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (selected_visible || !lv_obj_has_flag(photo, LV_OBJ_FLAG_HIDDEN) ||
+        !lv_obj_has_flag(outside_marker, LV_OBJ_FLAG_HIDDEN)) {
+        fputs("Radar fallback displayed an aircraft outside the range circle\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    test_marker_bearings(sim);
+    puts("SDL pointer workflow passed: range, mode, theme, track details, scroll, expiry, switch, close, five weather tabs, "
          "report scrolling, full-screen map, controls toggle, ICAO keyboard, relocation confirmation/cancel, offline view, and ring colors");
 }
 
@@ -378,7 +749,10 @@ int main(int argc, char **argv)
         lv_tick_set_cb(test_clock);
     }
     lv_sdl_mouse_create();
-    simulation sim = {.tracks = {{"abcdef", "SIM100", 0, 0}, {"bcdef0", "SIM204", 0, 0}}, .view = {
+    simulation sim = {.tracks = {
+        {.id = "abcdef", .label = "SIM100", .true_heading_deg = 40, .true_heading_known = true},
+        {.id = "bcdef0", .label = "SIM204", .ground_track_deg = 260, .ground_track_known = true},
+    }, .view = {
         .status = "Simulator fixture",
         .location = "Fixture home",
         .traffic = "2 simulated aircraft",

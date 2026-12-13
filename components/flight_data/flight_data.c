@@ -1,6 +1,7 @@
 #include "flight_data.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "cJSON.h"
@@ -83,9 +84,9 @@ static int64_t utc_time(const char *iso)
     return ((int64_t)days * 24 + values[3]) * 3600 + values[4] * 60 + values[5];
 }
 
-flight_parse_result flight_weather_parse(flight_weather *out, flight_report_type type,
-                                        const char *icao, const char *json, size_t length,
-                                        int64_t fetched_at)
+static flight_parse_result parse_weather(flight_weather *out, flight_report_type type,
+                                         const char *icao, const char *json, size_t length,
+                                         int64_t fetched_at, bool refresh)
 {
     char station[5];
     if (!out || (type != FLIGHT_METAR && type != FLIGHT_TAF) ||
@@ -119,8 +120,29 @@ flight_parse_result flight_weather_parse(flight_weather *out, flight_report_type
     const bool empty = cJSON_GetArraySize(document) == 0;
     cJSON_Delete(document);
     if (!empty && !next.text[0]) return FLIGHT_PARSE_INVALID;
+    /* A delayed response must not replace newer weather. Accept equal
+       timestamps for corrections and allow recovery after a clock rollback. */
+    if (refresh && !empty && out->type == type && !memcmp(out->icao, station, sizeof station) &&
+        out->reported_at <= fetched_at && next.reported_at < out->reported_at) {
+        out->refresh_failed = true;
+        return FLIGHT_PARSE_INVALID;
+    }
     *out = next;
     return empty ? FLIGHT_PARSE_EMPTY : FLIGHT_PARSE_OK;
+}
+
+flight_parse_result flight_weather_parse(flight_weather *out, flight_report_type type,
+                                        const char *icao, const char *json, size_t length,
+                                        int64_t fetched_at)
+{
+    return parse_weather(out, type, icao, json, length, fetched_at, false);
+}
+
+flight_parse_result flight_weather_refresh(flight_weather *out, flight_report_type type,
+                                        const char *icao, const char *json, size_t length,
+                                        int64_t fetched_at)
+{
+    return parse_weather(out, type, icao, json, length, fetched_at, true);
 }
 
 static bool bounded_number(const cJSON *item, double minimum, double maximum)
@@ -174,6 +196,15 @@ static bool octal_squawk(const char *text)
     return true;
 }
 
+static bool parse_bearing(const cJSON *item, float *degrees)
+{
+    if (!bounded_number(item, 0, 360)) return false;
+    float value = (float)item->valuedouble;
+    /* 360 and the final representable fraction rounded up are due north. */
+    *degrees = value == 360.0f ? 0.0f : value;
+    return true;
+}
+
 static bool aircraft_parse(flight_aircraft *out, const cJSON *item, int64_t now_ms, double max_seen)
 {
     const char *hex = cJSON_GetStringValue(field(item, "hex"));
@@ -191,6 +222,11 @@ static bool aircraft_parse(flight_aircraft *out, const cJSON *item, int64_t now_
         .positioned = true
     };
     memcpy(out->hex, hex, sizeof out->hex);
+    const cJSON *gs = field(item, "gs"), *track = field(item, "track");
+    out->ground_speed_kt = bounded_number(gs, 0, 2500) ? (int16_t)lround(gs->valuedouble) : -1;
+    out->true_heading_known = parse_bearing(field(item, "true_heading"), &out->true_heading_deg);
+    out->ground_track_known = parse_bearing(track, &out->ground_track_deg);
+    out->track_deg = out->ground_track_known ? (int16_t)(lround(track->valuedouble) % 360) : -1;
     if (now_ms > 0) {
         int64_t age_ms = (int64_t)llround(seen->valuedouble * 1000.0);
         out->position_time_ms = age_ms < now_ms ? now_ms - age_ms : 0;
@@ -358,15 +394,56 @@ double flight_aircraft_position_age_s(const flight_traffic *traffic, const fligh
     /* UTC and uptime measure the same interval. Never add them together. */
     if (traffic->has_mono_clock)
         elapsed = fmax(elapsed, traffic->elapsed_ms / 1000.0);
-    if (traffic->provider_time_known && traffic->provider_now_ms > 0 &&
-        aircraft->position_time_ms > 0) {
-        double at_receipt = (double)(traffic->provider_now_ms - aircraft->position_time_ms) / 1000.0;
-        if (at_receipt < 0) at_receipt = 0;
-        return at_receipt + elapsed;
-    }
+    /* position_time_ms is rounded for the timestamp. Keep the original
+       seen_pos precision for alert and expiry comparisons. */
     if (!isfinite(aircraft->position_age_s) || aircraft->position_age_s < 0)
         return INFINITY;
     return aircraft->position_age_s + elapsed;
+}
+
+static const char *emergency_label(flight_emergency emergency)
+{
+    switch (emergency) {
+    case FLIGHT_EMERGENCY_GENERAL: return "general";
+    case FLIGHT_EMERGENCY_LIFEGUARD: return "lifeguard";
+    case FLIGHT_EMERGENCY_MINFUEL: return "minfuel";
+    case FLIGHT_EMERGENCY_NORDO: return "nordo";
+    case FLIGHT_EMERGENCY_UNLAWFUL: return "unlawful";
+    case FLIGHT_EMERGENCY_DOWNED: return "downed";
+    case FLIGHT_EMERGENCY_RESERVED: return "reserved";
+    default: return NULL;
+    }
+}
+
+bool flight_aircraft_detail(char *out, size_t capacity, const flight_traffic *traffic,
+                            const flight_aircraft *a, int64_t now, bool stale, bool previous_range)
+{
+    if (!out || !capacity) return false;
+    out[0] = 0;
+    double age = flight_aircraft_position_age_s(traffic, a, now);
+    if (!isfinite(age) || age < 0 || age > FLIGHT_POSITION_STALE_S) return false;
+    char altitude[24] = "Unknown", distance[24] = "Unknown";
+    char speed[16] = "Unknown", track[16] = "Unknown";
+    if (a->on_ground) strcpy(altitude, "On ground");
+    else if (a->altitude_known) snprintf(altitude, sizeof altitude, "%d ft", a->altitude_ft);
+    if (a->ground_speed_kt >= 0) snprintf(speed, sizeof speed, "%d kt", a->ground_speed_kt);
+    if (a->track_deg >= 0) snprintf(track, sizeof track, "%03d deg", a->track_deg);
+    if (isfinite(a->distance_nm) && a->distance_nm >= 0)
+        snprintf(distance, sizeof distance, "%.1f NM", a->distance_nm);
+    const char *emergency = emergency_label(a->emergency);
+    int n = snprintf(out, capacity,
+                     "%s%s%s\n%s  |  ICAO %s\nPosition age %.1f s\nDistance %s\n"
+                     "Altitude %s\nGround speed %s\nTrack %s\n%.4f, %.4f\nSquawk %s%s%s%s",
+                     stale || previous_range ? "STALE  " : "",
+                     traffic->provider[0] ? traffic->provider : "Aircraft feed",
+                     previous_range ? " (previous range)" : "",
+                     a->callsign[0] ? a->callsign : "No callsign", a->hex, age, distance,
+                     altitude, speed, track, a->latitude, a->longitude,
+                     a->squawk[0] ? a->squawk : "Unknown", emergency ? "\nEmergency: " : "",
+                     emergency ? emergency : "", a->military ? "\nMilitary" : "");
+    if (n >= 0 && (size_t)n < capacity) return true;
+    out[0] = 0;
+    return false;
 }
 
 bool flight_aircraft_alert_eligible(const flight_traffic *traffic, const flight_aircraft *aircraft,
