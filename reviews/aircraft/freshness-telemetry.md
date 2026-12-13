@@ -34,3 +34,36 @@ and present it as an exact source-to-display latency.
   early and rev3 compilation databases with telemetry set to both 0 and 1.
   This compiles both branches of the option. Full firmware CI builds the
   release default; no target timing values were collected in this run.
+
+## Optional LVGL handoff observation
+
+With the same bench option enabled, a second serial record can be paired with
+the sampled UI submission by `ui_submit_mono_us`. The record reports two
+intervals, `submit_to_next_last_flush_return_us` and
+`next_last_flush_callback_us`. The second is measured from the start to the
+return of the final flush callback in the refresh. If another production UI
+submission intervenes before that refresh, the observation is discarded.
+A refresh with no flush produces no observation.
+
+The measurement uses the public LVGL 9.3 display events and
+`lv_display_flush_is_last`. LVGL's `call_flush_cb` emits
+`LV_EVENT_FLUSH_START` immediately before the configured flush callback and
+`LV_EVENT_FLUSH_FINISH` after it returns. Neither event replaces the ESP-LVGL
+port's DSI callback or interrupt handler. The Waveshare 7B BSP's submission
+lock and the LVGL timer task both use the ESP-LVGL port mutex. The event
+only saves timestamps under that lock. Serial logging occurs later, outside
+the lock.
+
+The second record represents a following refresh callback handoff. A refresh
+can include unrelated widget or animation updates, and LVGL does not report
+which aircraft snapshot the callback's pixels represent. This measurement
+ends at software callback return. DPI transfer acknowledgments and physical
+panel scanout are separate. The host fixture uses actual LVGL display events
+with small partial buffers and a deterministic fixture clock, so it verifies
+the observed event ordering and cancellation, not Waveshare panel timing.
+
+**HOST**: `ctest --test-dir /tmp/flight-freshness-flush-ui --output-on-failure`
+passed the production SDL touch workflow and the LVGL flush fixture. The
+portable data suite also passed. **TARGET compile**: production `main.c`
+compiled on early and rev3 with the diagnostic on and off. A full bench link
+and Waveshare execution with the option enabled remain separate evidence.
