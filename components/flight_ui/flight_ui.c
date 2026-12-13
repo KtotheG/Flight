@@ -9,7 +9,10 @@ enum {
     SWEEP_FRAME_MS = 40,
     SWEEP_TRAIL_SEGMENTS = 15,
     SWEEP_SEGMENT_DEGREES = 4,
-    RING_WIDTH = 3
+    RING_WIDTH = 3,
+    MARKER_WIDTH = 78,
+    MARKER_ANCHOR_Y = 12,
+    BEARING_UNKNOWN = -1
 };
 
 /* Values are tenths of an NM, matching FLIGHT_UI_RANGE. */
@@ -35,6 +38,7 @@ typedef struct {
     lv_obj_t *button;
     lv_obj_t *label;
     char id[7];
+    int16_t bearing;
     bool pressed;
 } track_marker;
 
@@ -328,6 +332,53 @@ static void confirm_relocate(lv_event_t *event)
     emit(ui, FLIGHT_UI_RELOCATE, 0, NULL);
 }
 
+static int16_t track_bearing(const flight_ui_track *track)
+{
+    float degrees = track->true_heading_deg;
+    if (!track->true_heading_known || !(degrees >= 0 && degrees < 360)) {
+        degrees = track->ground_track_deg;
+        if (!track->ground_track_known || !(degrees >= 0 && degrees < 360))
+            return BEARING_UNKNOWN;
+    }
+    return (int16_t)((int)(degrees + 0.5f) % 360);
+}
+
+static void draw_track_bearing(lv_event_t *event)
+{
+    const track_marker *marker = lv_event_get_user_data(event);
+    lv_layer_t *layer = lv_event_get_layer(event);
+    lv_area_t bounds;
+    lv_obj_get_coords(marker->button, &bounds);
+    int center_x = bounds.x1 + MARKER_WIDTH / 2;
+    int center_y = bounds.y1 + MARKER_ANCHOR_Y;
+
+    if (marker->bearing == BEARING_UNKNOWN) {
+        lv_draw_rect_dsc_t dot;
+        lv_draw_rect_dsc_init(&dot);
+        dot.bg_color = lv_color_white();
+        dot.radius = LV_RADIUS_CIRCLE;
+        lv_area_t dot_area = {center_x - 3, center_y - 3, center_x + 3, center_y + 3};
+        lv_draw_rect(layer, &dot, &dot_area);
+        return;
+    }
+
+    static const lv_point_t silhouette[] = {{0, -9}, {-6, 6}, {6, 6}};
+    int32_t sine = lv_trigo_sin(marker->bearing);
+    int32_t cosine = lv_trigo_sin(marker->bearing + 90);
+    lv_draw_triangle_dsc_t arrow;
+    lv_draw_triangle_dsc_init(&arrow);
+    arrow.color = lv_color_white();
+    for (size_t i = 0; i < sizeof silhouette / sizeof *silhouette; ++i) {
+        int32_t x = silhouette[i].x;
+        int32_t y = silhouette[i].y;
+        arrow.p[i] = (lv_point_precise_t){
+            center_x + (x * cosine - y * sine) / LV_TRIGO_SIN_MAX,
+            center_y + (x * sine + y * cosine) / LV_TRIGO_SIN_MAX,
+        };
+    }
+    lv_draw_triangle(layer, &arrow);
+}
+
 static void track_pressed(lv_event_t *event)
 {
     track_marker *marker = lv_event_get_user_data(event);
@@ -550,16 +601,24 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
             continue;
         }
         if (!marker->button) {
-            marker->button = button(ui->map, 0, 0, 78, "", track_clicked, ui);
+            marker->button = button(ui->map, 0, 0, MARKER_WIDTH, "", track_clicked, ui);
+            lv_obj_set_style_pad_all(marker->button, 0, LV_PART_MAIN);
             lv_obj_add_event_cb(marker->button, track_pressed, LV_EVENT_PRESSED, marker);
+            lv_obj_add_event_cb(marker->button, draw_track_bearing, LV_EVENT_DRAW_POST, marker);
             marker->label = lv_obj_get_child(marker->button, 0);
+            lv_obj_align(marker->label, LV_ALIGN_BOTTOM_MID, 0, -2);
         }
         /* A click must not select a new occupant of a sorted marker slot. */
         if (marker->pressed && strcmp(marker->id, track->id)) marker->pressed = false;
         memcpy(marker->id, track->id, sizeof marker->id);
         lv_label_set_text(marker->label, track->label ? track->label : track->id);
-        lv_obj_set_pos(marker->button, (FLIGHT_UI_WIDTH - 78) / 2 + (int)(track->east * FLIGHT_UI_HEIGHT / 2),
-                       (FLIGHT_UI_HEIGHT - 42) / 2 - (int)(track->north * FLIGHT_UI_HEIGHT / 2));
+        int16_t bearing = track_bearing(track);
+        if (marker->bearing != bearing) {
+            marker->bearing = bearing;
+            lv_obj_invalidate(marker->button);
+        }
+        lv_obj_set_pos(marker->button, (FLIGHT_UI_WIDTH - MARKER_WIDTH) / 2 + (int)(track->east * FLIGHT_UI_HEIGHT / 2),
+                       FLIGHT_UI_HEIGHT / 2 - MARKER_ANCHOR_Y - (int)(track->north * FLIGHT_UI_HEIGHT / 2));
         visible(marker->button, true);
     }
 }

@@ -159,6 +159,65 @@ static void expect_controls(lv_obj_t *root, bool shown)
     }
 }
 
+static void expect_bearing_pixels(int nose_x, int nose_y)
+{
+    enum { SAMPLE_RADIUS = 7, SAMPLE_WIDTH = 2 * SAMPLE_RADIUS + 1 };
+    uint32_t pixels[SAMPLE_WIDTH][SAMPLE_WIDTH];
+    /* The test aircraft stays at the map origin. Sample the icon, not its
+       label or widget metadata, to check the actual composed framebuffer. */
+    SDL_Rect patch = {FLIGHT_UI_WIDTH / 2 - SAMPLE_RADIUS,
+                      FLIGHT_UI_HEIGHT / 2 - SAMPLE_RADIUS,
+                      SAMPLE_WIDTH, SAMPLE_WIDTH};
+    SDL_Renderer *renderer = SDL_GetRenderer(sim_window());
+    if (SDL_RenderReadPixels(renderer, &patch, SDL_PIXELFORMAT_ARGB8888, pixels, sizeof pixels[0])) {
+        fprintf(stderr, "Could not read marker pixels: %s\n", SDL_GetError());
+        exit(EXIT_FAILURE);
+    }
+    static const int axes[][2] = {{0, 0}, {0, -7}, {7, 0}, {0, 7}, {-7, 0}};
+    for (size_t i = 0; i < sizeof axes / sizeof *axes; ++i) {
+        int x = axes[i][0], y = axes[i][1];
+        uint32_t rgb = pixels[y + SAMPLE_RADIUS][x + SAMPLE_RADIUS] & 0x00ffffffu;
+        bool white = ((rgb >> 16) & 255) >= 145 && ((rgb >> 8) & 255) >= 190 && (rgb & 255) >= 235;
+        if (white != (i == 0 || (x == nose_x && y == nose_y))) {
+            fprintf(stderr, "Bearing (%d, %d) at pixel (%d, %d): %06x\n",
+                    nose_x, nose_y, x, y, (unsigned)rgb);
+            exit(EXIT_FAILURE);
+        }
+    }
+}
+
+static void test_marker_bearings(simulation *sim)
+{
+    flight_ui_track at_home = {.id = "abcdef", .label = "SIM100"};
+    sim->view.tracks = &at_home;
+    sim->view.track_count = 1;
+    /* Reuse the same marker and position to exercise direction repaint. */
+    const struct {
+        float heading, track;
+        bool heading_known, track_known;
+        int nose_x, nose_y;
+    } cases[] = {
+        {90, 180, true, true, 7, 0},  /* True heading takes precedence. */
+        {90, 180, false, true, 0, 7}, /* Only ground track is available. */
+        {0, 270, true, true, 0, -7},  /* Zero is valid north. */
+        {360, 270, true, true, -7, 0}, /* Invalid heading falls back. */
+        {359.8f, 90, true, true, 0, -7}, /* Rounding wraps north. */
+        {0, 0, false, false, 0, 0},   /* Unknown becomes a centered dot. */
+        {360, -1, true, true, 0, 0}, /* Invalid directions also use a dot. */
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        at_home.true_heading_deg = cases[i].heading;
+        at_home.ground_track_deg = cases[i].track;
+        at_home.true_heading_known = cases[i].heading_known;
+        at_home.ground_track_known = cases[i].track_known;
+        flight_ui_render(sim->ui, &sim->view);
+        pump();
+        expect_bearing_pixels(cases[i].nose_x, cases[i].nose_y);
+    }
+    sim->view.tracks = sim->tracks;
+    sim->view.track_count = 2;
+}
+
 static void test(simulation *sim)
 {
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
@@ -201,7 +260,7 @@ static void test(simulation *sim)
     /* A refresh can reuse a marker slot while a finger is down. */
     flight_ui_track original = sim->tracks[0];
     pointer_button(512, 300, SDL_MOUSEBUTTONDOWN);
-    sim->tracks[0] = (flight_ui_track){"123456", "SIM300", 0, 0};
+    sim->tracks[0] = (flight_ui_track){.id = "123456", .label = "SIM300"};
     flight_ui_render(sim->ui, &sim->view);
     pointer_button(512, 300, SDL_MOUSEBUTTONUP);
     expect(sim, FLIGHT_UI_THEME, 1, "", 3);
@@ -291,7 +350,9 @@ static void test(simulation *sim)
     const char *lights = getenv("FLIGHT_SIM_LIGHTS");
     if (capture_path) {
         static const flight_ui_track photo_tracks[] = {
-            {"abcdef", "SIM100", 0, 0}, {"bcdef0", "SIM204", -0.82f, -0.38f}
+            {.id = "abcdef", .label = "SIM100", .true_heading_deg = 40, .true_heading_known = true},
+            {.id = "bcdef0", .label = "SIM204", .east = -0.82f, .north = -0.38f,
+             .ground_track_deg = 260, .ground_track_known = true}
         };
         sim->view.tracks = photo_tracks;
         sim->view.track_count = sizeof photo_tracks / sizeof *photo_tracks;
@@ -363,7 +424,8 @@ static void test(simulation *sim)
     flight_ui_set_ring_color(sim->ui, FLIGHT_RING_COLOR_COUNT);
     if (!lv_color_eq(lv_obj_get_style_border_color(outer_ring, 0), lv_color_hex(colors[FLIGHT_RING_WHITE])))
         exit(EXIT_FAILURE);
-    puts("SDL pointer workflow passed: range, mode, theme, track, five weather tabs, "
+    test_marker_bearings(sim);
+    puts("SDL pointer workflow passed: range, mode, theme, track, bearing pixels, five weather tabs, "
          "report scrolling, full-screen map, controls toggle, ICAO keyboard, relocation confirmation/cancel, offline view, and ring colors");
 }
 
@@ -378,7 +440,10 @@ int main(int argc, char **argv)
         lv_tick_set_cb(test_clock);
     }
     lv_sdl_mouse_create();
-    simulation sim = {.tracks = {{"abcdef", "SIM100", 0, 0}, {"bcdef0", "SIM204", 0, 0}}, .view = {
+    simulation sim = {.tracks = {
+        {.id = "abcdef", .label = "SIM100", .true_heading_deg = 40, .true_heading_known = true},
+        {.id = "bcdef0", .label = "SIM204", .ground_track_deg = 260, .ground_track_known = true},
+    }, .view = {
         .status = "Simulator fixture",
         .location = "Fixture home",
         .traffic = "2 simulated aircraft",
