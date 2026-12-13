@@ -4,11 +4,13 @@
 #include "esp_http_server.h"
 #include "esp_netif.h"
 #include "esp_random.h"
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
 #define PHONE_PORT 8080
 static httpd_handle_t server;
+static uint32_t paired_address;
 static char path[24];
 static flight_phone_submit enqueue;
 
@@ -69,12 +71,22 @@ static esp_err_t post_control(httpd_req_t *request)
     return httpd_resp_send(request, NULL, 0);
 }
 
-bool flight_phone_start(flight_phone_submit submit, char *url, size_t capacity)
+static bool station_ip_info(esp_netif_ip_info_t *ip)
 {
     esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    return netif && esp_netif_get_ip_info(netif, ip) == ESP_OK && ip->ip.addr;
+}
+
+bool flight_phone_address_current(void)
+{
     esp_netif_ip_info_t ip;
-    if (server || !netif || esp_netif_get_ip_info(netif, &ip) != ESP_OK || !ip.ip.addr)
-        return false;
+    return server && station_ip_info(&ip) && ip.ip.addr == paired_address;
+}
+
+bool flight_phone_start(flight_phone_submit submit, char *url, size_t capacity)
+{
+    esp_netif_ip_info_t ip;
+    if (server || !station_ip_info(&ip)) return false;
     snprintf(path, sizeof path, "/%08lx%04lx", (unsigned long)esp_random(),
              (unsigned long)(esp_random() & 0xffff));
     int length = snprintf(url, capacity, "http://" IPSTR ":%d%s", IP2STR(&ip.ip), PHONE_PORT, path);
@@ -89,7 +101,10 @@ bool flight_phone_start(flight_phone_submit submit, char *url, size_t capacity)
     const httpd_uri_t get = {.uri = path, .method = HTTP_GET, .handler = send_page};
     const httpd_uri_t post = {.uri = path, .method = HTTP_POST, .handler = post_control};
     if (httpd_register_uri_handler(server, &get) == ESP_OK &&
-        httpd_register_uri_handler(server, &post) == ESP_OK) return true;
+        httpd_register_uri_handler(server, &post) == ESP_OK) {
+        paired_address = ip.ip.addr;
+        return true;
+    }
     flight_phone_stop();
     return false;
 }
@@ -99,4 +114,5 @@ void flight_phone_stop(void)
     if (!server) return;
     httpd_stop(server);
     server = NULL;
+    paired_address = 0;
 }
