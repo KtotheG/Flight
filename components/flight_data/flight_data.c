@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cJSON.h"
@@ -205,23 +206,44 @@ static bool parse_bearing(const cJSON *item, float *degrees)
     return true;
 }
 
-static bool aircraft_parse(flight_aircraft *out, const cJSON *item, int64_t now_ms, double max_seen)
+/* Canonical ICAO addresses fit in 24 bits. UINT32_MAX marks a bad key. */
+static uint32_t aircraft_key(const cJSON *item)
 {
     const char *hex = cJSON_GetStringValue(field(item, "hex"));
+    if (!hex || strlen(hex) != 6) return UINT32_MAX;
+    uint32_t key = 0;
+    for (size_t i = 0; i < 6; ++i) {
+        char ch = hex[i];
+        if (ch >= 'A' && ch <= 'F') ch += 'a' - 'A';
+        if (ch >= '0' && ch <= '9') key = (key << 4) | (uint32_t)(ch - '0');
+        else if (ch >= 'a' && ch <= 'f') key = (key << 4) | (uint32_t)(ch - 'a' + 10);
+        else return UINT32_MAX;
+    }
+    return key;
+}
+
+static bool aircraft_position_valid(const cJSON *item, double max_seen)
+{
+    return bounded_number(field(item, "lat"), -90, 90) &&
+           bounded_number(field(item, "lon"), -180, 180) &&
+           bounded_number(field(item, "seen_pos"), 0, max_seen);
+}
+
+static void aircraft_parse(flight_aircraft *out, const cJSON *item, uint32_t key, int64_t now_ms)
+{
     const cJSON *lat = field(item, "lat");
     const cJSON *lon = field(item, "lon");
     const cJSON *seen = field(item, "seen_pos");
-    if (!hex || strlen(hex) != 6 || strspn(hex, "0123456789abcdefABCDEF") != 6 ||
-        !bounded_number(lat, -90, 90) || !bounded_number(lon, -180, 180) ||
-        !bounded_number(seen, 0, max_seen))
-        return false;
-
     *out = (flight_aircraft){
         .latitude = lat->valuedouble, .longitude = lon->valuedouble,
         .position_age_s = seen->valuedouble, .db_flags = -1, .distance_nm = -1,
         .positioned = true
     };
-    memcpy(out->hex, hex, sizeof out->hex);
+    static const char hex_digits[] = "0123456789abcdef";
+    for (size_t i = 6; i > 0; --i) {
+        out->hex[i - 1] = hex_digits[key & 15];
+        key >>= 4;
+    }
     const cJSON *gs = field(item, "gs"), *track = field(item, "track");
     out->ground_speed_kt = bounded_number(gs, 0, 2500) ? (int16_t)lround(gs->valuedouble) : -1;
     out->true_heading_known = parse_bearing(field(item, "true_heading"), &out->true_heading_deg);
@@ -253,7 +275,6 @@ static bool aircraft_parse(flight_aircraft *out, const cJSON *item, int64_t now_
         out->db_flags = (int)flags->valuedouble;
         out->military = (out->db_flags & 1) != 0;
     }
-    return true;
 }
 
 static void stamp_provider_time(flight_traffic *out, const cJSON *document, int64_t fetched_at)
@@ -292,58 +313,137 @@ static int aircraft_nearer(const flight_aircraft *a, const flight_aircraft *b)
     return strcmp(a->hex, b->hex);
 }
 
-static void keep_nearest(flight_traffic *out, const flight_aircraft *candidate)
+static void keep_aircraft(flight_traffic *out, const flight_aircraft *candidate,
+                          uint32_t *provider_order, uint32_t order)
 {
     size_t index = 0;
     if (out->count == FLIGHT_AIRCRAFT_LIMIT) {
+        const size_t last = FLIGHT_AIRCRAFT_LIMIT - 1;
         out->truncated = true;
-        if (aircraft_nearer(candidate, &out->aircraft[FLIGHT_AIRCRAFT_LIMIT - 1]) >= 0)
+        if (provider_order ? provider_order[last] <= order :
+                             aircraft_nearer(candidate, &out->aircraft[last]) >= 0)
             return;
-        out->count = FLIGHT_AIRCRAFT_LIMIT - 1;
+        --out->count;
     }
     while (index < out->count &&
-           aircraft_nearer(&out->aircraft[index], candidate) < 0)
+           (provider_order ? provider_order[index] < order :
+                             aircraft_nearer(&out->aircraft[index], candidate) < 0))
         ++index;
     memmove(&out->aircraft[index + 1], &out->aircraft[index],
             (out->count - index) * sizeof *out->aircraft);
     out->aircraft[index] = *candidate;
+    if (provider_order) {
+        memmove(&provider_order[index + 1], &provider_order[index],
+                (out->count - index) * sizeof *provider_order);
+        provider_order[index] = order;
+    }
     out->count++;
 }
 
-static void load_provider_time(const cJSON *document, int64_t *now_ms)
+/* For equal age, order by coordinates then by the position's metadata so
+   duplicate provider rows cannot make an inspector depend on input order. */
+static bool prefer_observation(const flight_aircraft *a, const flight_aircraft *b)
 {
-    *now_ms = provider_now_ms(field(document, "now"));
+#define LOWER_FIRST(member) do { if (a->member != b->member) return a->member < b->member; } while (0)
+    LOWER_FIRST(position_age_s);
+    LOWER_FIRST(latitude);
+    LOWER_FIRST(longitude);
+    int call = strcmp(a->callsign, b->callsign);
+    if (call) return call < 0;
+    int squawk = strcmp(a->squawk, b->squawk);
+    if (squawk) return squawk < 0;
+    LOWER_FIRST(altitude_known);
+    LOWER_FIRST(altitude_ft);
+    LOWER_FIRST(on_ground);
+    LOWER_FIRST(emergency);
+    LOWER_FIRST(db_flags);
+    LOWER_FIRST(ground_speed_kt);
+    LOWER_FIRST(track_deg);
+    LOWER_FIRST(true_heading_known);
+    LOWER_FIRST(true_heading_deg);
+    LOWER_FIRST(ground_track_known);
+    LOWER_FIRST(ground_track_deg);
+#undef LOWER_FIRST
+    return false;
 }
 
-flight_parse_result flight_traffic_parse(flight_traffic *out, const char *json, size_t length,
-                                        int64_t fetched_at)
+typedef struct {
+    const cJSON *item;
+    uint32_t key;
+    uint32_t order;
+} aircraft_row;
+
+static int compare_aircraft_rows(const void *left, const void *right)
 {
-    if (!out || fetched_at <= 0) return FLIGHT_PARSE_INVALID;
+    const aircraft_row *a = left, *b = right;
+    if (a->key != b->key) return a->key < b->key ? -1 : 1;
+    return (a->order > b->order) - (a->order < b->order);
+}
+
+static flight_parse_result parse_traffic(flight_traffic *out, const char *json, size_t length,
+                                         int64_t fetched_at, const flight_traffic_query *near)
+{
     cJSON *document = parse_document(json, length);
     const cJSON *items = field(document, "ac");
     if (!cJSON_IsArray(items)) {
         cJSON_Delete(document);
         return FLIGHT_PARSE_INVALID;
     }
-    /* GET succeeded and the provider returned an aircraft array. Only entries
-       with a usable position belong in the displayed map snapshot. Order is
-       the provider's order. Use flight_traffic_parse_near to keep the nearest. */
-    *out = (flight_traffic){.fetched_at = fetched_at};
-    stamp_provider_time(out, document, fetched_at);
-    int64_t now_ms = 0;
-    load_provider_time(document, &now_ms);
+
+    /* Index the entire bounded response before applying the 64-position
+       output cap. A later duplicate can replace a nearer but older row. */
+    size_t capacity = 0;
+    const double max_seen = near ? FLIGHT_POSITION_STALE_S : FLIGHT_SEEN_POS_MAX_S;
     const cJSON *item;
     cJSON_ArrayForEach(item, items) {
-        flight_aircraft aircraft;
-        if (!aircraft_parse(&aircraft, item, now_ms, FLIGHT_SEEN_POS_MAX_S)) continue;
-        if (out->count == FLIGHT_AIRCRAFT_LIMIT) {
-            out->truncated = true;
-            break;
-        }
-        out->aircraft[out->count++] = aircraft;
+        if (aircraft_position_valid(item, max_seen) && aircraft_key(item) != UINT32_MAX)
+            ++capacity;
     }
+    aircraft_row local_rows[FLIGHT_AIRCRAFT_LIMIT];
+    aircraft_row *rows = capacity <= FLIGHT_AIRCRAFT_LIMIT ? local_rows :
+                         malloc(capacity * sizeof *rows);
+    if (!rows) {
+        cJSON_Delete(document);
+        return FLIGHT_PARSE_INVALID;
+    }
+    size_t count = 0;
+    cJSON_ArrayForEach(item, items) {
+        if (!aircraft_position_valid(item, max_seen)) continue;
+        uint32_t key = aircraft_key(item);
+        if (key != UINT32_MAX) {
+            rows[count] = (aircraft_row){item, key, (uint32_t)count};
+            ++count;
+        }
+    }
+    qsort(rows, count, sizeof *rows, compare_aircraft_rows);
+
+    *out = (flight_traffic){.fetched_at = fetched_at};
+    stamp_provider_time(out, document, fetched_at);
+    uint32_t provider_order[FLIGHT_AIRCRAFT_LIMIT];
+    for (size_t i = 0; i < count;) {
+        const uint32_t key = rows[i].key, first_order = rows[i].order;
+        flight_aircraft winner;
+        aircraft_parse(&winner, rows[i++].item, key, out->provider_now_ms);
+        while (i < count && rows[i].key == key) {
+            flight_aircraft candidate;
+            aircraft_parse(&candidate, rows[i++].item, key, out->provider_now_ms);
+            if (prefer_observation(&candidate, &winner)) winner = candidate;
+        }
+        if (near)
+            winner.distance_nm = distance_nm(near->home_lat, near->home_lon,
+                                              winner.latitude, winner.longitude);
+        keep_aircraft(out, &winner, near ? NULL : provider_order, first_order);
+    }
+    if (rows != local_rows) free(rows);
     cJSON_Delete(document);
     return out->count ? FLIGHT_PARSE_OK : FLIGHT_PARSE_EMPTY;
+}
+
+flight_parse_result flight_traffic_parse(flight_traffic *out, const char *json, size_t length,
+                                        int64_t fetched_at)
+{
+    if (!out || fetched_at <= 0) return FLIGHT_PARSE_INVALID;
+    return parse_traffic(out, json, length, fetched_at, NULL);
 }
 
 flight_parse_result flight_traffic_parse_near(flight_traffic *out, const char *json, size_t length,
@@ -352,25 +452,7 @@ flight_parse_result flight_traffic_parse_near(flight_traffic *out, const char *j
     if (!out || !query || query->fetched_at <= 0 ||
         !usable_home(query->home_lat, query->home_lon))
         return FLIGHT_PARSE_INVALID;
-    cJSON *document = parse_document(json, length);
-    const cJSON *items = field(document, "ac");
-    if (!cJSON_IsArray(items)) {
-        cJSON_Delete(document);
-        return FLIGHT_PARSE_INVALID;
-    }
-    *out = (flight_traffic){.fetched_at = query->fetched_at};
-    stamp_provider_time(out, document, query->fetched_at);
-    int64_t now_ms = out->provider_now_ms;
-    const cJSON *item;
-    cJSON_ArrayForEach(item, items) {
-        flight_aircraft aircraft;
-        if (!aircraft_parse(&aircraft, item, now_ms, FLIGHT_POSITION_STALE_S)) continue;
-        aircraft.distance_nm = distance_nm(query->home_lat, query->home_lon,
-                                           aircraft.latitude, aircraft.longitude);
-        keep_nearest(out, &aircraft);
-    }
-    cJSON_Delete(document);
-    return out->count ? FLIGHT_PARSE_OK : FLIGHT_PARSE_EMPTY;
+    return parse_traffic(out, json, length, query->fetched_at, query);
 }
 
 void flight_traffic_sample_clock(flight_traffic *traffic, int64_t mono_ms)
