@@ -25,7 +25,7 @@ states. The previous $5.95 Adafruit 5802 supply is still out of stock.
 [Adafruit 5802](https://www.adafruit.com/product/5802)
 
 Waveshare calculates freight from order weight, courier, and delivery address.
-A 9% illustrative tax applied to goods and freight would leave up to **$30.45**
+A 9% illustrative tax applied to goods and freight would leave up to **$33.20**
 freight on the $81.47 route or **$24.70** on the $89.97 route, before other
 fees. These thresholds assume the enclosure stays at $14 and the supplied
 cable works with the flash host. Collect the actual payable total from both
