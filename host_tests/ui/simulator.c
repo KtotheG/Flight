@@ -607,8 +607,16 @@ static void test(simulation *sim)
         exit(EXIT_FAILURE);
     flight_ui_set_ring_color(sim->ui, FLIGHT_RING_AMBER);
     pump();
-    if (!lv_color_eq(lv_obj_get_style_border_color(west_marker, 0), lv_color_hex(0xffc45b))) {
-        fputs("Selection highlight did not follow ring color\n", stderr);
+    uint32_t selection_pixels[ICON_SAMPLE][ICON_SAMPLE];
+    read_aircraft(752, 300, selection_pixels);
+    unsigned amber = 0;
+    for (int dx = 14; dx <= 16; ++dx) {
+        uint32_t color = selection_pixels[ICON_SAMPLE / 2][ICON_SAMPLE / 2 + dx];
+        if (((color >> 16) & 255) >= 215 && ((color >> 8) & 255) >= 150 &&
+            (color & 255) <= 130) ++amber;
+    }
+    if (!amber || lv_obj_get_style_border_width(west_marker, 0) != 0) {
+        fputs("Selection must use an accent halo without a rectangular border\n", stderr);
         exit(EXIT_FAILURE);
     }
     /* East/west jitter should not move Close out from under the finger when

@@ -9,7 +9,7 @@ the callsign label show that its orientation is unknown.
 The centered airplane uses a nose-to-tail span of 25 px at 25 NM, proportional
 to the inverse of range, rounded and limited to 12–40 px. The fixed 94×66 px
 button remains tappable independently of scale. Flight's existing accent
-setting colors the airplane, rings, sweep and selection border. A black edge
+setting colors the airplane, rings, sweep and circular selection halo. A black edge
 and dark callsign tag retain detail over bright imagery. The two shared A8 masks use
 4,608 bytes of flash. Each visible aircraft submits two draw tasks without
 expanding a packed mask at runtime. An unchanged bearing, tint and scale do
