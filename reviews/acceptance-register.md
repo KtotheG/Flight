@@ -40,3 +40,21 @@ Every gate closure must record commit SHA, exact run/job or artifact URL, test s
 Keep the separate 24-hour execution trial and Plan B validation active while
 the product queue advances. Expand or reorder this queue when measurements
 change the critical path, and record the reason in issue #1.
+
+### Verified landing evidence, December 13
+
+- **Weather report ordering** — [#44](https://github.com/KtotheG/Flight/pull/44)
+  landed at `7dc767033974ec752a0551e9fed6371496ff08ec`. Independent HOST
+  regression caught the pre-fix delayed METAR path and passed on the reviewed
+  and identical landing trees. The verified scope covers same-station
+  METAR/TAF ordering, equal-time corrections, station switches, empty
+  responses and corrected clock recovery. Both P4 target packages and
+  [network emulation](https://github.com/KtotheG/Flight/actions/runs/49061553261)
+  passed on the landing SHA. Live station reliability remains open.
+- **Selectable precipitation radar** — [#29](https://github.com/KtotheG/Flight/pull/29)
+  landed at `f454eb32ccbcf97c5157f55efe3d3ee8d54efebc`. Seven exact-head
+  checks passed and independent production SDL showed the switch and opacity
+  states. A fresh HOST capture of RainViewer data passed through the
+  production parser, decoder and compositor, publishing both a transparent
+  and a precipitation-covered viewport. Landing CI is active and the native
+  device provider path remains open.
