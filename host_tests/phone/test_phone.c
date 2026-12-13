@@ -147,6 +147,28 @@ static void maintain_phone(int64_t monotonic)
 #include "phone_expiry.inc"
 }
 
+static void test_dhcp_renewal(void)
+{
+    char old_url[64], new_url[64];
+    address = 0x0801a8c0;
+    assert(flight_phone_start(enqueue, old_url, sizeof old_url));
+    phone_expires = 400;
+    maintain_phone(100);
+    assert(phone_expires == 400 && routes[HTTP_GET].handler);
+    address = 0x0901a8c0;
+    maintain_phone(101);
+    assert(phone_expires == 0 && !routes[HTTP_GET].handler);
+
+    assert(flight_phone_start(enqueue, new_url, sizeof new_url));
+    assert(strncmp(new_url, "http://192.168.1.9:8080/", 24) == 0);
+    assert(strcmp(new_url + 24, old_url + 24) != 0);
+    phone_expires = 401;
+    maintain_phone(400);
+    assert(phone_expires == 401 && routes[HTTP_GET].handler);
+    maintain_phone(401);
+    assert(phone_expires == 0 && !routes[HTTP_GET].handler);
+}
+
 int main(void)
 {
     char url[64], old_url[64];
@@ -188,19 +210,12 @@ int main(void)
     queue_available = false;
     assert(post("r=25", 4) == ESP_OK && status == 400 && calls == 13);
 
-    phone_expires = 400;
-    maintain_phone(100);
-    assert(phone_expires == 400 && routes[HTTP_GET].handler);
+    flight_phone_stop();
     address = 0x0301a8c0;
-    maintain_phone(101);
-    assert(phone_expires == 0 && !routes[HTTP_GET].handler);
     assert(flight_phone_start(enqueue, url, sizeof url));
     assert(strncmp(url, "http://192.168.1.3:8080/", 24) == 0);
     assert(strcmp(url + 24, old_url + 24) != 0);
-    phone_expires = 401;
-    maintain_phone(400);
-    assert(phone_expires == 401 && routes[HTTP_GET].handler);
-    maintain_phone(401);
-    assert(phone_expires == 0 && !routes[HTTP_GET].handler);
+    flight_phone_stop();
+    test_dhcp_renewal();
     puts("Production phone handlers passed with simulated HTTP and network interfaces");
 }
