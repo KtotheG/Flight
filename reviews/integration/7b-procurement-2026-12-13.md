@@ -57,6 +57,19 @@ within December 14–16. No order was placed.
    test hotspot for interruptions. Leave the Starlink router configuration
    alone. Record automatic return to fresh data and any manual recovery.
    Keep logs free of coordinates, credentials and phone session URLs.
+
+   On a build containing both the precipitation and airplane marker changes,
+   verify **Weather radar** on the bare map starts Off and cycles through
+   On (45%), On (75%) and Off independently of **Map: Radar** or **Map: Photo**.
+   Record the frame UTC, attribution, stale or unavailable status, map range,
+   and whether colored precipitation is actually present. A blank frame may
+   mean no coverage. Select a visible airplane, verify the inspector opens,
+   and check that its circle halo does not obscure the callsign. Verify
+   heading and ground-track fallback against the input source where the
+   respective fields are available. A question mark indicates unknown
+   direction. Track motion alone cannot establish 3–5 second source freshness.
+   [Precipitation landing](https://github.com/KtotheG/Flight/commit/f454eb3) ·
+   [Airplane marker landing](https://github.com/KtotheG/Flight/commit/f253c7a)
 4. Use revision B only for a full-size paper fit. The prior A layout overlaps
    the four board fastener sites. Verify glass, standoffs, access to the USB
    port, controls and card, and a clear antenna and vent path on the board.
