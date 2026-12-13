@@ -136,6 +136,10 @@ bool flight_weather_nearest(const char *json, size_t length, double latitude, do
 flight_parse_result flight_weather_parse(flight_weather *out, flight_report_type type,
                                         const char *icao, const char *json, size_t length,
                                         int64_t fetched_at);
+/* Requires an initialized cache. Older same-station reports mark it stale. */
+flight_parse_result flight_weather_refresh(flight_weather *out, flight_report_type type,
+                                        const char *icao, const char *json, size_t length,
+                                        int64_t fetched_at);
 flight_parse_result flight_atis_parse(flight_weather *out, const char *icao, const char *json,
                                       size_t length, int64_t fetched_at);
 /* Use catalog provenance to select the actual station type before reading MADIS HF. */

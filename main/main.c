@@ -472,7 +472,7 @@ static bool refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
     int status = awc_request(url, &body, &length);
     if (status == 200 && flight_weather_nearest(body, length, saved.lat, saved.lon, now, nearest)) {
         if ((!station[0] || strcmp(station, nearest) == 0) &&
-            flight_weather_parse(&reports[FLIGHT_METAR], FLIGHT_METAR, nearest, body, length, now)
+            flight_weather_refresh(&reports[FLIGHT_METAR], FLIGHT_METAR, nearest, body, length, now)
                 == FLIGHT_PARSE_OK)
             awc_nearest_until = monotonic + WX_INTERVAL;
     } else if (status == 200 || status == 204) {
@@ -499,9 +499,9 @@ static void refresh_awc(flight_report_type index, const char *active_station,
     size_t length;
     int status = awc_request(url, &body, &length);
     if (status == 204) {
-        flight_weather_parse(&reports[index], index, active_station, "[]", 2, now);
+        flight_weather_refresh(&reports[index], index, active_station, "[]", 2, now);
     } else if (status != 200 ||
-               flight_weather_parse(&reports[index], index, active_station, body, length, now)
+               flight_weather_refresh(&reports[index], index, active_station, body, length, now)
                == FLIGHT_PARSE_INVALID) {
         reports[index].refresh_failed = true;
     }
