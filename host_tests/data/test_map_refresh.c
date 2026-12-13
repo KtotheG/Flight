@@ -11,6 +11,10 @@
 #define CACHE_DIR "/flight"
 #define IMG_RETRY_INTERVAL 300
 static bool photo, sd_ready, cached;
+static bool signaled, inject_wake;
+static bool *display_wake = &signaled;
+#define uxQueueMessagesWaiting(queue) 0
+#define uxSemaphoreGetCount(signal) (*(signal))
 static int64_t next_map[2];
 static char image_sources[2][128];
 static unsigned requests, lookups, inspections;
@@ -19,6 +23,7 @@ static int cache_stat(const char *path, struct stat *info)
 {
     assert(path && info);
     ++lookups;
+    if (inject_wake) signaled = true;
     if (!cached) { errno = ENOENT; return -1; }
     *info = (struct stat){.st_size = 128, .st_mtime = 123};
     return 0;
@@ -76,5 +81,11 @@ int main(void)
     assert(!refresh_map(&map, 902, true));
     assert(refresh_map(&map, 903, true));
     assert(requests == 4 && next_map[1] == 1203);
+    inject_wake = true;
+    assert(!refresh_map(&map, 1203, true));
+    assert(signaled && requests == 4 && next_map[0] == 1201 && next_map[1] == 1203);
+    inject_wake = signaled = false;
+    display_wake = NULL;
+    assert(refresh_map(&map, 1203, true) && requests == 5);
     puts("Photo cache revalidation, offline reuse and retry deadline passed");
 }

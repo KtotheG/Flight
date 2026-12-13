@@ -35,7 +35,7 @@ def validate_table(data):
         raise ValueError("Unexpected partition layout, digest or padding")
 
 
-def validate_image(data, descriptor, revisions):
+def validate_image(data, revisions, *, application):
     # Unsigned ESP-IDF P4 images with an appended SHA-256 digest.
     if (len(data) < 24 or data[0] != 0xe9 or not 1 <= data[1] <= 16
             or data[12:14] != b"\x12\x00" or data[23] != 1):
@@ -45,6 +45,8 @@ def validate_image(data, descriptor, revisions):
         raise ValueError("Unexpected SPI mode, capacity or frequency")
     if struct.unpack_from("<HH", data, 15) != revisions:
         raise ValueError("Image revision range differs from configured ESP32-P4 profile")
+    # ESP-IDF esp_app_desc_t and esp_bootloader_desc_t must fit the first segment.
+    magic, extent = (b"\x32\x54\xcd\xab", 256) if application else (b"\x50\0\0\0", 80)
     pos, checksum = 24, 0xef
     for index in range(data[1]):
         if pos + 8 > len(data):
@@ -53,8 +55,12 @@ def validate_image(data, descriptor, revisions):
         pos += 8
         if size % 4 or pos + size > len(data):
             raise ValueError("Invalid segment size")
-        if index == 0 and (size < len(descriptor) or data[pos:pos + len(descriptor)] != descriptor):
+        if index == 0 and (size < extent or data[pos:pos + 4] != magic):
             raise ValueError("Missing descriptor in first image segment")
+        if index == 0 and application:
+            # project_name[32] follows 16 bytes of metadata and version[32].
+            if data[pos + 48:pos + 80] != struct.pack("32s", b"airspace_personal"):
+                raise ValueError("Unexpected ESP-IDF application project name")
         checksum = reduce(xor, memoryview(data)[pos:pos + size], checksum)
         pos += size
     end = (pos + 16) & ~15
@@ -101,8 +107,8 @@ def package(build, output):
             raise ValueError(f"{src} exceeds its flash region")
         payload[dest] = data
     validate_table(payload["partition-table.bin"])
-    validate_image(payload["bootloader.bin"], b"\x50\0\0\0", revisions)
-    validate_image(payload["airspace_personal.bin"], b"\x32\x54\xcd\xab", revisions)
+    validate_image(payload["bootloader.bin"], revisions, application=False)
+    validate_image(payload["airspace_personal.bin"], revisions, application=True)
     profile = "early" if revisions == (1, 199) else "rev3"
     # The CI matrix names downloads before the installer instructions are visible.
     release_names = {"airspace-personal-7b-early.zip": "early", "airspace-personal-7b-rev3.zip": "rev3"}

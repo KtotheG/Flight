@@ -94,6 +94,7 @@ typedef struct {
     bool military;
     bool positioned;
     int64_t position_time_ms;
+    int16_t ground_speed_kt, track_deg; /* -1 when unavailable */
     double distance_nm;
 } flight_aircraft;
 
@@ -150,6 +151,8 @@ void flight_traffic_sample_clock(flight_traffic *traffic, int64_t mono_ms);
 /* Provider-derived age: seen_pos plus elapsed time since receipt. */
 double flight_aircraft_position_age_s(const flight_traffic *traffic, const flight_aircraft *aircraft,
                                      int64_t device_now_s);
+bool flight_aircraft_detail(char *out, size_t capacity, const flight_traffic *traffic,
+                            const flight_aircraft *a, int64_t now, bool stale, bool previous_range);
 /* True only when the record is positioned and its position age is fresh. */
 bool flight_aircraft_alert_eligible(const flight_traffic *traffic, const flight_aircraft *aircraft,
                                    int64_t device_now_s);
