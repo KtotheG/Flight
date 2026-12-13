@@ -106,10 +106,19 @@ static int64_t latest(const char *body, size_t len, int64_t now, char selected[F
             !(stamp->valuedouble >= 1 && stamp->valuedouble <= 9999999999.0)) goto done;
         int64_t t = (int64_t)stamp->valuedouble;
         if (!allowed(path->valuestring, t)) goto done;
-        if (t <= now && now - t < 1800 && t > best) {
+        if (t > now || now - t >= 1800) continue;
+        /* Earlier entries have already passed validation. Check every
+         * eligible timestamp even when a newer frame appeared first.
+         * The manifest size and separator limits bound this scan. */
+        for (const cJSON *prior = past->child; prior != item; prior = prior->next) {
+            if (unique(prior, "time")->valuedouble == stamp->valuedouble &&
+                strcmp(unique(prior, "path")->valuestring, path->valuestring))
+                goto done;
+        }
+        if (t > best) {
             best = t;
             strcpy(selected, path->valuestring);
-        } else if (t == best && strcmp(selected, path->valuestring)) goto done;
+        }
     }
     cJSON_Delete(root);
     return best;
