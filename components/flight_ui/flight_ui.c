@@ -12,8 +12,8 @@ enum {
     SWEEP_SEGMENT_DEGREES = 4,
     RING_WIDTH = 3,
     MARKER_WIDTH = 94,
-    MARKER_HEIGHT = 62,
-    MARKER_ANCHOR_Y = 24,
+    MARKER_HEIGHT = 66,
+    MARKER_ANCHOR_Y = 26,
     AIRCRAFT_MIN_SPAN = 12,
     AIRCRAFT_MAX_SPAN = 40,
     AIRCRAFT_REFERENCE_SPAN = 25,
@@ -361,14 +361,14 @@ static int16_t track_bearing(const flight_ui_track *track)
 }
 
 static const lv_image_dsc_t aircraft_silhouette = {
-    .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_A1,
-               .w = AIRCRAFT_MASK_SIDE, .h = AIRCRAFT_MASK_SIDE, .stride = AIRCRAFT_MASK_SIDE / 8},
+    .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_A8,
+               .w = AIRCRAFT_MASK_SIDE, .h = AIRCRAFT_MASK_SIDE, .stride = AIRCRAFT_MASK_SIDE},
     .data_size = sizeof aircraft_silhouette_bits, .data = aircraft_silhouette_bits,
 };
 
 static const lv_image_dsc_t aircraft_outline = {
-    .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_A1,
-               .w = AIRCRAFT_MASK_SIDE, .h = AIRCRAFT_MASK_SIDE, .stride = AIRCRAFT_MASK_SIDE / 8},
+    .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_A8,
+               .w = AIRCRAFT_MASK_SIDE, .h = AIRCRAFT_MASK_SIDE, .stride = AIRCRAFT_MASK_SIDE},
     .data_size = sizeof aircraft_outline_bits, .data = aircraft_outline_bits,
 };
 

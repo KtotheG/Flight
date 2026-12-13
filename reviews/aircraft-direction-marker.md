@@ -7,12 +7,13 @@ Without either bearing, a fixed reference silhouette and a question mark in
 the callsign label show that its orientation is unknown.
 
 The centered airplane uses a nose-to-tail span of 25 px at 25 NM, proportional
-to the inverse of range, rounded and limited to 12–40 px. The fixed 94×62 px
+to the inverse of range, rounded and limited to 12–40 px. The fixed 94×66 px
 button remains tappable independently of scale. Flight's existing accent
 setting colors the airplane, rings, sweep and selection border. A black edge
-and dark callsign tag retain detail over bright imagery. The two shared A1
-masks total 576 bytes of encoded pixels. Each visible aircraft submits two
-draw tasks and only invalidates for changed geometry, bearing or tint.
+and dark callsign tag retain detail over bright imagery. The two shared A8 masks use
+4,608 bytes of flash. Each visible aircraft submits two draw tasks without
+expanding a packed mask at runtime. An unchanged bearing, tint and scale do
+not trigger a new icon invalidation.
 Position polling and freshness policy are unchanged.
 
 The host test samples the actual SDL framebuffer through all nine ranges.

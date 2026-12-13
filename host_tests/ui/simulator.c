@@ -249,7 +249,7 @@ static void test_marker_bearings(simulation *sim)
         lv_area_t bounds;
         lv_obj_get_coords(marker, &bounds);
         if (abs(bottom - top + 1 - (int)spans[i]) > 3 || widest < spans[i] / 2 ||
-            bounds.x1 + hit_width / 2 != x || bounds.y1 + 24 != y ||
+            bounds.x1 + hit_width / 2 != x || bounds.y1 + 26 != y ||
             lv_obj_get_width(marker) != hit_width || lv_obj_get_height(marker) != hit_height ||
             hit_width < 44 || hit_height < 44) {
             fprintf(stderr, "Aircraft silhouette, anchor or touch target failed at %s NM (height %d, width %u)\n",
