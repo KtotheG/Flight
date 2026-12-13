@@ -7,6 +7,7 @@
 #include "sdkconfig.h"
 #if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
 #include "freshness_timing.h"
+#include "freshness_flush.h"
 #endif
 #include "flight_data.h"
 #include "flight_feed.h"
@@ -85,6 +86,20 @@ static flight_traffic traffic_published;
 #if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
 /* Copied with the immutable snapshot under traffic_lock. */
 static flight_freshness_marks traffic_published_timing;
+/* The BSP's LVGL refresh task and Flight UI submission share the display
+   lock. The event callback runs in the LVGL task, never the DPI ISR. */
+static flight_flush_tracker flush_tracker;
+
+static void last_flush_event(lv_event_t *event)
+{
+    if (!flush_tracker.pending_submission_us ||
+        !lv_display_flush_is_last(lv_event_get_current_target(event))) return;
+    int64_t now_us = esp_timer_get_time();
+    if (lv_event_get_code(event) == LV_EVENT_FLUSH_START)
+        flight_flush_start(&flush_tracker, now_us);
+    else
+        flight_flush_finish(&flush_tracker, now_us);
+}
 #endif
 static uint32_t traffic_published_generation;
 static unsigned traffic_published_range;
@@ -789,26 +804,37 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
         if (!flight_ui_render(ui, &view)) selected[0] = 0;
 #if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
         int64_t submitted_us = esp_timer_get_time();
-#endif
-        bsp_display_unlock();
-#if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
         bool current = map && shown_valid && traffic_state != FLIGHT_UNAVAILABLE &&
                        shown_generation == generation && shown_range == range_tenths_nm &&
                        shown.received_mono_ms == shown_timing.received_us / 1000;
         flight_freshness_sample sample;
-        if (flight_freshness_observe(&freshness_tracker,
-                                    current ? shown_timing : (flight_freshness_marks){0},
-                                    submitted_us, &sample)) {
+        bool log_freshness = flight_freshness_observe(
+            &freshness_tracker, current ? shown_timing : (flight_freshness_marks){0},
+            submitted_us, &sample);
+        flight_flush_observation flush;
+        bool log_flush = flight_flush_take(&flush_tracker, &flush);
+        flight_flush_arm(&flush_tracker, log_freshness ? submitted_us : 0);
+#endif
+        bsp_display_unlock();
+#if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
+        if (log_flush) {
+            ESP_LOGI("flight_timing", "ui_submit_mono_us=%" PRId64
+                     " submit_to_next_last_flush_return_us=%" PRId64
+                     " next_last_flush_callback_us=%" PRId64,
+                     flush.submitted_us, flush.last_callback_returned_us - flush.submitted_us,
+                     flush.last_callback_returned_us - flush.last_callback_started_us);
+        }
+        if (log_freshness) {
             int64_t oldest_provider_age_ms = -1;
             for (size_t i = 0; i < shown.count; ++i) {
                 int64_t age_ms = (int64_t)ceil(shown.aircraft[i].position_age_s * 1000.0);
                 if (age_ms > oldest_provider_age_ms) oldest_provider_age_ms = age_ms;
             }
-            ESP_LOGI("flight_timing", "provider=%s snapshot_positions=%zu "
+            ESP_LOGI("flight_timing", "ui_submit_mono_us=%" PRId64 " provider=%s snapshot_positions=%zu "
                      "oldest_provider_age_ms=%" PRId64 " https_us=%" PRId64
                      " receipt_to_publication_us=%" PRId64 " publication_to_ui_submit_us=%" PRId64
                      " ui_submit_interval_us=%" PRId64 " snapshot_submit_interval_us=%" PRId64,
-                     shown.provider, shown.count, oldest_provider_age_ms, sample.https_us,
+                     submitted_us, shown.provider, shown.count, oldest_provider_age_ms, sample.https_us,
                      sample.receipt_to_publication_us, sample.publication_to_ui_submit_us,
                      sample.ui_submit_interval_us, sample.snapshot_submit_interval_us);
         }
@@ -910,6 +936,10 @@ void app_main(void)
     if (ui) {
         flight_ui_restore(ui, range_tenths_nm, photo, theme);
         flight_ui_set_ring_color(ui, ring_color);
+#if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
+        lv_display_add_event_cb(display, last_flush_event, LV_EVENT_FLUSH_START, NULL);
+        lv_display_add_event_cb(display, last_flush_event, LV_EVENT_FLUSH_FINISH, NULL);
+#endif
     }
     bsp_display_unlock();
     if (!ui) return;
