@@ -60,3 +60,13 @@ Flight integration runs this same sanitizer harness after building the SDL
 simulator. It uses the existing pinned checkouts and simulator library.
 The runner exits on any sanitizer failure. The workflow command passed
 locally with leak detection disabled for the traced Cloud sandbox.
+
+## Weather radar control
+
+Weather radar is available on the bare map, next to Controls. Its label
+shows Off, On (45%), or On (75%). The independent map style control in
+the toolbar says Map: Radar or Map: Photo.
+
+The 1024×600 SDL pointer workflow passed. It enabled weather radar from
+the bare map, checked each label and matching overlay state, and verified
+that the map mode is separate. The overlay in this test is synthetic.

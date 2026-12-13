@@ -197,8 +197,12 @@ static void test(simulation *sim)
     const char *range_25_capture = getenv("FLIGHT_SIM_RADAR_25");
     const char *range_50_capture = getenv("FLIGHT_SIM_RADAR_50");
     if (range_25_capture) capture(range_25_capture);
-    click(950, 570);
-    expect_controls(root, true);
+    /* Weather radar can be enabled directly from the bare map. */
+    lv_obj_t *rain_button = lv_obj_get_child(root, 7);
+    lv_obj_t *rain_label = lv_obj_get_child(rain_button, 0);
+    if (!lv_obj_is_visible(rain_button) ||
+        strcmp(lv_label_get_text(rain_label), "Weather radar\nOff"))
+        exit(EXIT_FAILURE);
     /* Exercise the precipitation controls with a bounded synthetic overlay. */
     static uint32_t rain_pixels[FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT];
     static const lv_image_dsc_t rain = {
@@ -208,7 +212,14 @@ static void test(simulation *sim)
     };
     lv_obj_t *layer = lv_obj_get_child(map, 3);
     click(800, 570);
-    if (!flight_ui_rain_enabled(sim->ui)) exit(EXIT_FAILURE);
+    if (!flight_ui_rain_enabled(sim->ui) || sim->events ||
+        strcmp(lv_label_get_text(rain_label), "Weather radar\nOn (45%)"))
+        exit(EXIT_FAILURE);
+    expect_controls(root, false);
+    click(950, 570);
+    expect_controls(root, true);
+    lv_obj_t *mode_label = lv_obj_get_child(lv_obj_get_child(lv_obj_get_child(root, 3), 1), 0);
+    if (strcmp(lv_label_get_text(mode_label), "Map: Radar")) exit(EXIT_FAILURE);
     sim->view.rain = &rain;
     sim->view.map_status = FLIGHT_PHOTO_CREDIT " | NASA VIIRS";
     sim->view.rain_status = "RainViewer.com | Radar 23:59 UTC | STALE | Blank may mean no coverage";
@@ -229,11 +240,15 @@ static void test(simulation *sim)
     if (lv_obj_has_flag(layer, LV_OBJ_FLAG_HIDDEN) || lv_image_get_src(layer) != &rain)
         exit(EXIT_FAILURE);
     click(800, 570);
-    if (lv_obj_get_style_image_opa(layer, 0) != 191) exit(EXIT_FAILURE);
+    if (lv_obj_get_style_image_opa(layer, 0) != 191 ||
+        strcmp(lv_label_get_text(rain_label), "Weather radar\nOn (75%)"))
+        exit(EXIT_FAILURE);
     click(85, 570);
     if (!lv_obj_has_flag(layer, LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
     click(800, 570);
-    if (flight_ui_rain_enabled(sim->ui) || lv_image_get_src(layer)) exit(EXIT_FAILURE);
+    if (flight_ui_rain_enabled(sim->ui) || lv_image_get_src(layer) ||
+        strcmp(lv_label_get_text(rain_label), "Weather radar\nOff"))
+        exit(EXIT_FAILURE);
     expect(sim, FLIGHT_UI_RANGE, 300, "", 1);
     lv_obj_get_coords(outer_ring, &ring_after);
     lv_obj_get_coords(west_marker, &marker_after);
@@ -255,6 +270,8 @@ static void test(simulation *sim)
     }
     click(205, 570);
     expect(sim, FLIGHT_UI_MODE, 1, "", 2);
+    if (flight_ui_rain_enabled(sim->ui) || strcmp(lv_label_get_text(mode_label), "Map: Photo"))
+        exit(EXIT_FAILURE);
     click(310, 570);
     expect(sim, FLIGHT_UI_THEME, 1, "", 3);
     /* A refresh can reuse a marker slot while a finger is down. */
