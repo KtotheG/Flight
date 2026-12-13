@@ -174,6 +174,15 @@ static bool octal_squawk(const char *text)
     return true;
 }
 
+static bool parse_bearing(const cJSON *item, float *degrees)
+{
+    if (!bounded_number(item, 0, 360)) return false;
+    float value = (float)item->valuedouble;
+    /* 360 and the final representable fraction rounded up are due north. */
+    *degrees = value == 360.0f ? 0.0f : value;
+    return true;
+}
+
 static bool aircraft_parse(flight_aircraft *out, const cJSON *item, int64_t now_ms, double max_seen)
 {
     const char *hex = cJSON_GetStringValue(field(item, "hex"));
@@ -191,6 +200,8 @@ static bool aircraft_parse(flight_aircraft *out, const cJSON *item, int64_t now_
         .positioned = true
     };
     memcpy(out->hex, hex, sizeof out->hex);
+    out->true_heading_known = parse_bearing(field(item, "true_heading"), &out->true_heading_deg);
+    out->ground_track_known = parse_bearing(field(item, "track"), &out->ground_track_deg);
     if (now_ms > 0) {
         int64_t age_ms = (int64_t)llround(seen->valuedouble * 1000.0);
         out->position_time_ms = age_ms < now_ms ? now_ms - age_ms : 0;

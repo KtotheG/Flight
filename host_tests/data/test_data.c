@@ -11,8 +11,33 @@
 #define TRAFFIC(out, payload, now) \
     flight_traffic_parse(out, payload, strlen(payload), now)
 
+static void test_aircraft_bearings(void)
+{
+    const char *json = "{\"ac\":["
+        "{\"hex\":\"000001\",\"lat\":40,\"lon\":-74,\"seen_pos\":1,\"true_heading\":82.5,\"track\":120.25},"
+        "{\"hex\":\"000002\",\"lat\":40,\"lon\":-74,\"seen_pos\":1,\"track\":0},"
+        "{\"hex\":\"000003\",\"lat\":40,\"lon\":-74,\"seen_pos\":1,\"true_heading\":360,\"track\":359.75},"
+        "{\"hex\":\"000004\",\"lat\":40,\"lon\":-74,\"seen_pos\":1,\"mag_heading\":90},"
+        "{\"hex\":\"000005\",\"lat\":40,\"lon\":-74,\"seen_pos\":1,\"true_heading\":\"40\",\"track\":-1},"
+        "{\"hex\":\"000006\",\"lat\":40,\"lon\":-74,\"seen_pos\":1,\"true_heading\":1e999,\"track\":361},"
+        "{\"hex\":\"000007\",\"lat\":40,\"lon\":-74,\"seen_pos\":1,\"true_heading\":0,\"track\":null}"
+        "]}";
+    flight_traffic traffic;
+    assert(TRAFFIC(&traffic, json, 10100) == FLIGHT_PARSE_OK && traffic.count == 7);
+    const flight_aircraft *a = traffic.aircraft;
+    assert(a[0].true_heading_known && a[0].true_heading_deg == 82.5f);
+    assert(a[0].ground_track_known && a[0].ground_track_deg == 120.25f);
+    assert(!a[1].true_heading_known && a[1].ground_track_known && a[1].ground_track_deg == 0.0f);
+    assert(a[2].true_heading_known && a[2].true_heading_deg == 0.0f);
+    assert(a[2].ground_track_known && a[2].ground_track_deg == 359.75f);
+    for (unsigned i = 3; i < 6; ++i)
+        assert(!a[i].true_heading_known && !a[i].ground_track_known);
+    assert(a[6].true_heading_known && a[6].true_heading_deg == 0.0f && !a[6].ground_track_known);
+}
+
 int main(void)
 {
+    test_aircraft_bearings();
     char icao[5];
     assert(flight_icao_parse("kjfk", icao) && strcmp(icao, "KJFK") == 0);
     assert(!flight_icao_parse("JFK", icao));
