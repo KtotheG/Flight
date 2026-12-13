@@ -221,7 +221,10 @@ static bool aircraft_parse(flight_aircraft *out, const cJSON *item, int64_t now_
         .position_age_s = seen->valuedouble, .db_flags = -1, .distance_nm = -1,
         .positioned = true
     };
-    memcpy(out->hex, hex, sizeof out->hex);
+    /* The inspector compares IDs byte-for-byte across provider updates. */
+    for (size_t i = 0; i < 6; ++i)
+        out->hex[i] = hex[i] >= 'A' && hex[i] <= 'F' ? hex[i] + ('a' - 'A') : hex[i];
+    out->hex[6] = 0;
     const cJSON *gs = field(item, "gs"), *track = field(item, "track");
     out->ground_speed_kt = bounded_number(gs, 0, 2500) ? (int16_t)lround(gs->valuedouble) : -1;
     out->true_heading_known = parse_bearing(field(item, "true_heading"), &out->true_heading_deg);

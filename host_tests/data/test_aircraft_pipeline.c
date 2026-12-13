@@ -883,8 +883,30 @@ static void test_position_age_precision(void)
     assert(t.count == 1 && find_hex(&t, "abc124"));
 }
 
+static void test_selection_hex_case(void)
+{
+    flight_traffic traffic;
+    flight_traffic_query query = {.fetched_at = DEVICE_NOW, .home_lat = HOME_LAT, .home_lon = HOME_LON};
+    const char *ids[] = {"a0bcde", "A0BcDe", "A0BCDE", "a0bcdf", "A0BCDG"};
+    char selected[7], json[128];
+    for (size_t i = 0; i < sizeof ids / sizeof ids[0]; ++i) {
+        int n = snprintf(json, sizeof json, "{\"ac\":[{\"hex\":\"%s\",\"lat\":33.45,"
+                         "\"lon\":-112.07,\"seen_pos\":1}]}", ids[i]);
+        assert(n > 0 && (size_t)n < sizeof json);
+        flight_parse_result result = flight_traffic_parse_near(&traffic, json, (size_t)n, &query);
+        if (i == 4) {
+            assert(result == FLIGHT_PARSE_EMPTY && !traffic.count);
+            continue;
+        }
+        assert(result == FLIGHT_PARSE_OK && traffic.count == 1);
+        if (!i) memcpy(selected, traffic.aircraft[0].hex, sizeof selected);
+        assert((find_hex(&traffic, selected) != NULL) == (i < 3));
+    }
+}
+
 int main(void)
 {
+    test_selection_hex_case();
     test_position_age_precision();
     assert(FLIGHT_AIRCRAFT_LIMIT == 64);
     test_aircraft_details();
