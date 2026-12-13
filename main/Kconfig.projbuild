@@ -1,0 +1,11 @@
+menu "Flight diagnostics"
+
+config FLIGHT_FRESHNESS_TELEMETRY
+    bool "Log sampled aircraft freshness timings"
+    default n
+    help
+        In bench builds, log at most one aircraft timing sample per 30 seconds.
+        The timings end at production UI submission, before display flush.
+        Release builds leave this disabled.
+
+endmenu

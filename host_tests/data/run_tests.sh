@@ -58,3 +58,8 @@ sed -n '/^        \/\* At most one foreground HTTPS/,/^    }$/ { /^    }$/!p; }'
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I"$refresh_dir" \
     host_tests/data/test_dispatch.c -o "$out4"
 "$out4"
+
+# Exercise the optional aircraft timing diagnostic with a deterministic clock.
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \
+    -fno-sanitize-recover=all -Imain host_tests/data/test_freshness_timing.c -o "$out4"
+"$out4"
