@@ -9,3 +9,29 @@ Passing host regression, actual LVGL interactive tests, target firmware build, d
 
 ## Integration control (mandatory)
 Use codex/integration as authoritative working baseline. Read and maintain reviews/acceptance-register.md and reviews/chatgpt/competitive-acceptance-sportys.md. Claim exclusive tasks in issue #1 before implementation, inspect existing evidence, and record independent gate review. Reassign stalled work; self-audit before, during and after execution and correct deficiencies in the same cycle. Do not repeat verified reference Wi-Fi tests absent regression. Main remains release target. No routine owner updates.
+
+## Continuous engineering
+
+The owner authorizes routine work within the established countertop scope,
+budget, security, and physical-validation limits. Keep an ordered completion
+queue in the acceptance register. After each change, obtain independent review,
+integrate the cleared change, verify the landing SHA, and record the evidence.
+Start the next unblocked item in the same working session. Run independent
+packages in parallel when their files and acceptance responsibilities permit.
+When an agent or service becomes unavailable, hand off its exact revision,
+open checks, and reproduction commands and continue other work.
+
+Codex remains Chief Engineer until an actual usage limit requires a handoff.
+Grok contributes while available. ChatGPT exercises the no-cost backup
+engineering path concurrently. Record verified usage and reset times when
+available and label estimates and unavailable metrics explicitly. Keep
+environment instructions, pinned dependencies, test inputs, and evidence
+recoverable across sessions.
+
+Post one hourly engineering checkpoint in issue #1 covering integrated and
+verified capabilities, active work, next steps, critical-path dependencies,
+blockers and recovery, updated completion projections, and available usage
+telemetry. Continue after each checkpoint. Reserve requests to Keith for
+physical participation, spending approval, and mandatory account authorization.
+Physical, functional, performance, reliability, budget, and installation
+acceptance all remain required. Phase 2 mobile work stays deferred.
