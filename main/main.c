@@ -4,6 +4,10 @@
 #include "core_solar.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "sdkconfig.h"
+#if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
+#include "freshness_timing.h"
+#endif
 #include "flight_data.h"
 #include "flight_feed.h"
 #include "flight_map.h"
@@ -75,6 +79,10 @@ static int64_t next_weather[FLIGHT_REPORT_TYPES], next_map[2];
 static int64_t next_catalog, catalog_expires, relay_backoff;
 static SemaphoreHandle_t traffic_lock;
 static flight_traffic traffic_published;
+#if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
+/* Copied with the immutable snapshot under traffic_lock. */
+static flight_freshness_marks traffic_published_timing;
+#endif
 static uint32_t traffic_published_generation;
 static unsigned traffic_published_range;
 static flight_feed_fix traffic_fix;
@@ -327,7 +335,6 @@ static int device_http(const flight_http_request *request, flight_http_response 
     size_t length = 0;
     int status;
     int64_t started = esp_timer_get_time();
-    (void)context;
     status = flight_https_exchange(request->url, NULL, request->timeout_ms, &body, &length, &info);
     response->status = status;
     response->timed_out = info.timed_out;
@@ -339,6 +346,12 @@ static int device_http(const flight_http_request *request, flight_http_response 
     response->completed_mono_ms = completed / 1000;
     response->elapsed_ms = (completed - started) / 1000;
     if (response->elapsed_ms < 0) response->elapsed_ms = 0;
+#if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
+    flight_freshness_marks *marks = context;
+    *marks = (flight_freshness_marks){.https_started_us = started, .received_us = completed};
+#else
+    (void)context;
+#endif
     response->completed_unix_s = time(NULL);
     return 0;
 }
@@ -402,8 +415,13 @@ static void traffic_task(void *arg)
             flight_feed_expedite(&feed);
         seen_generation = req.generation;
         seen_range = req.range_nm;
+        void *http_context = NULL;
+#if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
+        flight_freshness_marks marks = {0};
+        http_context = &marks;
+#endif
         result = flight_feed_poll_committed(&feed, mono_ms, now, req.lat_e6 / 1e6, req.lon_e6 / 1e6,
-                                            req.query_nm, device_http, NULL, commit_aircraft_quota, NULL,
+                                            req.query_nm, device_http, http_context, commit_aircraft_quota, NULL,
                                             &plan, &parsed);
         if (result == FLIGHT_FEED_WAIT || result == FLIGHT_FEED_COMMIT_FAILED) {
             int64_t wait_ms = plan.ready_at_ms - mono_ms;
@@ -428,6 +446,13 @@ static void traffic_task(void *arg)
                     traffic_published.refresh_failed = false;
                     traffic_published_generation = req.generation;
                     traffic_published_range = req.range_nm;
+#if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
+                    /* Exact provider replays keep the previous receipt anchor. */
+                    if (parsed.received_mono_ms == marks.received_us / 1000) {
+                        marks.published_us = esp_timer_get_time();
+                        traffic_published_timing = marks;
+                    }
+#endif
                 }
             } else if (result != FLIGHT_FEED_OK) {
                 traffic_published.refresh_failed = true;
@@ -643,6 +668,10 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     static uint32_t shown_generation;
     static unsigned shown_range;
     static bool shown_valid;
+#if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
+    static flight_freshness_marks shown_timing;
+    static flight_freshness_tracker freshness_tracker;
+#endif
     char location[80], aircraft_status[320], detail[384] = {0};
     char status[100];
     bool online = flight_wifi_online();
@@ -658,6 +687,9 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     unsigned count = 0;
     if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
         shown = traffic_published;
+#if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
+        shown_timing = traffic_published_timing;
+#endif
         shown_generation = traffic_published_generation;
         shown_range = traffic_published_range;
         shown_valid = true;
@@ -743,7 +775,32 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
         flight_ui_restore(ui, range_tenths_nm, photo, theme);
         flight_ui_set_ring_color(ui, ring_color);
         if (!flight_ui_render(ui, &view)) selected[0] = 0;
+#if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
+        int64_t submitted_us = esp_timer_get_time();
+#endif
         bsp_display_unlock();
+#if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
+        bool current = map && shown_valid && traffic_state != FLIGHT_UNAVAILABLE &&
+                       shown_generation == generation && shown_range == range_tenths_nm &&
+                       shown.received_mono_ms == shown_timing.received_us / 1000;
+        flight_freshness_sample sample;
+        if (flight_freshness_observe(&freshness_tracker,
+                                    current ? shown_timing : (flight_freshness_marks){0},
+                                    submitted_us, &sample)) {
+            int64_t oldest_provider_age_ms = -1;
+            for (size_t i = 0; i < shown.count; ++i) {
+                int64_t age_ms = (int64_t)ceil(shown.aircraft[i].position_age_s * 1000.0);
+                if (age_ms > oldest_provider_age_ms) oldest_provider_age_ms = age_ms;
+            }
+            ESP_LOGI("flight_timing", "provider=%s snapshot_positions=%zu "
+                     "oldest_provider_age_ms=%" PRId64 " https_us=%" PRId64
+                     " receipt_to_publication_us=%" PRId64 " publication_to_ui_submit_us=%" PRId64
+                     " ui_submit_interval_us=%" PRId64 " snapshot_submit_interval_us=%" PRId64,
+                     shown.provider, shown.count, oldest_provider_age_ms, sample.https_us,
+                     sample.receipt_to_publication_us, sample.publication_to_ui_submit_us,
+                     sample.ui_submit_interval_us, sample.snapshot_submit_interval_us);
+        }
+#endif
         return true;
     }
     return false;
