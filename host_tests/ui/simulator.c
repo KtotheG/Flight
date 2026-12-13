@@ -206,7 +206,7 @@ static void test_marker_bearings(simulation *sim)
     const char *capture_dir = getenv("FLIGHT_SIM_AIRCRAFT_DIR");
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
     lv_obj_t *map = lv_obj_get_child(root, 0);
-    lv_obj_t *sweep = lv_obj_get_child(map, 6);
+    lv_obj_t *sweep = lv_obj_get_child_by_type(map, -1, &lv_obj_class);
     lv_obj_add_flag(sweep, LV_OBJ_FLAG_HIDDEN);
     if (!lv_obj_has_flag(lv_obj_get_child(root, 3), LV_OBJ_FLAG_HIDDEN)) click(950, 570);
     flight_ui_set_ring_color(sim->ui, FLIGHT_RING_WHITE);
