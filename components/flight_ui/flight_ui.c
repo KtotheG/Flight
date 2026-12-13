@@ -1,4 +1,5 @@
 #include "flight_ui.h"
+#include "aircraft_mask.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -9,8 +10,15 @@ enum {
     SWEEP_FRAME_MS = 40,
     SWEEP_TRAIL_SEGMENTS = 15,
     SWEEP_SEGMENT_DEGREES = 4,
+    RING_WIDTH = 3,
     MARKER_WIDTH = 94,
-    RING_WIDTH = 3
+    MARKER_HEIGHT = 66,
+    MARKER_ANCHOR_Y = 26,
+    AIRCRAFT_MIN_SPAN = 12,
+    AIRCRAFT_MAX_SPAN = 40,
+    AIRCRAFT_REFERENCE_SPAN = 25,
+    AIRCRAFT_REFERENCE_RANGE = 250,
+    BEARING_UNKNOWN = -1
 };
 
 /* Values are tenths of an NM, matching FLIGHT_UI_RANGE. */
@@ -36,6 +44,9 @@ typedef struct {
     lv_obj_t *button;
     lv_obj_t *label;
     char id[7];
+    int16_t bearing;
+    unsigned span;
+    lv_color_t color;
     bool pressed;
 } track_marker;
 
@@ -344,6 +355,76 @@ static void confirm_relocate(lv_event_t *event)
     emit(ui, FLIGHT_UI_RELOCATE, 0, NULL);
 }
 
+static int16_t track_bearing(const flight_ui_track *track)
+{
+    float degrees = track->true_heading_deg;
+    if (!track->true_heading_known || !(degrees >= 0 && degrees < 360)) {
+        degrees = track->ground_track_deg;
+        if (!track->ground_track_known || !(degrees >= 0 && degrees < 360))
+            return BEARING_UNKNOWN;
+    }
+    return (int16_t)((int)(degrees + 0.5f) % 360);
+}
+
+static const lv_image_dsc_t aircraft_silhouette = {
+    .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_A8,
+               .w = AIRCRAFT_MASK_SIDE, .h = AIRCRAFT_MASK_SIDE, .stride = AIRCRAFT_MASK_SIDE},
+    .data_size = sizeof aircraft_silhouette_bits, .data = aircraft_silhouette_bits,
+};
+
+static const lv_image_dsc_t aircraft_outline = {
+    .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_A8,
+               .w = AIRCRAFT_MASK_SIDE, .h = AIRCRAFT_MASK_SIDE, .stride = AIRCRAFT_MASK_SIDE},
+    .data_size = sizeof aircraft_outline_bits, .data = aircraft_outline_bits,
+};
+
+static unsigned aircraft_span(unsigned range)
+{
+    unsigned pixels = (AIRCRAFT_REFERENCE_SPAN * AIRCRAFT_REFERENCE_RANGE + range / 2) / range;
+    return LV_CLAMP(AIRCRAFT_MIN_SPAN, pixels, AIRCRAFT_MAX_SPAN);
+}
+
+static void draw_track_bearing(lv_event_t *event)
+{
+    const track_marker *marker = lv_event_get_user_data(event);
+    lv_layer_t *layer = lv_event_get_layer(event);
+    lv_area_t bounds;
+    lv_obj_get_coords(marker->button, &bounds);
+    const int half = AIRCRAFT_MASK_SIDE / 2;
+    const int left = bounds.x1 + MARKER_WIDTH / 2 - half;
+    const int top = bounds.y1 + MARKER_ANCHOR_Y - half;
+    const lv_area_t area = {left, top, left + AIRCRAFT_MASK_SIDE - 1, top + AIRCRAFT_MASK_SIDE - 1};
+
+    if (lv_obj_has_state(marker->button, LV_STATE_CHECKED)) {
+        const int center_x = left + half;
+        const int center_y = top + half;
+        const int radius = (int)marker->span / 2 + 4;
+        const lv_area_t outline = {center_x - radius, center_y - radius,
+                                   center_x + radius, center_y + radius};
+        lv_draw_rect_dsc_t halo;
+        lv_draw_rect_dsc_init(&halo);
+        halo.bg_opa = LV_OPA_TRANSP;
+        halo.border_color = marker->color;
+        halo.border_width = 2;
+        halo.radius = LV_RADIUS_CIRCLE;
+        lv_draw_rect(layer, &halo, &outline);
+    }
+
+    lv_draw_image_dsc_t icon;
+    lv_draw_image_dsc_init(&icon);
+    icon.pivot = (lv_point_t){half, half};
+    icon.rotation = marker->bearing == BEARING_UNKNOWN ? 0 : marker->bearing * 10;
+    icon.scale_x = icon.scale_y = LV_SCALE_NONE * marker->span / AIRCRAFT_MASK_SPAN;
+    icon.antialias = true;
+    icon.recolor_opa = LV_OPA_COVER;
+    icon.src = &aircraft_outline;
+    icon.recolor = lv_color_black();
+    lv_draw_image(layer, &icon, &area);
+    icon.src = &aircraft_silhouette;
+    icon.recolor = marker->color;
+    lv_draw_image(layer, &icon, &area);
+}
+
 static void close_detail(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
@@ -537,7 +618,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_set_style_bg_opa(ui->settings, LV_OPA_TRANSP, 0);
     lv_obj_t *settings_card = panel(ui->settings, 272, 216, 480, 160);
     lv_obj_set_style_border_width(settings_card, 2, 0);
-    label(settings_card, 20, 20, 220, "Rings and selection color");
+    label(settings_card, 20, 20, 220, "Radar and aircraft color");
     for (unsigned color = 0; color < FLIGHT_RING_COLOR_COUNT; ++color) {
         lv_obj_t *option = button(settings_card, 20 + 112 * color, 58, 102,
                                   ring_colors[color].name, ring_color_clicked, ui);
@@ -667,6 +748,8 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     lv_obj_set_style_image_opa(ui->lights, view->lights_opacity, 0);
     bool showing_photo = apply_mode(ui);
     const flight_ui_track *selected = NULL;
+    const unsigned span = aircraft_span(ranges[ui->range_index]);
+    const lv_color_t color = lv_obj_get_style_border_color(ui->rings[0], LV_PART_MAIN);
     for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
         track_marker *marker = &ui->track[i];
         const flight_ui_track *track = view->tracks && i < view->track_count ? &view->tracks[i] : NULL;
@@ -681,26 +764,44 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         }
         if (!marker->button) {
             marker->button = button(ui->map, 0, 0, MARKER_WIDTH, "", track_clicked, ui);
-            lv_obj_set_style_border_width(marker->button, 3, LV_STATE_CHECKED);
-            lv_obj_set_style_bg_color(marker->button, lv_color_hex(0x081b24), LV_STATE_CHECKED);
+            lv_obj_set_height(marker->button, MARKER_HEIGHT);
+            lv_obj_set_style_bg_opa(marker->button, LV_OPA_TRANSP, LV_PART_MAIN);
+            lv_obj_set_style_shadow_width(marker->button, 0, LV_PART_MAIN);
+            lv_obj_set_style_pad_all(marker->button, 0, LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(marker->button, LV_OPA_TRANSP, LV_STATE_CHECKED);
             lv_obj_add_event_cb(marker->button, track_pressed, LV_EVENT_PRESSED, marker);
+            lv_obj_add_event_cb(marker->button, draw_track_bearing, LV_EVENT_DRAW_POST, marker);
             marker->label = lv_obj_get_child(marker->button, 0);
+            lv_obj_set_style_bg_color(marker->label, lv_color_hex(0x101b24), 0);
+            lv_obj_set_style_bg_opa(marker->label, LV_OPA_90, 0);
+            lv_obj_set_style_radius(marker->label, 3, 0);
+            lv_obj_set_style_pad_hor(marker->label, 3, 0);
+            lv_obj_align(marker->label, LV_ALIGN_BOTTOM_MID, 0, 0);
         }
         /* A click must not select a new occupant of a sorted marker slot. */
         if (marker->pressed && strcmp(marker->id, track->id)) marker->pressed = false;
         memcpy(marker->id, track->id, sizeof marker->id);
-        lv_label_set_text(marker->label, track->label ? track->label : track->id);
-        if (view->selected_id && view->detail && *view->detail && !strcmp(view->selected_id, track->id)) {
-            selected = track;
-            if (!lv_obj_has_state(marker->button, LV_STATE_CHECKED))
-                lv_obj_set_style_border_color(marker->button, lv_obj_get_style_border_color(ui->rings[0], 0),
-                                              LV_STATE_CHECKED);
-            lv_obj_add_state(marker->button, LV_STATE_CHECKED);
-        } else {
-            lv_obj_remove_state(marker->button, LV_STATE_CHECKED);
+        int16_t bearing = track_bearing(track);
+        char caption[24];
+        snprintf(caption, sizeof caption, "%.16s%s", track->label ? track->label : track->id,
+                 bearing == BEARING_UNKNOWN ? " ?" : "");
+        if (strcmp(lv_label_get_text(marker->label), caption)) lv_label_set_text(marker->label, caption);
+        if (marker->bearing != bearing || marker->span != span || !lv_color_eq(marker->color, color)) {
+            marker->bearing = bearing;
+            marker->span = span;
+            marker->color = color;
+            lv_obj_invalidate(marker->button);
+        }
+        bool selected_track = view->selected_id && view->detail && *view->detail &&
+                              !strcmp(view->selected_id, track->id);
+        if (selected_track) selected = track;
+        if (selected_track != lv_obj_has_state(marker->button, LV_STATE_CHECKED)) {
+            if (selected_track) lv_obj_add_state(marker->button, LV_STATE_CHECKED);
+            else lv_obj_remove_state(marker->button, LV_STATE_CHECKED);
+            lv_obj_invalidate(marker->button);
         }
         lv_obj_set_pos(marker->button, (FLIGHT_UI_WIDTH - MARKER_WIDTH) / 2 + (int)(track->east * FLIGHT_UI_HEIGHT / 2),
-                       (FLIGHT_UI_HEIGHT - 42) / 2 - (int)(track->north * FLIGHT_UI_HEIGHT / 2));
+                       FLIGHT_UI_HEIGHT / 2 - MARKER_ANCHOR_Y - (int)(track->north * FLIGHT_UI_HEIGHT / 2));
         visible(marker->button, true);
     }
     render_detail(ui, view, selected);
@@ -729,9 +830,11 @@ void flight_ui_set_ring_color(flight_ui *ui, unsigned color)
     lv_color_t accent = lv_color_hex(ring_colors[color].rgb);
     lv_obj_set_style_text_color(ui->detail_title, accent, 0);
     for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
-        lv_obj_t *marker = ui->track[i].button;
-        if (marker && lv_obj_has_state(marker, LV_STATE_CHECKED))
-            lv_obj_set_style_border_color(marker, accent, LV_STATE_CHECKED);
+        track_marker *marker = &ui->track[i];
+        if (marker->button) {
+            marker->color = accent;
+            lv_obj_invalidate(marker->button);
+        }
     }
     for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i)
         lv_obj_set_style_border_color(ui->rings[i], lv_color_hex(ring_colors[color].rgb), 0);

@@ -691,7 +691,14 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
             const flight_aircraft *a = &shown.aircraft[i];
             float east, north;
             if (!flight_map_project(map, a->latitude, a->longitude, &east, &north)) continue;
-            tracks[count++] = (flight_ui_track){a->hex, a->callsign[0] ? a->callsign : a->hex, east, north};
+            tracks[count++] = (flight_ui_track){
+                .id = a->hex, .label = a->callsign[0] ? a->callsign : a->hex,
+                .east = east, .north = north,
+                .true_heading_deg = a->true_heading_deg,
+                .ground_track_deg = a->ground_track_deg,
+                .true_heading_known = a->true_heading_known,
+                .ground_track_known = a->ground_track_known,
+            };
             if (!strcmp(selected, a->hex) && flight_ui_in_view(east, north, photo))
                 flight_aircraft_detail(detail, sizeof detail, &shown, a, now, stale,
                                        shown_range != range_tenths_nm);

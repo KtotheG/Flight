@@ -23,6 +23,11 @@ typedef struct {
     /* East and north offsets in units of the selected radius. */
     float east;
     float north;
+    /* Bearings are clockwise from true north, valid only when marked known. */
+    float true_heading_deg;
+    float ground_track_deg;
+    bool true_heading_known;
+    bool ground_track_known;
 } flight_ui_track;
 
 typedef struct {
