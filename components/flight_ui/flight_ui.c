@@ -186,13 +186,14 @@ static void update_sweep(lv_timer_t *timer)
     lv_obj_invalidate_area(ui->sweep, &dirty);
 }
 
-static void apply_mode(flight_ui *ui)
+static bool apply_mode(flight_ui *ui)
 {
     bool showing_photo = ui->photo_mode && lv_image_get_src(ui->photo);
     visible(ui->photo, showing_photo);
     visible(ui->lights, showing_photo && lv_image_get_src(ui->lights));
     visible(ui->darkness, showing_photo);
     visible(ui->map_status, ui->photo_mode);
+    return showing_photo;
 }
 
 static void range_clicked(lv_event_t *event)
@@ -537,13 +538,13 @@ void flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     update_source(ui->lights, view->lights, true);
     lv_obj_set_style_bg_opa(ui->darkness, view->darkness, 0);
     lv_obj_set_style_image_opa(ui->lights, view->lights_opacity, 0);
-    apply_mode(ui);
+    bool showing_photo = apply_mode(ui);
     for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
         track_marker *marker = &ui->track[i];
         const flight_ui_track *track = view->tracks && i < view->track_count ? &view->tracks[i] : NULL;
         if (!track || !track->id || strlen(track->id) != 6 ||
             !isfinite(track->east) || !isfinite(track->north) ||
-            (!ui->photo_mode && track->east * track->east + track->north * track->north > 1.0f) ||
+            (!showing_photo && track->east * track->east + track->north * track->north > 1.0f) ||
             fabsf(track->east) > (float)FLIGHT_UI_WIDTH / FLIGHT_UI_HEIGHT || fabsf(track->north) > 1.0f) {
             marker->pressed = false;
             if (marker->button) visible(marker->button, false);
