@@ -866,8 +866,26 @@ static void test_aircraft_details(void)
     assert(strstr(text, "speed Unknown") && strstr(text, "Track Unknown") && !strstr(text, "7700"));
 }
 
+static void test_position_age_precision(void)
+{
+    const char body[] = "{\"now\":1796911490,\"ac\":["
+        "{\"hex\":\"abc123\",\"lat\":33.45,\"lon\":-112.07,\"seen_pos\":29.0004},"
+        "{\"hex\":\"abc124\",\"lat\":33.45,\"lon\":-112.07,\"seen_pos\":29}]}";
+    flight_traffic t;
+    assert(flight_traffic_parse(&t, body, sizeof body - 1, DEVICE_NOW) == FLIGHT_PARSE_OK);
+    assert(t.count == 2 && t.provider_time_known);
+    const flight_aircraft *older = find_hex(&t, "abc123");
+    const flight_aircraft *exact = find_hex(&t, "abc124");
+    assert(older && exact && older->position_time_ms == exact->position_time_ms);
+    assert(flight_aircraft_alert_eligible(&t, exact, DEVICE_NOW + 1));
+    assert(!flight_aircraft_alert_eligible(&t, older, DEVICE_NOW + 1));
+    flight_traffic_expire(&t, DEVICE_NOW + 31, FLIGHT_POSITION_STALE_S);
+    assert(t.count == 1 && find_hex(&t, "abc124"));
+}
+
 int main(void)
 {
+    test_position_age_precision();
     assert(FLIGHT_AIRCRAFT_LIMIT == 64);
     test_aircraft_details();
     test_contract_fields();
