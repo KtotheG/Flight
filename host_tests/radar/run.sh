@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 : "${LVGL_DIR:?LVGL 9.3.0 checkout}" "${CJSON_DIR:?cJSON 1.7.19 checkout}" "${UI_BUILD:?CMake host_tests/ui build}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-"${CC:-cc}" -g -std=gnu11 -fsanitize=address,undefined -Wall -Wextra -Werror \
+"${CC:-cc}" -g -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
     -DLV_CONF_INCLUDE_SIMPLE -DLV_KCONFIG_IGNORE -DLV_LVGL_H_INCLUDE_SIMPLE \
     -Icomponents/flight_data/include -I"$CJSON_DIR" -isystem "$LVGL_DIR" \
     -isystem host_tests/ui -isystem "$UI_BUILD/lvgl" -Imain -Ihost_tests/radar \

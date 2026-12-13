@@ -53,3 +53,10 @@ opaque identifiers, corrupt paths and the two-canvas allocation ceiling.
 Host tests use fixture HTTPS and mock BSP locks, clock, connectivity and
 PSRAM allocation. No new live provider check, target build, simultaneous
 aircraft/map memory measurement or physical test here.
+
+## CI execution
+
+Flight integration runs this same sanitizer harness after building the SDL
+simulator. It uses the existing pinned checkouts and simulator library.
+The runner exits on any sanitizer failure. The workflow command passed
+locally with leak detection disabled for the traced Cloud sandbox.
