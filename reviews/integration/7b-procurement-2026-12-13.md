@@ -77,6 +77,10 @@ Local verification on integration c7953c7 passed all 20 installer tests with
 was 100.31 mm, and each mount center cleared its nearest vent by at least
 8.0 mm. At assumed 8 W heat and 40 °C ambient, the model gives 62.03 °C
 bulk air upright with open vents, 68.25 °C half-open and 84.44 °C blocked.
-This is not a measured device temperature. GitHub reported both c7953c7
-package artifacts unexpired. The downstream artifact download returned 403
-from this executor, so package digests were not independently rechecked here.
+This is not a measured device temperature. Downloaded both c7953c7
+package artifacts through the GitHub connector after the shell download
+redirect returned 403. The outer and inner archive digests matched the
+run metadata and bench checklist. All three binary hashes matched each
+package manifest. The offline bench helper prepared both revisions and
+reported the expected addresses with no device attached.
+[Package run](https://github.com/KtotheG/Flight/actions/runs/49034422658)
