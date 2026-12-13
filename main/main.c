@@ -225,6 +225,32 @@ static bool phone_submit(flight_ui_action action, unsigned value, const char *te
     return send_command(&cmd);
 }
 
+static void restore_stations(void)
+{
+    char saved[5] = {0};
+    size_t size = sizeof saved;
+    memset(station, 0, sizeof station);
+    if (nvs_get_str(settings, "station", saved, &size) == ESP_OK &&
+        size == sizeof saved && saved[4] == 0)
+        flight_icao_parse(saved, station);
+
+    char slots[3][5];
+    size = sizeof slots;
+    memset(favorites, 0, sizeof favorites);
+    if (nvs_get_blob(settings, "favorites", slots, &size) != ESP_OK ||
+        size != sizeof slots) return;
+
+    /* The favorites button stops at the first empty slot. Keep valid entries contiguous. */
+    size_t count = 0;
+    for (size_t i = 0; i < 3; ++i) {
+        char code[5];
+        if (slots[i][4] || !flight_icao_parse(slots[i], code)) continue;
+        size_t j = 0;
+        while (j < count && strcmp(code, favorites[j]) != 0) ++j;
+        if (j == count) memcpy(favorites[count++], code, sizeof code);
+    }
+}
+
 static void save_settings(void)
 {
     if (!settings_open ||
@@ -795,19 +821,11 @@ void app_main(void)
             uint8_t saved_theme = 0, saved_photo = 0;
             uint8_t saved_ring_color = FLIGHT_RING_WHITE;
 
-            size_t size = sizeof station;
             esp_err_t range_status = nvs_get_u16(settings, "range_t10", &saved_range);
             nvs_get_u8(settings, "theme", &saved_theme);
             nvs_get_u8(settings, "photo", &saved_photo);
             nvs_get_u8(settings, "ring_color", &saved_ring_color);
-            nvs_get_str(settings, "station", station, &size);
-            size = sizeof favorites;
-            if (nvs_get_blob(settings, "favorites", favorites, &size) == ESP_OK) {
-                for (size_t i = 0; i < 3; ++i) {
-                    favorites[i][4] = 0;
-                    if (!flight_icao_parse(favorites[i], favorites[i])) favorites[i][0] = 0;
-                }
-            }
+            restore_stations();
             if (range_status == ESP_ERR_NVS_NOT_FOUND) {
                 /* Legacy key is never overwritten: interrupted upgrades cannot mix units. */
                 if (nvs_get_u16(settings, "range", &saved_range) == ESP_OK &&
