@@ -16,3 +16,27 @@ Working branch: codex/integration. Main is release target, not a parallel develo
 
 ## Review protocol
 Every gate closure must record commit SHA, exact run/job or artifact URL, test scope, observed result and independent reviewer. No self-approved unsupported claims. While CI runs advance a distinct claimed task. No repeated reference Wi-Fi experiments unless a changed dependency or regression requires them. No paid services or purchases. Quality outranks deadline. Independent reviewer remains read-only unless explicitly assigned implementation. Routine coordination stays in issue #1; owner notified only for indispensable action or final deliverable.
+
+## Ordered countertop completion queue
+
+1. Land independently reviewed aircraft markers and precipitation in small
+   increments. Verify the combined production LVGL UI, explicit Weather Radar
+   control, aircraft selection, and all nine map ranges. Refresh the actual
+   iPhone-accessible demonstration from that combined tree.
+2. Prove source-to-display freshness and recovery with provider and HTTPS
+   timing, receipt and publication time, the first rendered frame, and
+   representative load. Keep independent weather, connection, and data
+   packages moving while telemetry or an external source is blocked.
+3. Verify settings, paired phone controls, installer and reproducibility on
+   exact integrated early and rev3 firmware. Produce hashed packages and an
+   operator checklist from the approved candidate.
+4. Confirm the delivered hardware quote, component compatibility, enclosure
+   fit, passive cooling, and the physical bench and soak checklist. Hardware
+   modeling and emulation can proceed in parallel with software checks.
+5. Complete each remaining acceptance row with exact evidence and independent
+   review. Leave the final release decision and any physical or purchasing
+   authorization with Keith.
+
+Keep the separate 24-hour execution trial and Plan B validation active while
+the product queue advances. Expand or reorder this queue when measurements
+change the critical path, and record the reason in issue #1.
