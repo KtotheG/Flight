@@ -96,6 +96,11 @@ typedef struct {
     int64_t position_time_ms;
     int16_t ground_speed_kt, track_deg; /* -1 when unavailable */
     double distance_nm;
+    /* True-north bearings in [0, 360). Zero is north when marked known. */
+    float true_heading_deg;
+    float ground_track_deg;
+    bool true_heading_known;
+    bool ground_track_known;
 } flight_aircraft;
 
 typedef struct {
