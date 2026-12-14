@@ -121,7 +121,7 @@ page dumped by FLIGHT_PORTAL_HTML=/tmp/portal.html from test_portal), f-follow-t
   Agreed direction when resumed: cord exits the back face of the case body (panel-mount USB-C or cord through kickstand slot), side ports stay open, no speaker grille.
 - Stale SD-card wording to clean: README.md:74, main/main.c, host_tests/ui/README.md.
 - Batch A A4 failure needs triage.
-- Repo is temporarily public; it returns to private Jan 1 (routine set).
+- Repo stays PUBLIC permanently (Keith decision Dec 14, 2026: personal project). Do not make it private. Leave the home location as is.
 
 ## 9. TAKEOVER GUIDE for features 2, 3, 5 (ChatGPT owns these from 2026-12-14 15:40 MST)
 Status as of handoff: Grok already wrote all three. They are **WIP for ChatGPT**: host tests and CI are green, with no independent review and no physical test.
@@ -350,12 +350,6 @@ The MSI (runner name MSI-Flight, Linux/WSL2, NVIDIA GPU) is a self-hosted GitHub
 - Case work (PR #68) is PAUSED by Keith.
 - No speaker. Alerts are visual only.
 
-## G. Repo visibility change on Jan 1, 2027
-- KtotheG/Flight is temporarily public and goes back to PRIVATE on Jan 1, 2027 (a routine is set).
-- After that, anonymous clones stop working:
-  - Flight-Runner scripts use git clone https://github.com/KtotheG/Flight.git without credentials.
-  - Before Jan 1, change MSI job scripts to authenticate. Either use actions/checkout of KtotheG/Flight with a token secret (a fine-grained PAT with contents:read on Flight stored as a Flight-Runner secret), or clone with that token.
-  - Asking Keith to create the secret counts as an access change under section C.
-- Collaborators and ChatGPT's GitHub connector need explicit access to the private repo. Check that the connector still sees the repo on Jan 1.
-- GitHub Actions minutes for private repos: hosted jobs (host, simulator-sanitizers, p4 builds, production-network) start counting against the account's free minutes. The self-hosted MSI runner costs nothing. If minutes run out, move heavy CI to the MSI rather than paying (paying would be a cost decision for Keith).
-- Links in issue #1, the PRs and this doc keep working for anyone with access.
+## G. Repo visibility
+
+Keith decided on Dec 14, 2026 that KtotheG/Flight stays public permanently; the Jan 1 switch to private is cancelled. No token secrets or connector access changes are needed for visibility. Hosted CI stays free. Never commit secrets, since everything is publicly readable. Do not change the home location in code (Keith's instruction).
