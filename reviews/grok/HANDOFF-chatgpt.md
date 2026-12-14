@@ -1,6 +1,6 @@
 # HANDOFF for ChatGPT / Codex: Flight Core (Grok) work in progress
 
-Last updated: 2026-12-14 14:50 America/Phoenix (MST) by Grok / Flight Core.
+Last updated: 2026-12-14 15:40 America/Phoenix (MST) by Grok / Flight Core.
 Update this file at every milestone. If it disagrees with the git history, trust git and fix this file.
 
 ## 1. Goal
@@ -48,8 +48,11 @@ Skip any aircraft photo database.
 ## 4. Current state (update me)
 | Item | Branch / PR | Head | Status |
 |---|---|---|---|
-| Feature 1 restyle (+ alert banner hook) | grok/ui-restyle, draft PR (see issue #1 comment) | see PR | IN PROGRESS: this handoff doc pushed first; code next |
-| Features 2-6 | not started | - | NOT STARTED |
+| Feature 1 restyle + feature 4 visual alerts | grok/ui-restyle, PR #69 -> codex/integration | see PR head | DONE on host, awaiting independent review + MSI B-RS size numbers. Details: reviews/grok/2026-12-14-ui-restyle.md |
+| Feature 2 altitude filter (+NVS) | - | - | NOT STARTED (range presets already exist) |
+| Feature 3 find/follow + trail | - | - | NOT STARTED |
+| Feature 5 SoftAP captive portal setup | - | - | NOT STARTED (main/phone.c is a LAN control page, not provisioning) |
+| Feature 6 weather overlay | existing | - | Exists (RainViewer). Top-bar WX toggle now drives it, off by default |
 | Case | PR #68 grok/case-slim-7b | - | PAUSED by Keith |
 | Earlier merged | #63 fallback basemap 492ef968, #64 night smoothing 5ebb0f35, #65 docs 21200097, #67 night composite 660edc56 | | MERGED into codex/integration |
 
@@ -61,13 +64,26 @@ What already exists in codex/integration (do not rebuild):
 - Selected-aircraft detail panel: render_detail() in flight_ui.c. Today it shows when a track is tapped, and the
   sidebar/toolbar are hidden by default (show_controls(ui,false)). It closes via a Close button; empty-map tap close is TO ADD.
 
-Design decisions for feature 1 (planned):
+Design decisions for feature 1 (implemented in PR #69):
 - New flight_ui_view fields and flight_ui_track fields are APPENDED (category, emergency, altitude, wifi/ip, data age,
   clock, alert text). Zero-initialized callers keep old behavior.
 - New flight_ui_action values APPENDED after FLIGHT_UI_RING_RGB (alerts/emergency toggles, altitude filter, follow).
 - New root children are created AFTER existing ones so host_tests/ui/simulator.c child-index assertions
   (lv_obj_get_child(root, 3/4...)) and click coordinates keep working.
 - Symbols drawn as vector glyphs per category, rotated by track bearing (nose = direction of travel).
+
+Files touched by PR #69: components/flight_ui/flight_ui.c (create_chrome, draw_symbol, map_clicked, legend, alerts),
+components/flight_ui/include/flight_ui.h, components/flight_ui/include/flight_symbol.h (new, header-only symbols + alert scan),
+components/flight_data/flight_data.c + include/flight_data.h (category), main/main.c (view fields, alerts NVS key "alerts", FLIGHT_UI_ALERTS),
+main/network.c/.h (flight_wifi_ip), host_tests/ui/simulator.c (test_restyle + FLIGHT_SIM_RESTYLE_DIR screenshots),
+host_tests/phone/test_symbol.c (new) + run_tests.sh, host_tests/data/test_aircraft_pipeline.c + fixtures/squawk.json, host_tests/data/test_dispatch.c (stub).
+
+Exact next steps for a takeover:
+1. Check PR #69 CI (gh pr checks 69 -R KtotheG/Flight) and Flight-Runner run "Flight Grok B-RS" artifacts (grok-b-rs-restyle: headroom-*.txt, idf-size-*.txt, shots/). Post the numbers in the PR.
+2. Feature 2: add an altitude band filter (min/max ft, e.g. presets All / <10k / 10-30k / >30k) in the legend or settings; new action appended (FLIGHT_UI_ALT_FILTER), NVS key "alt_filter"; filter in main.c draw() before tracks[]. Host test in simulator + test_dispatch stub.
+3. Feature 3: search by callsign (keyboard exists: ui->keyboard), follow = keep selected + recentre optional; trail = fixed ring buffer (e.g. 64 points x lat/lon float = 512 B) per followed aircraft only; draw as polyline in map coordinates. Test bounded memory.
+4. Feature 5: SoftAP + captive portal (esp_wifi AP mode, DNS hijack, esp_http_server form for SSID/password/lat/lon) when NVS has no Wi-Fi/home; save to NVS and esp_restart(). Host test with phone fakes (host_tests/phone/fakes). Screenshot (e): render the portal HTML (no browser on the box; MSI or CI).
+5. Each feature: its own grok/ branch off codex/integration (or stacked on grok/ui-restyle if it needs the chrome), PR into codex/integration, reviews/grok note, issue #1 comment.
 
 ## 5. How to build / test / render (host)
     git clone --depth 1 --branch v9.3.0 https://github.com/lvgl/lvgl.git /tmp/lvgl
