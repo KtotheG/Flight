@@ -1,5 +1,6 @@
 #include "phone.h"
 #include "flight_data.h"
+#include "flight_color.h"
 
 #include "esp_http_server.h"
 #include "esp_netif.h"
@@ -32,7 +33,8 @@ static esp_err_t send_page(httpd_req_t *request)
         "<p>Radar background</p><button name=t value=0>Cool</button><button name=t value=1>Warm</button>"
         "<p>Ring color</p><button name=c value=0>White</button><button name=c value=1>Cyan</button>"
         "<button name=c value=2>Green</button><button name=c value=3>Amber</button>"
-        "</form><form method=post><label>Airport ICAO <input name=s minlength=4 maxlength=4"
+        "</form><form method=post><label>Custom color <input type=color name=x value='#ffffff'></label>"
+        "<button>Set color</button></form><form method=post><label>Airport ICAO <input name=s minlength=4 maxlength=4"
         " pattern='[A-Za-z]{4}' required></label><button>Lookup</button></form></html>";
     httpd_resp_set_type(request, "text/html; charset=utf-8");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
@@ -70,6 +72,9 @@ static esp_err_t post_control(httpd_req_t *request)
                 FLIGHT_RING_WHITE, FLIGHT_RING_CYAN, FLIGHT_RING_GREEN, FLIGHT_RING_AMBER
             };
             accepted = enqueue(FLIGHT_UI_RING_COLOR, colors[value[0] - '0'], NULL);
+        } else if (body[0] == 'x') {
+            uint32_t rgb;
+            if (flight_color_parse_hex(value, &rgb)) accepted = enqueue(FLIGHT_UI_RING_RGB, rgb, NULL);
         } else if (body[0] == 's') {
             char station[5];
             if (flight_icao_parse(value, station)) accepted = enqueue(FLIGHT_UI_STATION, 0, station);

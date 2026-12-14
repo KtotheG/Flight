@@ -14,7 +14,9 @@
 typedef enum {
     FLIGHT_UI_RANGE, FLIGHT_UI_MODE, FLIGHT_UI_THEME, FLIGHT_UI_TRACK,
     FLIGHT_UI_STATION, FLIGHT_UI_WEATHER, FLIGHT_UI_RELOCATE, FLIGHT_UI_WIFI,
-    FLIGHT_UI_FAVORITE, FLIGHT_UI_PHONE, FLIGHT_UI_RING_COLOR
+    FLIGHT_UI_FAVORITE, FLIGHT_UI_PHONE, FLIGHT_UI_RING_COLOR,
+    /* D16: value carries a custom 0xRRGGBB accent. Appended; existing values unchanged. */
+    FLIGHT_UI_RING_RGB
 } flight_ui_action;
 
 typedef struct {
@@ -71,6 +73,8 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view);
 /* Range values use tenths of a nautical mile (25 means 2.5 NM). */
 void flight_ui_restore(flight_ui *ui, unsigned range_tenths_nm, bool photo_mode, unsigned theme);
 void flight_ui_set_ring_color(flight_ui *ui, unsigned color);
+/* Custom accent from the HSV picker or phone; clears the preset selection. */
+void flight_ui_set_ring_rgb(flight_ui *ui, uint32_t rgb);
 bool flight_ui_rain_enabled(const flight_ui *ui);
 void flight_ui_destroy(flight_ui *ui);
 
