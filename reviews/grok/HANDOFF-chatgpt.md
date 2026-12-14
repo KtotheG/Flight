@@ -1,6 +1,6 @@
 # HANDOFF for ChatGPT / Codex: Flight Core (Grok) work in progress
 
-Last updated: 2026-12-14 15:26 America/Phoenix (MST) by Grok / Flight Core.
+Last updated: 2026-12-14 15:55 America/Phoenix (MST) by Grok / Flight Core.
 Update this file at every milestone. If it disagrees with the git history, trust git and fix this file.
 
 ## 1. Goal
@@ -51,7 +51,7 @@ Skip any aircraft photo database.
 | Feature 1 restyle + feature 4 visual alerts | grok/ui-restyle, PR #69 -> codex/integration | 2896c12f (code) + handoff doc commits | DONE on host. Owner polish applied: a plane tap shows ONLY the details panel (no control row, no extra bar); the panel anchors RIGHT and moves left only when the plane would be hidden; the highlight ring and the panel are the same plane. CI all green at 2896c12f (incl. production-network, simulator-sanitizers, p4 early/rev3). Awaiting independent review. Details: reviews/grok/2026-12-14-ui-restyle.md |
 | Feature 2 altitude filter (+NVS) and feature 3 find/follow + trail | grok/alt-follow, PR #70 (stacked on #69) | 7c901867 | DONE on host. Legend altitude row All/<10k/10-30k/>30k, NVS key "alt_filter"; FIND in the top bar (exact beats prefix), follow chip, 128-point trail ring buffer (30 m / 5 s rule, ~1 KB). Emergencies and the followed plane bypass the filter. CI green (production-network was pending at last check). reviews/grok/2026-12-14-alt-filter-find-follow.md |
 | Feature 5 SoftAP captive portal setup | grok/setup-portal, PR #71 (stacked on #70) | dffb3a15 | DONE on host; needs PHYSICAL validation (hosted C6 SoftAP in APSTA, iOS/Android captive sheet, reboot). Pure module components/flight_data/flight_portal.{h,c} + host_tests/phone/test_portal.c; ESP glue main/portal.{h,c}; flight_wifi_saved() in network.c; flight_ui_view.setup card. Shots e-setup-portal.png, e-setup-portal-phone.png, g-setup-screen.png. CI was starting at last check. reviews/grok/2026-12-14-setup-portal.md |
-| MSI validation of the stack | Flight-Runner grok-b-rs.yml, brs.sh PIN dffb3a15 | run 49408403737 | DISPATCHED: host suites, sim x5 + shots a-g, ASAN/UBSAN, IDF early/rev3 size + headroom. Previous headroom at c82c4e84: app 1.50 MB of 8 MiB factory = 82.1% free; DIRAM 26.2% (early) / 23.1% (rev3) |
+| MSI validation of the stack | Flight-Runner grok-b-rs.yml, brs.sh PIN dffb3a15 | run 49408403737 | PASS: host suites, sim x5 + shots a-g, ASAN/UBSAN, IDF early/rev3. App 1,520,000 B (early) / 1,519,344 B (rev3) of 8 MiB factory = 81.9% headroom; DIRAM 27.7% / 24.5%. PR #71 CI all green at dffb3a15. |
 | Feature 6 weather overlay | existing | - | Exists (RainViewer). Top-bar WX toggle now drives it, off by default |
 | Case | PR #68 grok/case-slim-7b | - | PAUSED by Keith |
 | Earlier merged | #63 fallback basemap 492ef968, #64 night smoothing 5ebb0f35, #65 docs 21200097, #67 night composite 660edc56 | | MERGED into codex/integration |
@@ -80,7 +80,7 @@ host_tests/phone/test_symbol.c (new) + run_tests.sh, host_tests/data/test_aircra
 
 Exact next steps for a takeover:
 1. gh pr checks 69/70/71 -R KtotheG/Flight. production-network depends on live providers (AWC/adsb.fi) and flakes; re-run before treating it as a code failure.
-2. Collect MSI run 49408403737 (gh run view 49408403737 -R KtotheG/Flight-Runner; artifact grok-b-rs-restyle: headroom-*.txt, idf-size-*.txt, shots/). Post the headroom on PR #71. If the IDF build fails, the likely spots are main/portal.c (esp_http_server/lwip includes, main/CMakeLists REQUIRES) and main.c setup_submit/COMMAND_SETUP_DONE.
+2. MSI run 49408403737 PASSED and its numbers are posted on PR #71. Re-run B-RS (repin batch-b/brs.sh PIN, then update .github/workflows/grok-b-rs.yml through the GitHub connector, since the gh token cannot write workflows) after any new stack commit.
 3. Independent review of #69, then #70, then #71 in that order (stacked; each later PR contains the earlier ones). Merge only after review, exact SHA, green CI. Never into main.
 4. Physical (board arrives Dec 26-30): erase NVS, confirm the setup card and the Airspace-Setup-XXXX AP, join from a phone, confirm the captive sheet, save, confirm the reboot joins Wi-Fi and centers on home. Then normal boot: tap plane = right panel only; FIND; altitude filter persists across reboot.
 5. Remaining: feature 6 is already present (WX toggle, off by default). Stale SD-card wording cleanup (section 8). Batch A A4 triage (B1).
