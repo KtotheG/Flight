@@ -22,7 +22,14 @@ with tempfile.TemporaryDirectory() as tmp:
         "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined", "-fno-sanitize-recover=all",
         "-I", str(headers), "-I", str(root / "main"), "-I", str(data / "include"),
         str(here / "test_network.c"), str(data / "flight_http_headers.c"),
-        str(data / "flight_cache.c"), "-o", str(binary)
+        str(data / "flight_cache.c"), str(data / "flight_netdiag.c"), "-o", str(binary)
     ], check=True)
+    diag = headers / "netdiag"
+    subprocess.run([
+        os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+        "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-I", str(data / "include"),
+        str(here / "test_netdiag.c"), str(data / "flight_netdiag.c"), "-o", str(diag)
+    ], check=True)
+    subprocess.run([str(diag)], check=True, timeout=10)
     for args in (["mutex"], ["worker"], ["sntp"], []):
         subprocess.run([str(binary), *args], check=True, timeout=10)
