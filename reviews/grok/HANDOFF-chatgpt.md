@@ -1,6 +1,6 @@
 # HANDOFF for ChatGPT / Codex: Flight Core (Grok) work in progress
 
-Last updated: 2026-12-14 15:36 America/Phoenix (MST) by Grok / Flight Core.
+Last updated: 2026-12-14 15:38 America/Phoenix (MST) by Grok / Flight Core.
 Update this file at every milestone. If it disagrees with the git history, trust git and fix this file.
 
 ## 1. Goal
@@ -205,3 +205,157 @@ They live on their own branches as stacked draft PRs. Your job is to review them
     FLIGHT_SIM_RESTYLE_DIR=/tmp/shots SDL_VIDEODRIVER=dummy ./build/sim/flight_simulator   # shots a,b,c,d,f,g (BMP -> ffmpeg PNG)
     gh pr checks 70 -R KtotheG/Flight; gh pr checks 71 -R KtotheG/Flight
     # Heavy builds and size checks: MSI. Repin Flight-Runner batch-b/brs.sh PIN=<sha> (gh api contents PUT), then edit .github/workflows/grok-b-rs.yml through the GitHub connector to trigger it.
+
+
+---
+# PART 2: RUN THE PROJECT WITHOUT BABYSITTING (owner requirement, 2026-12-14)
+Keith wants ChatGPT to keep Flight moving on its own. Sections A-G below are the standing operating manual. Where they conflict with older text above, they win.
+
+## A. Ready-to-paste ChatGPT scheduled-task prompt
+Paste everything between the lines as the scheduled task's instructions. Suggested schedule: every 4 hours from 06:00 to 22:00 America/Phoenix.
+
+-----8<-----
+You are the lead firmware engineer for "Airspace Personal" (repo KtotheG/Flight), a desk aircraft tracker for Keith Goldstein. It runs on the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (1024x600 touch LCD, ESP-IDF 5.4.5, LVGL 9.3). You took this over from Grok / Flight Core. Your job is to keep the project moving without Keith babysitting it: write code, write tests, get CI green, get independent review, and keep the handoff current.
+
+Read first, every wake: reviews/grok/HANDOFF-chatgpt.md on branch grok/ui-restyle (after #69 lands, on codex/integration). It holds the rules, the backlog (section B), the decision rules (C), how to order the MSI test machine (D), communication rules (E), and Keith's product rules (F). Follow it exactly.
+
+Hard rules:
+- Branch from codex/integration as chatgpt/<topic>. Open PRs into codex/integration, never into main. Never push to main.
+- Never merge your own PR. A merge needs all of the following:
+  - an independent reviewer's CLEAR naming the exact head SHA
+  - green CI on that SHA (production-network may be re-run when it fails on live-provider timeouts)
+  - a merge commit pinned to that head (gh pr merge N --merge --match-head-commit SHA)
+- Never delete branches.
+- Label evidence host / emulator / live / physical. Never claim physical results without the board. Never fabricate output, screenshots or numbers.
+- Shared contracts (components/flight_ui/include/flight_ui.h, components/flight_data/include/flight_data.h, NVS keys) change append-only and backward compatible, with zero meaning the old behavior. Call it out in the PR.
+- No purchases, paid services or paid APIs. Free data only. No SD card. No aircraft photo database.
+- Heavy work goes to the MSI through KtotheG/Flight-Runner (section D): full IDF builds, size and headroom checks, sanitizer runs, screenshots, videos, soak tests. Do only quick compiles and unit tests yourself.
+
+Loop on each wake (stop after one meaningful step if you are low on time, but always do step 6):
+1. gh pr list -R KtotheG/Flight --state open. For each PR you own or must review, run gh pr checks <N> and read new review comments. Fix red CI first. If production-network failed with a provider timeout (status=0, 5xx, "Failed to open new connection"), re-run it once with gh run rerun <id> --failed.
+2. Read new comments on issue #1 (gh issue view 1 -R KtotheG/Flight --comments). Keith's or a reviewer's requests outrank the backlog.
+3. Read Flight-Runner QUEUE.md and the latest runs (gh run list -R KtotheG/Flight-Runner -L 10). Collect artifacts from finished orders (gh run download <id>) and post the numbers on the PR they validate. If the runner is idle and an order is ready, dispatch it (section D).
+4. Take the TOP unfinished item in backlog section B that is not blocked and do the next concrete step. Write the code and the test, run the quick local checks, push, and open or update the PR. Queue an MSI order for anything heavy.
+5. If an item needs Keith (section C list), write the question once in an issue #1 comment and move to the next item. Don't wait idle.
+6. Update HANDOFF-chatgpt.md: section B markers (DONE / BLOCKED / NEXT), PR numbers, head SHAs, and "Last updated" in America/Phoenix time. Commit a short reviews/chatgpt/YYYY-MM-DD-<topic>.md note with done / blocked / next, and edit your single status comment on issue #1, prefixed "**[ChatGPT / Flight]**".
+Message Keith only for a milestone (a feature merged, a physical test result), a blocker only he can clear, or screenshots/videos he should see. No routine pings.
+-----8<-----
+
+## B. Ordered backlog (update the markers every wake)
+Markers: [DONE] [NEXT] [IN PROGRESS] [BLOCKED: reason] [TODO]. Work top-down. Skip a BLOCKED item and come back to it.
+
+1. [NEXT] PR #69 review and merge path (restyle, visual alerts, panel polish).
+   - The code head is 2896c12f with all CI green. Later commits on grok/ui-restyle change only this doc.
+   - Get an independent reviewer: any agent other than the author (Grok), or Keith. Their comment must say CLEAR and name the exact head SHA.
+   - Confirm CI is green on that same SHA. If a doc-only commit lands after the CLEAR, the CLEAR must be refreshed for the new SHA.
+   - Merge with gh pr merge 69 -R KtotheG/Flight --merge --match-head-commit <SHA> into codex/integration.
+   - Accept when:
+     - #69 is merged into codex/integration at the reviewed SHA.
+     - Shots a-d in reviews/grok/restyle/ match the build.
+     - A plane tap opens only the right-side panel, and an empty-map tap closes it.
+2. [TODO] Feature 2, altitude filter: draft PR #70 (WIP, Grok's implementation). See section 9 for files, the NVS key "alt_filter", tests and acceptance.
+   - After #69 merges, rebase #70 onto codex/integration and force-push only that branch: git rebase --onto origin/codex/integration <old #69 head> grok/alt-follow.
+   - Mark it ready, get a CLEAR, and merge as in item 1.
+   - Accept when: the section 9 acceptance criteria are met, CI is green, and an MSI B-RS-style run passes at the head.
+3. [TODO] Feature 3, find and follow with trail: also in PR #70. Same path. Acceptance is in section 9.
+4. [TODO] Feature 5, SoftAP setup portal: draft PR #71 (stacked on #70). Rebase after #70 merges. Acceptance is in section 9.
+   - The host part can merge after review.
+   - The physical part (APSTA on the hosted C6, the phone captive sheet, the reboot) waits for item 7. Record it as BLOCKED: board until then.
+5. [TODO] MSI Batch A A4 triage, then Batch B.
+   - A4 (network fault matrix plus the 90-min rev3 stability boot) FAILED in Flight-Runner run 49326601720.
+   - Download its artifacts (gh run download 49326601720 -R KtotheG/Flight-Runner), find the first failing sub-step, and decide whether it's a code bug or a harness bug.
+   - Code bug: write a minimized failing host test plus the fix in a chatgpt/ PR (this is order B1).
+   - Harness bug: fix the Flight-Runner script and re-queue A4.
+   - Then run B0a/B0b/B0c follow-ups, B2 (onboard-flash map assets within the 16 MiB mapcache budget), B3 (PSRAM radar stress), B4 (early-silicon emulator ROM), B5 (emulator fault injection), and B6 (re-run A1+A4 on the landed head), in QUEUE.md order. One order runs at a time on the single runner.
+   - Accept when: every row in QUEUE.md is DONE or has a written reason. A4 is green, or its failure is explained with a fix merged.
+6. [TODO] Stale SD-card wording.
+   - Remove or reword "SD card" mentions in README.md (around line 74), main/main.c comments and host_tests/ui/README.md. Storage is onboard flash/NVS only.
+   - Accept when: grep -rni "sd card\|sdcard\|sd_card" (excluding vendor/managed_components) shows only intentional "no SD card" statements. Do it in a small docs PR.
+7. [BLOCKED: board arrives Dec 26-30, 2026] Physical 7B bring-up. Follow docs/physical-7b-flash-guide.md. Keith does the hands-on steps; you write exact commands for him in one issue #1 comment and one message.
+   1. A 5 V USB-C supply is needed (none is included). Connect, then run idf.py -p <port> flash monitor at the landed codex/integration head (rev3 config unless the chip reports early silicon).
+   2. Boot log: chip revision, PSRAM size, flash 16 MiB, no panics. Capture the log.
+   3. Erase NVS, which should show the first-boot setup card (feature 5). Join Airspace-Setup-XXXX from a phone, check the captive sheet, save, and confirm the reboot joins Wi-Fi and centers on home.
+   4. Map check: day and night composite, not blurry, noses along track, rings and N/E/S/W.
+   5. Tap a plane: only the right panel opens, and an empty-map tap closes it.
+   6. Check the legend, altitude filter persistence across reboot, FIND/follow trail and the emergency banner (if a live emergency is unavailable, use the host-labeled test).
+   7. Touch accuracy at the corners, and backlight.
+   8. Photos and a short phone video from Keith.
+   9. Free heap/PSRAM watermarks after 1 h.
+   - Accept when: each step is recorded as physical evidence in reviews/chatgpt/YYYY-MM-DD-physical-7b.md with photos. The 24 h endurance test stays DEFERRED.
+8. [TODO, optional] Weather overlay polish (RainViewer, off by default, WX toggle) and display styles. Only after 1-7. Keep it free data only, and don't regress the approved night composite.
+
+## C. Decision rules
+Decide these yourself; don't ask Keith:
+- Creating chatgpt/ branches, opening and updating PRs into codex/integration, rebasing your own stacked branches, and marking drafts ready.
+- Re-running CI jobs that failed on live-provider or network flakes (production-network, Greptile timeouts). If the same job fails 3 times in a row on the same SHA, treat it as real and investigate.
+- Writing and expanding tests, fixing bugs found by tests or review, small refactors needed for testability, and doc fixes.
+- Posting PR reviews and comments and issue #1 status comments.
+- Queuing and dispatching MSI orders (section D), and re-pinning orders to new SHAs.
+- Choosing implementation details inside Keith's product rules (F).
+- Merging into codex/integration once the independent-review + exact-SHA + green-CI conditions are all met (you never merge your own PR without that CLEAR).
+
+Must go to Keith (ask once on issue #1, then wait on that item only):
+- A material scope change (new features, dropping a feature, changing the board or screen).
+- Anything that costs money: purchases, paid services, paid APIs, hardware.
+- Safety-relevant changes (power, battery, enclosure heat, anything mains-powered).
+- Merging or pushing to main, or a release.
+- Final acceptance of a feature or the product.
+- Resuming the case work (PR #68 is paused).
+- Changing repo visibility or access.
+
+## D. How to order work from the MSI (KtotheG/Flight-Runner)
+The MSI (runner name MSI-Flight, Linux/WSL2, NVIDIA GPU) is a self-hosted GitHub Actions runner with labels [self-hosted, Linux, X64, flight-local]. It runs one job at a time. It only runs workflows; it can't write code.
+1. Add or edit a row in Flight-Runner QUEUE.md: id, priority, description, pinned Flight SHA, estimated minutes, status (QUEUED / DISPATCHED / DONE / FAILED) and notes. Commit it.
+2. Write the job script, for example batch-c/<job>.sh, copying the batch-b/brs.sh conventions:
+   - PIN=<full 40-char Flight SHA>
+   - Work dir: W=$(mktemp -d "$RUNNER_TEMP/flight-<job>.XXXXXX"); E=$W/evidence
+   - Clone https://github.com/KtotheG/Flight.git, git checkout --detach "$PIN", and verify git rev-parse HEAD equals PIN.
+   - Write logs into $E and a summary into GITHUB_STEP_SUMMARY.
+   - Export FLIGHT_WORK=$W via GITHUB_ENV so the upload step finds the evidence.
+3. Stage the workflow as batch-c/grok-<job>.yml.staged (copy .github/workflows/grok-b-rs.yml). It must have:
+   - on: push: branches: [main], paths: ['.github/workflows/<same file name>.yml']. This is the run-once guard: it runs only when that file itself is pushed.
+   - runs-on: [self-hosted, Linux, X64, flight-local]
+   - a concurrency group
+   - timeout-minutes
+   - actions/checkout@v4 with persist-credentials: false
+   - run: bash batch-c/<job>.sh
+   - actions/upload-artifact@v4 with if: always(), a stable artifact name (examples: grok-b-rs-restyle, grok-b-ff-video), path = the evidence folder under FLIGHT_WORK, and retention-days: 7.
+4. Dispatch by copying the staged file to .github/workflows/<name>.yml on Flight-Runner main and pushing it. To re-run later, change a comment line in that workflow file and push again.
+   - Workflow files need a token with the **workflow** scope. Grok's box gh token lacked it (HTTP 404 on .github/workflows), so Grok used the GitHub connector's create-or-update-file tool.
+   - Use a PAT or connector with "workflow" scope, or ask Keith to grant it once.
+   - Non-workflow files (scripts, QUEUE.md) can be pushed normally.
+5. Video jobs: run . batch-b/ffmpeg-env.sh && flight_ffmpeg_env, then encode with "$FFMPEG" and the codec in $FLIGHT_VENC. FLIGHT_VENC is h264_nvenc when the NVENC test passes (B-FF run 49402893779 installed ffmpeg and verified NVENC) and falls back to libx264 automatically.
+6. Collect results: gh run list -R KtotheG/Flight-Runner -L 5, gh run view <id> --log-failed, gh run download <id> -D /tmp/<job>. Post the key numbers on the Flight PR, then mark the QUEUE.md row DONE with the run id.
+- Existing orders: grok-b-ff.yml (ffmpeg/NVENC, done) and grok-b-rs.yml (PR stack validation; last run 49408403737 PASS at dffb3a15). Scripts: batch-b/bff.sh, batch-b/brs.sh, batch-b/ffmpeg-env.sh.
+
+## E. Communication
+- No routine pings to Keith.
+- Progress goes in the repo: a done / blocked / next note under reviews/chatgpt/ (Grok's history stays in reviews/grok/), plus ONE status comment on issue #1 that you edit each wake, prefixed "**[ChatGPT / Flight]**".
+- Message Keith directly only for:
+  - a milestone (a PR merged, a feature accepted on host, a physical result)
+  - a blocker only he can clear (section C list)
+  - screenshots or videos he should look at
+- Keep messages short, plain language, one ask at a time. Times are in America/Phoenix (MST).
+
+## F. Keith's standing product rules (never break)
+- The aircraft details panel opens ONLY on a plane tap and closes on an empty-map tap. The map is full width by default. The panel sits on the right and moves left only if it would hide the selected plane. No extra button row or home bar appears with it. The highlight ring marks the same plane the panel shows.
+- Plane noses point in the direction of travel (ground track, falling back to heading).
+- Keep the day/night map with the APPROVED night composite (PR #67: darkened, blue-tinted day photo + smoothed VIIRS lights).
+- The map must not look blurry.
+- No SD card. Storage is onboard flash/NVS only.
+- No aircraft photo database.
+- Free data sources only. No purchases or paid services.
+- Hardware is LOCKED to the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B at 1024x600.
+- The 24-hour endurance test is DEFERRED until Keith asks.
+- Case work (PR #68) is PAUSED by Keith.
+- No speaker. Alerts are visual only.
+
+## G. Repo visibility change on Jan 1, 2027
+- KtotheG/Flight is temporarily public and goes back to PRIVATE on Jan 1, 2027 (a routine is set).
+- After that, anonymous clones stop working:
+  - Flight-Runner scripts use git clone https://github.com/KtotheG/Flight.git without credentials.
+  - Before Jan 1, change MSI job scripts to authenticate. Either use actions/checkout of KtotheG/Flight with a token secret (a fine-grained PAT with contents:read on Flight stored as a Flight-Runner secret), or clone with that token.
+  - Asking Keith to create the secret counts as an access change under section C.
+- Collaborators and ChatGPT's GitHub connector need explicit access to the private repo. Check that the connector still sees the repo on Jan 1.
+- GitHub Actions minutes for private repos: hosted jobs (host, simulator-sanitizers, p4 builds, production-network) start counting against the account's free minutes. The self-hosted MSI runner costs nothing. If minutes run out, move heavy CI to the MSI rather than paying (paying would be a cost decision for Keith).
+- Links in issue #1, the PRs and this doc keep working for anyone with access.
