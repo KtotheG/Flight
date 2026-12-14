@@ -16,6 +16,7 @@ static flight_report_type weather_type;
 static const char *response;
 static int status = 200, retry_after = -1;
 static unsigned requests;
+static char last_request[170];
 static int64_t completion;
 #define esp_timer_get_time() (completion)
 static int flight_https_exchange(const char *url, const char *payload, int timeout,
@@ -23,6 +24,7 @@ static int flight_https_exchange(const char *url, const char *payload, int timeo
 {
     assert(strstr(url, "https://aviationweather.gov/") == url && !payload && timeout == 7000);
     ++requests;
+    snprintf(last_request, sizeof last_request, "%s", url);
     if (info) info->retry_after_s = retry_after;
     *length = strlen(response);
     *body = malloc(*length + 1);
@@ -126,5 +128,40 @@ int main(void)
     refresh_awc(FLIGHT_TAF, "KJFK", 8500, 1796598000);
     assert(!strcmp(reports[FLIGHT_TAF].text, "earlier"));
     assert(!reports[FLIGHT_TAF].refresh_failed);
+
+    /* A new airport must not inherit the previous airport's 5-minute
+       refresh interval. Switching repeatedly still honors minimum pacing. */
+    weather_type = FLIGHT_METAR;
+    strcpy(station, "KJFK");
+    response = "[{\"icaoId\":\"KJFK\",\"obsTime\":26900,\"rawOb\":\"first airport\"}]";
+    unsigned before = requests;
+    refresh_weather(9000, 27000);
+    assert(requests == before + 1 && strstr(last_request, "ids=KJFK"));
+    strcpy(station, "KPHX");
+    response = "[{\"icaoId\":\"KPHX\",\"obsTime\":26900,\"rawOb\":\"new airport\"}]";
+    refresh_weather(9059, 27059);
+    assert(requests == before + 1);
+    refresh_weather(9060, 27060);
+    assert(requests == before + 2 && strstr(last_request, "ids=KPHX"));
+    assert(flight_weather_status(&reports[FLIGHT_METAR], "KPHX", FLIGHT_METAR, 27060) == FLIGHT_CURRENT);
+    strcpy(station, "KSEA");
+    refresh_weather(9061, 27061);
+    assert(requests == before + 2);
+    strcpy(station, "KPHX");
+    refresh_weather(9200, 27200);
+    assert(requests == before + 2); /* Same airport keeps normal cadence. */
+    strcpy(station, "KSEA");
+    status = 429;
+    retry_after = 1800;
+    completion = 9201250000LL;
+    refresh_weather(9201, 27201);
+    assert(requests == before + 3 && strstr(last_request, "ids=KSEA"));
+    strcpy(station, "KLGA");
+    weather_type = FLIGHT_TAF;
+    status = 204;
+    refresh_weather(11001, 29001);
+    assert(requests == before + 3);
+    refresh_weather(11002, 29002);
+    assert(requests == before + 4 && strstr(last_request, "/taf?ids=KLGA"));
     puts("AWC reuse, station isolation, throttling and report ordering passed");
 }

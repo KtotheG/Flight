@@ -46,6 +46,7 @@ _Static_assert(FLIGHT_FEED_MIN_TRUSTED_UTC == CORE_SOLAR_MIN_SYNCED_UTC,
 
 #define CACHE_DIR BSP_SD_MOUNT_POINT "/flight"
 #define WX_INTERVAL 300
+#define AWC_STATION_SWITCH_INTERVAL 60
 #define IMG_RETRY_INTERVAL 300
 
 typedef struct {
@@ -485,6 +486,8 @@ static void traffic_task(void *arg)
 }
 
 static int64_t awc_backoff, awc_nearest_until;
+static int64_t awc_station_not_before[FLIGHT_TAF + 1];
+static char awc_last_station[FLIGHT_TAF + 1][5];
 
 static int awc_request(const char *url, char **body, size_t *length)
 {
@@ -529,12 +532,19 @@ static void refresh_awc(flight_report_type index, const char *active_station,
                         int64_t monotonic, int64_t now)
 {
     if (monotonic < awc_backoff) return;
+    /* Keep five-minute polling for the same airport. A different airport
+       can advance that deadline after the per-endpoint minimum interval. */
+    if (monotonic < next_weather[index] &&
+        (monotonic < awc_station_not_before[index] ||
+         strcmp(active_station, awc_last_station[index]) == 0)) return;
     /* The area response already contains the selected METAR. Only reuse it
        while current, for that station, and never in place of a TAF. */
     if (index == FLIGHT_METAR && monotonic < awc_nearest_until &&
         flight_weather_status(&reports[index], active_station, index, now) == FLIGHT_CURRENT)
         return;
     next_weather[index] = monotonic + WX_INTERVAL;
+    awc_station_not_before[index] = monotonic + AWC_STATION_SWITCH_INTERVAL;
+    memcpy(awc_last_station[index], active_station, sizeof awc_last_station[index]);
     char url[96];
     snprintf(url, sizeof url, "https://aviationweather.gov/api/data/%s?ids=%s&format=json",
              index == 0 ? "metar" : "taf", active_station);
@@ -617,10 +627,13 @@ static void refresh_surface(flight_report_type type, const char *icao,
 static void refresh_weather(int64_t monotonic, int64_t now)
 {
     const char *icao = station[0] ? station : nearest;
-    if (!icao[0] || monotonic < next_weather[weather_type]) return;
-    if (weather_type <= FLIGHT_TAF) refresh_awc(weather_type, icao, monotonic, now);
-    else if (weather_type == FLIGHT_ATIS) refresh_atis(icao, monotonic, now);
-    else refresh_surface(weather_type, icao, monotonic, now);
+    if (!icao[0]) return;
+    if (weather_type <= FLIGHT_TAF) {
+        refresh_awc(weather_type, icao, monotonic, now);
+    } else if (monotonic >= next_weather[weather_type]) {
+        if (weather_type == FLIGHT_ATIS) refresh_atis(icao, monotonic, now);
+        else refresh_surface(weather_type, icao, monotonic, now);
+    }
 }
 
 /* A snapshot may arrive after draw() copied the previous one, or during SD
