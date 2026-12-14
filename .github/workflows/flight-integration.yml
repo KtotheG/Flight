@@ -83,3 +83,27 @@ jobs:
           name: airspace-personal-7b-${{ matrix.revision }}
           path: airspace-personal-7b-${{ matrix.revision }}.zip
           if-no-files-found: error
+  simulator-sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - run: git clone --depth 1 --branch v9.3.0 https://github.com/lvgl/lvgl.git "$RUNNER_TEMP/lvgl"
+      - run: git clone --depth 1 --branch v1.7.19 https://github.com/DaveGamble/cJSON.git "$RUNNER_TEMP/cjson"
+      - name: Build the LVGL simulator with ASAN and UBSAN
+        run: >-
+          cmake -S host_tests/ui -B build/simulator-san -DLVGL_DIR="$RUNNER_TEMP/lvgl"
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+      - run: cmake --build build/simulator-san --parallel
+      - name: Sanitized simulator tests
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1
+        run: ctest --test-dir build/simulator-san --output-on-failure
+      - name: Sanitized radar regressions
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+        run: LVGL_DIR="$RUNNER_TEMP/lvgl" CJSON_DIR="$RUNNER_TEMP/cjson" UI_BUILD="$PWD/build/simulator-san" bash host_tests/radar/run.sh
