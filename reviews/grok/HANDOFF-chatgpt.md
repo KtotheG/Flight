@@ -361,3 +361,10 @@ Keith decided on Dec 14, 2026 that KtotheG/Flight stays public permanently; the 
 - NEXT: address panel bounds/stale callsign title (#69), invisible/off-screen Find (#70), save-result correctness (P1), partial command queue and stale follow trail (#71); obtain independent review before merging. No self-review or self-merge.
 - A4 run 49326601720, job 151926321878: host 60/60; six emulator runs recovered 12/12 cycles each; two aborted before cycles with IEM/ADSB status=0, matrix 6/8. Stability boot not verified. Artifact 16813045192 exists; inspect harness and artifact next. Do not classify as firmware failure or pass yet.
 - Durable checkpoint: PR #72, `a7c20ba292f23691cb7465dc511fde3f68a2e690` (docs only). Physical acceptance remains BLOCKED until board arrives.
+
+
+## A4 recovery checkpoint — 2026-12-14 America/Phoenix (MST)
+- B5 [IN PROGRESS]: artifact 16813045192 inspected. Run 2 IEM and run 5 api.adsb.lol TLS server-hello timeouts (7000 device ms each), after DHCP/reconnect/DNS/SNTP success; old probe aborts before fault cycles. Original matrix remains 6/8, 72/72 executed cycles and host 60/60. Separate stability boot aborted in hosted transport without C6 companion, rc=1; no stability pass.
+- Implemented runner-only harness fixes in batch-c/a4_recovery.py and batch-c/a4-recovery.sh: fault cycles ahead of providers, single 5s-backoff retry on status 0/5xx, strict independent fault/live/abort gates, and C6 bridge plus 60s smoke before 5400s stability. Historical log classifier replay 8/8 expected verdicts; production firmware unchanged.
+- MSI C-A4-RECOVERY workflow commit `3d52a867af53f33aebdc3c66ffa4e60d0a76e10d`; run 49416247042 observed in progress. Full corrected execution pending; do not claim pass or repeat dispatch. Evidence note PR #72 head `0260cd221e26cd6413bc8a06600f42d3c1a243ac`.
+- NEXT: collect A4 artifacts, verify both targeted trials and dual-chip stability independently; keep original result intact. #69 documentation-only head will change with this update; exact-head review/CI recheck required.
