@@ -35,8 +35,28 @@ static void test_aircraft_bearings(void)
     assert(a[6].true_heading_known && a[6].true_heading_deg == 0.0f && !a[6].ground_track_known);
 }
 
+static void test_json_embedded_nul(void)
+{
+    flight_traffic traffic = {0};
+    const char *valid = "{\"ac\":[{\"hex\":\"abc123\",\"lat\":33,\"lon\":-112,\"seen_pos\":1}]}";
+    assert(TRAFFIC(&traffic, valid, 10100) == FLIGHT_PARSE_OK && traffic.count == 1);
+    const char *aliased = "{\"ac\":[{\"hex\":\"abc123\\u0000def456\",\"lat\":33,\"lon\":-112,\"seen_pos\":1}]}";
+    assert(TRAFFIC(&traffic, aliased, 10101) == FLIGHT_PARSE_INVALID);
+    assert(traffic.count == 1 && !strcmp(traffic.aircraft[0].hex, "abc123"));
+    const char *key = "{\"ac\\u0000other\":[]}";
+    assert(TRAFFIC(&traffic, key, 10101) == FLIGHT_PARSE_INVALID);
+    const char *literal = "{\"ac\":[],\"note\":\"\\\\u0000\"}";
+    assert(TRAFFIC(&traffic, literal, 10102) == FLIGHT_PARSE_EMPTY);
+    const char *escaped_quote = "{\"ac\":[],\"note\":\"\\\"\\\\u0000\"}";
+    assert(TRAFFIC(&traffic, escaped_quote, 10103) == FLIGHT_PARSE_EMPTY);
+    flight_weather report = {0};
+    const char *weather = "[{\"icaoId\":\"KTUS\",\"rawOb\":\"METAR KTUS\\u0000 truncated\",\"obsTime\":10000}]";
+    assert(WEATHER(&report, FLIGHT_METAR, "KTUS", weather, 10100) == FLIGHT_PARSE_INVALID);
+}
+
 int main(void)
 {
+    test_json_embedded_nul();
     test_aircraft_bearings();
     char icao[5];
     assert(flight_icao_parse("kjfk", icao) && strcmp(icao, "KJFK") == 0);
