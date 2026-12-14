@@ -4,7 +4,7 @@ set(probe_sources "network_probe.c" "${flight_root}/main/network.c")
 
 # This standalone target compiles production network.c outside the app.
 # Include its portable helpers as each lands, without pulling in UI or JSON.
-foreach(helper IN ITEMS flight_http_headers flight_cache)
+foreach(helper IN ITEMS flight_http_headers flight_cache flight_netdiag)
     if(EXISTS "${data_root}/${helper}.c")
         list(APPEND probe_sources "${data_root}/${helper}.c")
     endif()

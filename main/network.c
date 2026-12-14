@@ -1,5 +1,6 @@
 #include "network.h"
 #include "flight_cache.h"
+#include "flight_netdiag.h"
 #include <errno.h>
 
 #include "esp_crt_bundle.h"
@@ -58,7 +59,10 @@ static esp_err_t connect_station(void)
     retry_delay_s = delay == 0 ? 1 : delay < 4 ? delay * 2 : 4;
     esp_err_t err = esp_wifi_connect();
     accepted = err == ESP_OK;
-    if (!accepted) request_retry();
+    if (!accepted) {
+        flight_netdiag_record(FLIGHT_NETDIAG_CONNECT_REJECTED, err, FLIGHT_NETDIAG_NO_RSSI, NULL, 0);
+        request_retry();
+    }
     return err;
 }
 
@@ -70,7 +74,11 @@ static void reconcile_link(void)
     wifi_ap_record_t ap = {0};
     esp_netif_ip_info_t info = {0};
     check_pending = false;
-    bool have_ap = accepted && esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+    const esp_err_t ap_err = accepted ? esp_wifi_sta_get_ap_info(&ap) : ESP_FAIL;
+    bool have_ap = accepted && ap_err == ESP_OK;
+    /* A hosted RPC failure is the earliest P4-side sign of C6 transport trouble. */
+    if (accepted && ap_err != ESP_OK)
+        flight_netdiag_record(FLIGHT_NETDIAG_HOSTED_READ_FAILED, ap_err, FLIGHT_NETDIAG_NO_RSSI, NULL, 0);
     /* One failed hosted read does not establish that a working station
      * dropped. Confirm once while the local interface still reports up. */
     if (!have_ap && accepted && (associated || ip_seen) && !ap_unconfirmed &&
@@ -151,15 +159,19 @@ static void wifi_event(void *context, esp_event_base_t event, int32_t id, void *
     if (event == IP_EVENT && id == IP_EVENT_STA_GOT_IP && associated) {
         atomic_store(&online, true);
         retry_delay_s = 0;
+        flight_netdiag_record(FLIGHT_NETDIAG_GOT_IP, 0, FLIGHT_NETDIAG_NO_RSSI, NULL, 0);
     } else if (event == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
         const wifi_event_sta_connected_t *ev = data;
         if (ev && (ev->ssid_len != target_len || memcmp(ev->ssid, target, target_len)))
             goto done;
         ++generation;
+        flight_netdiag_record(FLIGHT_NETDIAG_CONNECTED, 0, FLIGHT_NETDIAG_NO_RSSI,
+                              ev ? ev->bssid : NULL, ev ? ev->channel : 0);
         associated = true;
         retry_requested = false;
     } else if (event == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
         atomic_store(&online, false);
+        flight_netdiag_record(FLIGHT_NETDIAG_LOST_IP, 0, FLIGHT_NETDIAG_NO_RSSI, NULL, 0);
     } else if (event == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *ev = data;
         if (ev && ev->ssid_len &&
@@ -167,6 +179,8 @@ static void wifi_event(void *context, esp_event_base_t event, int32_t id, void *
             goto done;
         associated = false;
         atomic_store(&online, false);
+        flight_netdiag_record(FLIGHT_NETDIAG_DISCONNECTED, ev ? ev->reason : -1,
+                              ev ? ev->rssi : FLIGHT_NETDIAG_NO_RSSI, ev ? ev->bssid : NULL, 0);
         request_retry();
     }
 done:

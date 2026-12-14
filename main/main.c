@@ -13,6 +13,8 @@
 #include "flight_feed.h"
 #include "flight_map.h"
 #include "flight_cache.h"
+#include "flight_netdiag.h"
+#include "esp_system.h"
 #include "flight_ui.h"
 #include "rain_layer.h"
 #include "cJSON.h"
@@ -883,9 +885,17 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     return false;
 }
 
+static int64_t netdiag_clock_ms(void) { return esp_timer_get_time() / 1000; }
+static void netdiag_log(const char *line) { ESP_LOGW("flight_netdiag", "%s", line); }
+
 static void start_wifi(void *arg)
 {
     (void)arg;
+    /* D11a: serial-log every link and hosted-transport transition with a
+       monotonic timestamp; the boot reset reason anchors C6/P4 reset triage. */
+    flight_netdiag_init(netdiag_clock_ms, netdiag_log);
+    flight_netdiag_record(FLIGHT_NETDIAG_BOOT_RESET, (int)esp_reset_reason(),
+                          FLIGHT_NETDIAG_NO_RSSI, NULL, 0);
     esp_err_t err = flight_wifi_start();
     atomic_store(&wifi_ready, err == ESP_OK);
     if (err != ESP_OK) ESP_LOGW("flight", "Wi-Fi startup failed: %s", esp_err_to_name(err));

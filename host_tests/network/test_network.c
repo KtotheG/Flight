@@ -34,7 +34,8 @@ typedef int TaskHandle_t;
 typedef bool *SemaphoreHandle_t;
 enum { pdPASS = 1, pdTRUE = 1, portMAX_DELAY = -1 };
 static void (*worker)(void *);
-typedef struct { uint8_t ssid[32], ssid_len; } wifi_event_sta_connected_t;
+/* Field names match ESP-IDF 5.4 wifi_event_sta_{connected,disconnected}_t. */
+typedef struct { uint8_t ssid[32], ssid_len, bssid[6], channel, reason; int8_t rssi; } wifi_event_sta_connected_t;
 typedef wifi_event_sta_connected_t wifi_event_sta_disconnected_t;
 static bool locked, notified;
 static void (*after_unlock)(void);
@@ -353,6 +354,15 @@ int main(int argc, char **argv)
     associate();
     emit(IP_EVENT_STA_GOT_IP);
     assert(flight_wifi_online());
+    flight_netdiag_snapshot diag;
+    flight_netdiag_get(&diag);
+    assert(diag.disconnects >= 1 && diag.hosted_read_failures >= 1 && diag.connect_rejects >= 2);
+    assert(diag.recent_count && diag.recent[diag.recent_count - 1].kind == FLIGHT_NETDIAG_GOT_IP);
+    wifi_event_sta_disconnected_t drop_diag = {.ssid = "third", .ssid_len = 5, .bssid = {1, 2, 3, 4, 5, 6}, .reason = 200, .rssi = -77};
+    wifi_event(NULL, WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, &drop_diag);
+    flight_netdiag_get(&diag);
+    assert(diag.last_reason == 200 && diag.last_rssi == -77 && diag.last_bssid[5] == 6);
+    puts("PASS: D11a diagnostics record disconnect reason, RSSI, BSSID, rejects and hosted RPC failures");
     puts("PASS: repeated IP failures back off 1/2/4/4s and credential switch cancels recheck");
     puts("PASS: transient IP and AP query failures recover without reconnect or new event");
     puts("PASS: same SSID late association/IP and stale versus genuine disconnect");
