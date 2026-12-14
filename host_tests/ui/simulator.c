@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct {
     flight_ui *ui;
@@ -583,6 +584,71 @@ static void test(simulation *sim)
     if (strstr(lv_label_get_text(status), "Sentinel") || strstr(lv_label_get_text(status), "Copernicus")) {
         fputs("Fallback map status credits imagery that is not shown\n", stderr);
         exit(EXIT_FAILURE);
+    }
+    /* Night lights are upsampled smoothly once: a hard 8x8 block edge must not survive as a step. */
+    {
+        char lights_path[64], lights_file[48];
+        snprintf(lights_file, sizeof lights_file, "/tmp/flight_sim_lights_%d.png", (int)getpid());
+        snprintf(lights_path, sizeof lights_path, "S:%s", lights_file);
+        /* 128x75 RGBA PNG: black field with a hard-edged white 32x35 block (generated once, 6 KiB budget). */
+        static const uint8_t lights_png[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x4b,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0xb8, 0x11, 0x8f, 0xbc, 0x00, 0x00, 0x00,
+    0xaa, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0xed, 0xdd, 0xc1, 0x09, 0xc0,
+    0x30, 0x0c, 0x04, 0xc1, 0xbb, 0x90, 0xfe, 0x5b, 0x96, 0xab, 0x08, 0x26,
+    0xf6, 0x4c, 0x07, 0x32, 0x8b, 0x5e, 0x02, 0x37, 0xc9, 0x84, 0x6b, 0x3d,
+    0x9e, 0x40, 0x00, 0x08, 0x00, 0x01, 0x20, 0x00, 0x04, 0x80, 0x00, 0x10,
+    0x00, 0x02, 0x40, 0x00, 0x08, 0x00, 0x01, 0x20, 0x00, 0x04, 0x80, 0x00,
+    0x10, 0x00, 0x02, 0x40, 0x00, 0x08, 0x80, 0x53, 0xbc, 0x7f, 0x1f, 0x60,
+    0x66, 0xef, 0x49, 0x63, 0x5b, 0x1b, 0x00, 0x01, 0x20, 0x00, 0x04, 0x80,
+    0x00, 0x10, 0x00, 0x02, 0x40, 0x00, 0x08, 0x00, 0x01, 0x20, 0x00, 0x04,
+    0x80, 0x00, 0x10, 0x00, 0x02, 0x40, 0x00, 0x08, 0x00, 0x01, 0x20, 0x00,
+    0x04, 0x80, 0x00, 0x10, 0x00, 0x02, 0x40, 0x00, 0x08, 0x00, 0x01, 0x20,
+    0x00, 0x04, 0x80, 0x00, 0x10, 0x00, 0x02, 0x40, 0x00, 0x08, 0x00, 0x01,
+    0xf0, 0x91, 0xc6, 0xb7, 0x71, 0x36, 0x00, 0x02, 0x40, 0x00, 0x08, 0x00,
+    0x01, 0x20, 0x00, 0x04, 0x80, 0x00, 0x10, 0x00, 0x02, 0x40, 0x00, 0x08,
+    0x00, 0x01, 0x20, 0x00, 0x04, 0x80, 0x00, 0x10, 0x00, 0x02, 0x40, 0x00,
+    0x9c, 0x60, 0x01, 0x69, 0xc4, 0x05, 0x95, 0x5f, 0xa2, 0x44, 0xbf, 0x00,
+    0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
+        };
+        FILE *file = fopen(lights_file, "wb");
+        if (!file || fwrite(lights_png, sizeof lights_png, 1, file) != 1 || fclose(file)) {
+            fputs("Could not write the lights fixture\n", stderr);
+            exit(EXIT_FAILURE);
+        }
+        sim->view.lights = lights_path;
+        flight_ui_render(sim->ui, &sim->view);
+        /* The lights layer is moved to the foreground at creation, so find it by its smoothed buffer. */
+        const lv_image_dsc_t *smooth = NULL;
+        for (uint32_t i = 0; i < lv_obj_get_child_count(map); ++i) {
+            lv_obj_t *child = lv_obj_get_child(map, (int32_t)i);
+            if (!lv_obj_check_type(child, &lv_image_class)) continue;
+            const void *src = lv_image_get_src(child);
+            if (src && lv_image_src_get_type(src) == LV_IMAGE_SRC_VARIABLE &&
+                ((const lv_image_dsc_t *)src)->header.w == FLIGHT_UI_WIDTH &&
+                ((const lv_image_dsc_t *)src)->header.h == FLIGHT_UI_HEIGHT &&
+                ((const lv_image_dsc_t *)src)->header.cf == LV_COLOR_FORMAT_ARGB8888 &&
+                lv_image_get_blend_mode(child) == LV_BLEND_MODE_ADDITIVE)
+                smooth = src;
+        }
+        remove(lights_file);
+        if (!smooth || lv_image_src_get_type(smooth) != LV_IMAGE_SRC_VARIABLE ||
+            smooth->header.w != FLIGHT_UI_WIDTH || smooth->header.h != FLIGHT_UI_HEIGHT) {
+            fputs("Night lights were not upsampled to the map size\n", stderr);
+            exit(EXIT_FAILURE);
+        }
+        const uint8_t *row = smooth->data + 300 * smooth->header.stride;
+        int largest_step = 0;
+        for (int x = 1; x < FLIGHT_UI_WIDTH; ++x) {
+            int step = abs((int)row[x * 4] - (int)row[(x - 1) * 4]);
+            if (step > largest_step) largest_step = step;
+        }
+        if (row[50 * 4] != 0 || row[512 * 4] < 240 || largest_step < 4 || largest_step > 32) {
+            fprintf(stderr, "Night lights are not smooth: edge %d, outside %u, inside %u\n",
+                    largest_step, row[50 * 4], row[512 * 4]);
+            exit(EXIT_FAILURE);
+        }
     }
     sim->view = saved_view;
     flight_ui_render(sim->ui, &sim->view);
