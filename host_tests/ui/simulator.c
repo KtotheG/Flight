@@ -316,7 +316,25 @@ static void test_marker_bearings(simulation *sim)
         fputs("Ground track did not rotate the airplane when heading was missing\n", stderr);
         exit(EXIT_FAILURE);
     }
+    /* A nonzero heading must still rotate the marker when track is unavailable. */
     track.ground_track_known = false;
+    track.true_heading_known = true;
+    track.true_heading_deg = 180;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    read_aircraft(x, y, pixels);
+    matched = 0;
+    for (int row = 1; row < ICON_SAMPLE; ++row) {
+        for (int col = 1; col < ICON_SAMPLE; ++col) {
+            if (airplane_pixel(reference_north[row][col]))
+                matched += airplane_pixel(pixels[ICON_SAMPLE - row][ICON_SAMPLE - col]);
+        }
+    }
+    if (matched * 10 < reference * 7) {
+        fputs("Heading fallback did not rotate the airplane\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    track.true_heading_known = false;
     flight_ui_set_ring_color(sim->ui, FLIGHT_RING_AMBER);
     flight_ui_render(sim->ui, &sim->view);
     pump();
