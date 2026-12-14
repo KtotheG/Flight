@@ -1,6 +1,6 @@
 # HANDOFF for ChatGPT / Codex: Flight Core (Grok) work in progress
 
-Last updated: 2026-12-14 15:38 America/Phoenix (MST) by Grok / Flight Core.
+Last updated: 2026-12-14 16:02 America/Phoenix (MST) by ChatGPT / Flight.
 Update this file at every milestone. If it disagrees with the git history, trust git and fix this file.
 
 ## 1. Goal
@@ -134,7 +134,7 @@ They live on their own branches as stacked draft PRs. Your job is to review them
 ### Feature 2: altitude filter (range presets already exist)
 - Data: components/flight_ui/include/flight_symbol.h. The enum is FLIGHT_ALT_ALL, FLIGHT_ALT_BELOW_5K, FLIGHT_ALT_BELOW_10K, FLIGHT_ALT_10K_30K, FLIGHT_ALT_ABOVE_30K, FLIGHT_ALT_FILTER_COUNT.
   - flight_alt_filter_label(filter)
-  - flight_alt_filter_pass(filter, known, altitude_ft, on_ground, emergency): emergencies always pass. Unknown altitude or on-ground passes only for ALL or below-band filters (see the header).
+  - flight_alt_filter_pass(filter, known, altitude_ft, on_ground, emergency): emergencies always pass. Unknown altitude passes only with ALL; on-ground is treated as zero feet (see the header and exact-head tests).
 - UI: components/flight_ui/flight_ui.c has the altitude row in the legend (opened by tapping the range control). Buttons emit the action FLIGHT_UI_ALT_FILTER (appended to flight_ui_action in flight_ui.h) with value = enum. flight_ui_set_alt_filter(ui, filter) sets the checked state.
 - Firmware: main/main.c. The global is alt_filter. NVS namespace is the existing settings one, key **"alt_filter"** (u8), written in save_settings() and read with the other settings at boot.
   - draw() skips tracks that fail flight_alt_filter_pass. The followed plane and emergencies bypass the filter.
@@ -244,7 +244,7 @@ Message Keith only for a milestone (a feature merged, a physical test result), a
 ## B. Ordered backlog (update the markers every wake)
 Markers: [DONE] [NEXT] [IN PROGRESS] [BLOCKED: reason] [TODO]. Work top-down. Skip a BLOCKED item and come back to it.
 
-1. [NEXT] PR #69 review and merge path (restyle, visual alerts, panel polish).
+1. [IN PROGRESS] PR #69 review and merge path (restyle, visual alerts, panel polish).
    - The code head is 2896c12f with all CI green. Later commits on grok/ui-restyle change only this doc.
    - Get an independent reviewer: any agent other than the author (Grok), or Keith. Their comment must say CLEAR and name the exact head SHA.
    - Confirm CI is green on that same SHA. If a doc-only commit lands after the CLEAR, the CLEAR must be refreshed for the new SHA.
@@ -261,7 +261,7 @@ Markers: [DONE] [NEXT] [IN PROGRESS] [BLOCKED: reason] [TODO]. Work top-down. Sk
 4. [TODO] Feature 5, SoftAP setup portal: draft PR #71 (stacked on #70). Rebase after #70 merges. Acceptance is in section 9.
    - The host part can merge after review.
    - The physical part (APSTA on the hosted C6, the phone captive sheet, the reboot) waits for item 7. Record it as BLOCKED: board until then.
-5. [TODO] MSI Batch A A4 triage, then Batch B.
+5. [IN PROGRESS] MSI Batch A A4 triage, then Batch B.
    - A4 (network fault matrix plus the 90-min rev3 stability boot) FAILED in Flight-Runner run 49326601720.
    - Download its artifacts (gh run download 49326601720 -R KtotheG/Flight-Runner), find the first failing sub-step, and decide whether it's a code bug or a harness bug.
    - Code bug: write a minimized failing host test plus the fix in a chatgpt/ PR (this is order B1).
@@ -353,3 +353,11 @@ The MSI (runner name MSI-Flight, Linux/WSL2, NVIDIA GPU) is a self-hosted GitHub
 ## G. Repo visibility
 
 Keith decided on Dec 14, 2026 that KtotheG/Flight stays public permanently; the Jan 1 switch to private is cancelled. No token secrets or connector access changes are needed for visibility. Hosted CI stays free. Never commit secrets, since everything is publicly readable. Do not change the home location in code (Keith's instruction).
+
+
+## ChatGPT takeover checkpoint — 2026-12-14 16:02 MST
+- DONE: one-time workflow push permission test succeeded on Flight-Runner commit `1ad07d2354c2341a21fcde49b9dea648e7700ed7`; run 49415077908 dispatched; do not repeat. No permission error. Host probe only.
+- Observed PR heads before this handoff-only update: #69 `13ce8c957dbb5862104f2e94d2e1337586e10d55`, #70 `7c901867da5880cf64f9b39ddb4c561fad005e65`, #71 `dffb3a155b713230c50838657a22d4552dcefc35`; five returned CI workflows green for each; no exact-head CLEAR established. Recheck #69 current head and CI after this doc update.
+- NEXT: address panel bounds/stale callsign title (#69), invisible/off-screen Find (#70), save-result correctness (P1), partial command queue and stale follow trail (#71); obtain independent review before merging. No self-review or self-merge.
+- A4 run 49326601720, job 151926321878: host 60/60; six emulator runs recovered 12/12 cycles each; two aborted before cycles with IEM/ADSB status=0, matrix 6/8. Stability boot not verified. Artifact 16813045192 exists; inspect harness and artifact next. Do not classify as firmware failure or pass yet.
+- Durable checkpoint: PR #72, `a7c20ba292f23691cb7465dc511fde3f68a2e690` (docs only). Physical acceptance remains BLOCKED until board arrives.
