@@ -1,6 +1,6 @@
 # HANDOFF for ChatGPT / Codex: Flight Core (Grok) work in progress
 
-Last updated: 2026-12-14 16:05 America/Phoenix (MST) by Grok / Flight Core.
+Last updated: 2026-12-14 15:26 America/Phoenix (MST) by Grok / Flight Core.
 Update this file at every milestone. If it disagrees with the git history, trust git and fix this file.
 
 ## 1. Goal
@@ -48,10 +48,10 @@ Skip any aircraft photo database.
 ## 4. Current state (update me)
 | Item | Branch / PR | Head | Status |
 |---|---|---|---|
-| Feature 1 restyle + feature 4 visual alerts | grok/ui-restyle, PR #69 -> codex/integration | see PR head | DONE on host. CI green except live-provider production-network flake. MSI B-RS PASS (app 1.50 MB of 8 MiB factory, 82.1% headroom; DIRAM 26%/23%). Awaiting independent review. Details: reviews/grok/2026-12-14-ui-restyle.md |
-| Feature 2 altitude filter (+NVS) | - | - | NOT STARTED (range presets already exist) |
-| Feature 3 find/follow + trail | - | - | NOT STARTED |
-| Feature 5 SoftAP captive portal setup | - | - | NOT STARTED (main/phone.c is a LAN control page, not provisioning) |
+| Feature 1 restyle + feature 4 visual alerts | grok/ui-restyle, PR #69 -> codex/integration | 2896c12f (code) + handoff doc commits | DONE on host. Owner polish applied: a plane tap shows ONLY the details panel (no control row, no extra bar); the panel anchors RIGHT and moves left only when the plane would be hidden; the highlight ring and the panel are the same plane. CI all green at 2896c12f (incl. production-network, simulator-sanitizers, p4 early/rev3). Awaiting independent review. Details: reviews/grok/2026-12-14-ui-restyle.md |
+| Feature 2 altitude filter (+NVS) and feature 3 find/follow + trail | grok/alt-follow, PR #70 (stacked on #69) | 7c901867 | DONE on host. Legend altitude row All/<10k/10-30k/>30k, NVS key "alt_filter"; FIND in the top bar (exact beats prefix), follow chip, 128-point trail ring buffer (30 m / 5 s rule, ~1 KB). Emergencies and the followed plane bypass the filter. CI green (production-network was pending at last check). reviews/grok/2026-12-14-alt-filter-find-follow.md |
+| Feature 5 SoftAP captive portal setup | grok/setup-portal, PR #71 (stacked on #70) | dffb3a15 | DONE on host; needs PHYSICAL validation (hosted C6 SoftAP in APSTA, iOS/Android captive sheet, reboot). Pure module components/flight_data/flight_portal.{h,c} + host_tests/phone/test_portal.c; ESP glue main/portal.{h,c}; flight_wifi_saved() in network.c; flight_ui_view.setup card. Shots e-setup-portal.png, e-setup-portal-phone.png, g-setup-screen.png. CI was starting at last check. reviews/grok/2026-12-14-setup-portal.md |
+| MSI validation of the stack | Flight-Runner grok-b-rs.yml, brs.sh PIN dffb3a15 | run 49408403737 | DISPATCHED: host suites, sim x5 + shots a-g, ASAN/UBSAN, IDF early/rev3 size + headroom. Previous headroom at c82c4e84: app 1.50 MB of 8 MiB factory = 82.1% free; DIRAM 26.2% (early) / 23.1% (rev3) |
 | Feature 6 weather overlay | existing | - | Exists (RainViewer). Top-bar WX toggle now drives it, off by default |
 | Case | PR #68 grok/case-slim-7b | - | PAUSED by Keith |
 | Earlier merged | #63 fallback basemap 492ef968, #64 night smoothing 5ebb0f35, #65 docs 21200097, #67 night composite 660edc56 | | MERGED into codex/integration |
@@ -79,11 +79,11 @@ main/network.c/.h (flight_wifi_ip), host_tests/ui/simulator.c (test_restyle + FL
 host_tests/phone/test_symbol.c (new) + run_tests.sh, host_tests/data/test_aircraft_pipeline.c + fixtures/squawk.json, host_tests/data/test_dispatch.c (stub).
 
 Exact next steps for a takeover:
-1. Check PR #69 CI (gh pr checks 69 -R KtotheG/Flight) and Flight-Runner run "Flight Grok B-RS" artifacts (grok-b-rs-restyle: headroom-*.txt, idf-size-*.txt, shots/). Post the numbers in the PR.
-2. Feature 2: add an altitude band filter (min/max ft, e.g. presets All / <10k / 10-30k / >30k) in the legend or settings; new action appended (FLIGHT_UI_ALT_FILTER), NVS key "alt_filter"; filter in main.c draw() before tracks[]. Host test in simulator + test_dispatch stub.
-3. Feature 3: search by callsign (keyboard exists: ui->keyboard), follow = keep selected + recentre optional; trail = fixed ring buffer (e.g. 64 points x lat/lon float = 512 B) per followed aircraft only; draw as polyline in map coordinates. Test bounded memory.
-4. Feature 5: SoftAP + captive portal (esp_wifi AP mode, DNS hijack, esp_http_server form for SSID/password/lat/lon) when NVS has no Wi-Fi/home; save to NVS and esp_restart(). Host test with phone fakes (host_tests/phone/fakes). Screenshot (e): render the portal HTML (no browser on the box; MSI or CI).
-5. Each feature: its own grok/ branch off codex/integration (or stacked on grok/ui-restyle if it needs the chrome), PR into codex/integration, reviews/grok note, issue #1 comment.
+1. gh pr checks 69/70/71 -R KtotheG/Flight. production-network depends on live providers (AWC/adsb.fi) and flakes; re-run before treating it as a code failure.
+2. Collect MSI run 49408403737 (gh run view 49408403737 -R KtotheG/Flight-Runner; artifact grok-b-rs-restyle: headroom-*.txt, idf-size-*.txt, shots/). Post the headroom on PR #71. If the IDF build fails, the likely spots are main/portal.c (esp_http_server/lwip includes, main/CMakeLists REQUIRES) and main.c setup_submit/COMMAND_SETUP_DONE.
+3. Independent review of #69, then #70, then #71 in that order (stacked; each later PR contains the earlier ones). Merge only after review, exact SHA, green CI. Never into main.
+4. Physical (board arrives Dec 26-30): erase NVS, confirm the setup card and the Airspace-Setup-XXXX AP, join from a phone, confirm the captive sheet, save, confirm the reboot joins Wi-Fi and centers on home. Then normal boot: tap plane = right panel only; FIND; altitude filter persists across reboot.
+5. Remaining: feature 6 is already present (WX toggle, off by default). Stale SD-card wording cleanup (section 8). Batch A A4 triage (B1).
 
 ## 5. How to build / test / render (host)
     git clone --depth 1 --branch v9.3.0 https://github.com/lvgl/lvgl.git /tmp/lvgl
@@ -97,8 +97,9 @@ Exact next steps for a takeover:
     # Sanitizers: see .github/workflows/flight-integration.yml job simulator-sanitizers (ASAN+UBSAN build in build/simulator-san)
     # Screenshots: simulator.c capture() writes BMP; env FLIGHT_SIM_AIRCRAFT_DIR, FLIGHT_SIM_RADAR_25/50 select captures.
     # Target build (ESP-IDF 5.4.5): idf.py set-target esp32p4 && idf.py build && idf.py size   (do it on the MSI, not the box)
-Required screenshots (1024x600) to /workspace/flight-shots/restyle/: full map, plane selected + panel, legend,
-emergency banner, setup portal page.
+Screenshots (host renders, 1024x600) in /workspace/flight-shots/restyle/ and reviews/grok/restyle/ on the branches:
+a-full-map, b-plane-selected, c-legend, d-emergency-banner, e-setup-portal (+ -phone 390x844, Chrome headless of the
+page dumped by FLIGHT_PORTAL_HTML=/tmp/portal.html from test_portal), f-follow-trail, g-setup-screen. Restyle shots: FLIGHT_SIM_RESTYLE_DIR=<dir> ./flight_simulator
 
 ## 6. MSI (the workhorse) via KtotheG/Flight-Runner
 - Queue: Flight-Runner QUEUE.md. Orders are workflow files .github/workflows/grok-*.yml with job scripts under batch-a/ / batch-b/.
