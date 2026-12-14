@@ -50,3 +50,13 @@ Two-part slim enclosure: a front frame with a thin bezel, plus a rear shell with
 
 ## Licence
 Designed for Keith Goldstein's own personal use. © 2026 KtotheG. All rights reserved for redistribution or sale; you may print copies for personal use. The board geometry is derived from Waveshare's published mechanical files.
+
+## Rear power-cable channel (added 2026-12-14, CAD-only)
+- A right-angle USB-C plug goes into the **upper** USB-C port (the USB 1.1 FS direct port, centre y=28.85). Both USB-C ports can power the board, so this leaves the lower **USB TO UART** port, the one the flash guide uses, free for flashing without unplugging power.
+- The cable turns onto the back and runs down a groove in a raised rib on the rear shell. The rib stands 2.8 mm above the rear face because the shell is only 2.0 mm thick. The groove is **4.2 mm wide and 4.0 mm deep**, with 0.8 mm of floor left, and snap-in lips narrow the opening to 3.2 mm along the straight run.
+- The groove centre is at **x=151**, between the port-side vent bank and the x=160 screw bosses. To make room, the port-side vent bank moved from x=139 to **x=132.5**.
+- The cable exits through a **6 mm wide notch in the bottom edge at x=148..154**, between the port-side corner and the kickstand recess (which ends at x=119.5). From there it runs back along the table behind the case.
+- There is a relief pocket at the port edge (13 mm tall, 4.5 mm deep from the edge) for the right-angle plug body.
+- Clearance: over the kickstand sweep from closed to 18°, the modelled cable and plug stay at least **30 mm** from the leaf.
+- **Assumptions, to check against a real plug when the board arrives (Dec 26–30):** cable diameter 3.6 mm; right-angle plug body about 19 mm long, 12.5 mm wide and 7 mm thick, with the cable leaving toward the rear. The plug and cable in the renders (`cable.py`) are render-only proxies, not printed parts.
+- Renders: `renders/back-34-cable-kickstand-open.png`, `renders/back-cable-kickstand-closed.png`, `renders/bottom-cable-kickstand-open.png`. Make them with `python render.py <dir> cable`.

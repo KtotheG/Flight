@@ -78,5 +78,19 @@
    107.0,
    119.5
   ]
- ]
+ ],
+ "cable_channel": {
+  "port_y": 28.85,
+  "groove_w": 4.2,
+  "groove_d": 4.0,
+  "rib_h": 2.8,
+  "centre_x": 151.0,
+  "lip_opening": 3.2,
+  "exit_x": [
+   148.0,
+   154.0
+  ],
+  "assumed_cable_d": 3.6,
+  "vent_x_port_side": 132.5
+ }
 }
