@@ -1,0 +1,23 @@
+name: Enclosure design checks
+on:
+  pull_request:
+    paths:
+      - 'hardware/**'
+      - '.github/workflows/hardware-panel.yml'
+  push:
+    branches: [main, codex/integration]
+    paths:
+      - 'hardware/**'
+      - '.github/workflows/hardware-panel.yml'
+permissions:
+  contents: read
+jobs:
+  panel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify mounting clearance and geometry-model consistency
+        run: python3 -B hardware/check_panel.py
+      - name: Verify thermal sensitivity model
+        run: python3 -B hardware/thermal.py
