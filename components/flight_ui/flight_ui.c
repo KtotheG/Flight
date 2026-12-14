@@ -95,6 +95,8 @@ struct flight_ui {
     unsigned range_index;
     unsigned theme;
     bool photo_mode;
+    /* Photo mode with no usable imagery: draw a scale-true vector basemap instead of a blank panel. */
+    bool basemap;
 };
 
 static lv_obj_t *at(lv_obj_t *object, int x, int y, int w, int h)
@@ -210,6 +212,83 @@ static void update_sweep(lv_timer_t *timer)
     lv_obj_invalidate_area(ui->sweep, &dirty);
 }
 
+
+/* ---- Vector fallback basemap -------------------------------------------------
+ * Used in photo mode when no aerial imagery can be shown (no cache, download pending, bad file).
+ * Everything is drawn from the ring geometry, so the grid is scale-true: one square is one ring step. */
+enum { BASEMAP_TICK_STEP = 5, BASEMAP_MAJOR_STEP = 30 };
+
+static void basemap_draw(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    if (!ui->basemap) return;
+    lv_layer_t *layer = lv_event_get_layer(event);
+    const int cx = FLIGHT_UI_WIDTH / 2, cy = FLIGHT_UI_HEIGHT / 2, step = FLIGHT_UI_HEIGHT / 6;
+    const lv_color_t ink = lv_color_hex(ui->theme ? 0xd9c3a5 : 0x9fc7d6);
+    lv_draw_line_dsc_t line;
+    lv_draw_line_dsc_init(&line);
+    line.color = ink;
+    line.width = 1;
+    line.opa = 34;
+    for (int k = -5; k <= 5; ++k) {
+        line.p1.x = line.p2.x = cx + k * step;
+        line.p1.y = 0; line.p2.y = FLIGHT_UI_HEIGHT;
+        lv_draw_line(layer, &line);
+        if (k >= -3 && k <= 3) {
+            line.p1.x = 0; line.p2.x = FLIGHT_UI_WIDTH;
+            line.p1.y = line.p2.y = cy + k * step;
+            lv_draw_line(layer, &line);
+        }
+    }
+    line.opa = 70;
+    line.p1.x = cx; line.p2.x = cx; line.p1.y = 0; line.p2.y = FLIGHT_UI_HEIGHT;
+    lv_draw_line(layer, &line);
+    line.p1.x = 0; line.p2.x = FLIGHT_UI_WIDTH; line.p1.y = cy; line.p2.y = cy;
+    lv_draw_line(layer, &line);
+
+    /* Bearing scale just inside the outer ring: 5 degree ticks, longer every 30. */
+    const int radius = FLIGHT_UI_HEIGHT / 2 - RING_WIDTH - 2;
+    line.opa = 150;
+    for (int bearing = 0; bearing < 360; bearing += BASEMAP_TICK_STEP) {
+        int length = bearing % BASEMAP_MAJOR_STEP == 0 ? 18 : 8;
+        int32_t s = lv_trigo_sin(bearing), c = lv_trigo_sin(bearing + 90);
+        line.p1.x = cx + (radius * s) / LV_TRIGO_SIN_MAX;
+        line.p1.y = cy - (radius * c) / LV_TRIGO_SIN_MAX;
+        line.p2.x = cx + ((radius - length) * s) / LV_TRIGO_SIN_MAX;
+        line.p2.y = cy - ((radius - length) * c) / LV_TRIGO_SIN_MAX;
+        lv_draw_line(layer, &line);
+    }
+
+    lv_draw_label_dsc_t text;
+    lv_draw_label_dsc_init(&text);
+    text.color = ink;
+    text.opa = 200;
+    text.font = lv_font_get_default();
+    text.align = LV_TEXT_ALIGN_CENTER;
+    text.text_local = 1;
+    static const char *const cardinals[4] = {"N", "E", "S", "W"};
+    for (int i = 0; i < 4; ++i) {
+        int32_t s = lv_trigo_sin(i * 90), c = lv_trigo_sin(i * 90 + 90);
+        int tx = cx + ((radius - 36) * s) / LV_TRIGO_SIN_MAX, ty = cy - ((radius - 36) * c) / LV_TRIGO_SIN_MAX;
+        lv_area_t at_area = {tx - 14, ty - 10, tx + 14, ty + 10};
+        text.text = cardinals[i];
+        lv_draw_label(layer, &text, &at_area);
+    }
+    /* Distance of each ring from the home position, along the east axis. */
+    const unsigned tenths = ranges[ui->range_index];
+    for (unsigned ring = 1; ring <= 3; ++ring) {
+        unsigned value = (tenths * ring * 2 + 3) / 6;
+        char label_text[16];
+        if (value % 10) snprintf(label_text, sizeof label_text, "%u.%u NM", value / 10, value % 10);
+        else snprintf(label_text, sizeof label_text, "%u NM", value / 10);
+        int tx = cx + (int)ring * step + 6;
+        lv_area_t at_area = {tx, cy + 4, tx + 70, cy + 24};
+        text.align = LV_TEXT_ALIGN_LEFT;
+        text.text = label_text;
+        lv_draw_label(layer, &text, &at_area);
+    }
+}
+
 static bool apply_mode(flight_ui *ui)
 {
     bool showing_photo = ui->photo_mode && lv_image_get_src(ui->photo);
@@ -217,6 +296,11 @@ static bool apply_mode(flight_ui *ui)
     visible(ui->lights, showing_photo && lv_image_get_src(ui->lights));
     visible(ui->darkness, showing_photo);
     visible(ui->map_status, ui->photo_mode);
+    bool basemap = ui->photo_mode && !showing_photo;
+    if (basemap != ui->basemap) {
+        ui->basemap = basemap;
+        lv_obj_invalidate(ui->map);
+    }
     return showing_photo;
 }
 
@@ -523,6 +607,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     ui->map = panel(ui->root, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
     lv_obj_set_style_radius(ui->map, 0, 0);
     lv_obj_set_style_bg_color(ui->map, lv_color_hex(0x0b1e24), 0);
+    lv_obj_add_event_cb(ui->map, basemap_draw, LV_EVENT_DRAW_MAIN_END, ui);
     ui->photo = lv_image_create(ui->map);
     ui->lights = lv_image_create(ui->map);
     /* The VIIRS mosaic is opaque. Add its light without replacing the base photo. */
@@ -788,6 +873,8 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     update_source(ui->photo, view->photo, false);
     const char *map_status = view->map_status ? view->map_status : "Photo unavailable";
     if (view->photo && !lv_image_get_src(ui->photo)) map_status = "Full-resolution photo unavailable";
+    /* Never credit imagery that is not on screen. */
+    else if (!lv_image_get_src(ui->photo) && strstr(map_status, "Sentinel")) map_status = "Aerial imagery unavailable";
     lv_label_set_text(ui->map_status, map_status);
     update_source(ui->lights, view->lights, true);
     lv_obj_set_style_bg_opa(ui->darkness, view->darkness, 0);

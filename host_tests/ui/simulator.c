@@ -575,6 +575,18 @@ static void test(simulation *sim)
         exit(EXIT_FAILURE);
     }
 
+    /* Imagery that is not on screen must never be credited. */
+    flight_ui_view saved_view = sim->view;
+    sim->view.photo = NULL;
+    sim->view.map_status = FLIGHT_PHOTO_CREDIT " | NASA VIIRS";
+    flight_ui_render(sim->ui, &sim->view);
+    if (strstr(lv_label_get_text(status), "Sentinel") || strstr(lv_label_get_text(status), "Copernicus")) {
+        fputs("Fallback map status credits imagery that is not shown\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    sim->view = saved_view;
+    flight_ui_render(sim->ui, &sim->view);
+
     const char *capture_path = getenv("FLIGHT_SIM_SCREENSHOT");
     const char *aerial = getenv("FLIGHT_SIM_AERIAL");
     const char *lights = getenv("FLIGHT_SIM_LIGHTS");
