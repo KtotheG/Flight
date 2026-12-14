@@ -51,12 +51,19 @@ Two-part slim enclosure: a front frame with a thin bezel, plus a rear shell with
 ## Licence
 Designed for Keith Goldstein's own personal use. © 2026 KtotheG. All rights reserved for redistribution or sale; you may print copies for personal use. The board geometry is derived from Waveshare's published mechanical files.
 
-## Rear power-cable channel (added 2026-12-14, CAD-only)
-- A right-angle USB-C plug goes into the **upper** USB-C port (the USB 1.1 FS direct port, centre y=28.85). Both USB-C ports can power the board, so this leaves the lower **USB TO UART** port, the one the flash guide uses, free for flashing without unplugging power.
-- The cable turns onto the back and runs down a groove in a raised rib on the rear shell. The rib stands 2.8 mm above the rear face because the shell is only 2.0 mm thick. The groove is **4.2 mm wide and 4.0 mm deep**, with 0.8 mm of floor left, and snap-in lips narrow the opening to 3.2 mm along the straight run.
-- The groove centre is at **x=151**, between the port-side vent bank and the x=160 screw bosses. To make room, the port-side vent bank moved from x=139 to **x=132.5**.
-- The cable exits through a **6 mm wide notch in the bottom edge at x=148..154**, between the port-side corner and the kickstand recess (which ends at x=119.5). From there it runs back along the table behind the case.
-- There is a relief pocket at the port edge (13 mm tall, 4.5 mm deep from the edge) for the right-angle plug body.
-- Clearance: over the kickstand sweep from closed to 18°, the modelled cable and plug stay at least **30 mm** from the leaf.
-- **Assumptions, to check against a real plug when the board arrives (Dec 26–30):** cable diameter 3.6 mm; right-angle plug body about 19 mm long, 12.5 mm wide and 7 mm thick, with the cable leaving toward the rear. The plug and cable in the renders (`cable.py`) are render-only proxies, not printed parts.
-- Renders: `renders/back-34-cable-kickstand-open.png`, `renders/back-cable-kickstand-closed.png`, `renders/bottom-cable-kickstand-open.png`. Make them with `python render.py <dir> cable`.
+## Rear power hood (2026-12-14, CAD-only) — replaces the earlier rear cable groove
+Keith's direction: "Leave the ports open just have the power routed out the back".
+- The external groove, rib and bottom notch are removed, and the port-side vent bank is back at x=139.
+- A compact rounded **hood** on the port side encloses the right-angle USB-C plug in the **upper** USB-C port (USB 1.1 FS direct, centre y=28.85). The hood is part of the rear shell, and its skirt reaches forward over the plug outside the front-frame wall.
+  - Hood outer extent: x 166.5 to **188.3** (about 21.8 mm past the case side), y **19.5 to 38.5**, z **-5.0 to 11.5**. Walls are 2.0 mm.
+  - The case body is unchanged at 169.1 × 105.0 × 21.8 mm. With the hood, the overall width is **190.9 mm**. The strain-relief lip brings the depth to 23.2 mm locally.
+- Inside the hood the cable turns and exits straight out of the rear face through a **round 4.2 mm hole at (x=172.0, y=23.4)**. A raised strain-relief lip (8.0 mm diameter, 1.4 mm high) surrounds the hole. The hole is outside the case side, more than 50 mm from the kickstand recess, which ends at x=119.5. The cord then drops behind the case onto the table.
+- **The ports stay open:** the lower USB-C (USB TO UART, used for flashing), USB-A and the power switch keep their original open cutouts. There is no hatch. The hood covers only the upper USB-C.
+- Clearance: over the kickstand sweep from closed to open, the modelled cable and plug stay at least **42.6 mm** from the leaf. Neither the cable nor the plug intersects the rear shell.
+- **Assumptions, to check against a real plug when the board arrives (Dec 26–30):**
+  - Plug body 19 × 12.5 × 7 mm, measured from the case side. This is conservative; if the 19 mm is measured from the receptacle mouth, the hood can be about 2.5 mm shorter.
+  - The cable leaves the plug toward the rear.
+  - Cable diameter 3.6 mm.
+  - The plug must be plugged in before the rear shell is fitted, because the hood is closed around it.
+- `cable.py` holds the render-only plug and cable proxies, which are not printed parts.
+- Renders: `renders/back-34-cable-kickstand-open.png`, `renders/back-cable-kickstand-closed.png`, `renders/side-ports-open.png`. Make them with `python render.py <dir> cable`.

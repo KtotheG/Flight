@@ -79,18 +79,28 @@
    119.5
   ]
  ],
- "cable_channel": {
-  "port_y": 28.85,
-  "groove_w": 4.2,
-  "groove_d": 4.0,
-  "rib_h": 2.8,
-  "centre_x": 151.0,
-  "lip_opening": 3.2,
-  "exit_x": [
-   148.0,
-   154.0
+ "power_hood": {
+  "outer_x": [
+   166.54,
+   188.34
   ],
-  "assumed_cable_d": 3.6,
-  "vent_x_port_side": 132.5
+  "y": [
+   19.5,
+   38.5
+  ],
+  "z_front": -5.0,
+  "exit_hole": {
+   "x": 172.0,
+   "y": 23.4,
+   "d": 4.2,
+   "lip_d": 8.0,
+   "lip_h": 1.4
+  },
+  "assumed_plug_mm": [
+   19.0,
+   12.5,
+   7.0
+  ],
+  "assumed_cable_d": 3.6
  }
 }

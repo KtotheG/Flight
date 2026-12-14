@@ -39,15 +39,20 @@ R_KN = 2.8                   # knuckle radius
 R_CH = 3.2                   # hinge channel radius
 PIN_D = 2.0                  # steel pin
 
-# rear power-cable channel (ASSUMPTIONS, check against a real right-angle USB-C plug)
+# rear power hood (ASSUMPTIONS, check against a real right-angle USB-C plug)
 CABLE_D = 3.6                # typical 3-4 mm USB-C cable
-CH_W = 4.2                   # groove width
-CH_D = 4.0                   # groove depth below the channel top (cable + 0.4)
-CH_RIB = 2.8                 # channel rib height above the rear face (keeps 0.8 mm floor)
-CH_X = 151.0                 # groove centre x (between the moved vent bank and the x=160 standoffs)
-CH_LIP = 0.5                 # snap-in lip overhang each side (opening 3.2 mm)
 PWR_Y = 28.85                # upper USB-C = USB1.1 FS direct port (power)
-VENT_X_PORT = 132.5          # port-side vent bank moved from 139.0 to clear the channel
+PLUG_L, PLUG_W, PLUG_T = 19.0, 12.5, 7.0   # assumed right-angle plug body, from the receptacle mouth
+PLUG_X1 = 166.54 + PLUG_L   # outer end of the plug body, measured from the case side X1 (conservative)
+HOOD_WALL = 2.0
+HOOD_CL = 0.8                # clearance around the plug body
+HOOD_X1 = PLUG_X1 + HOOD_CL + HOOD_WALL          # 188.3
+HOOD_Y0, HOOD_Y1 = 19.5, 38.5                   # between the lower USB-C and USB-A openings
+HOOD_ZF = -5.0                                  # front edge of the hood skirt
+EXIT_X, EXIT_Y = 172.0, 23.4                    # rear exit hole, low in the hood
+EXIT_D = 4.2                                    # cable 3.6 + clearance
+LIP_D, LIP_H = 8.0, 1.4                         # strain-relief lip around the hole
+
 TILT_TARGET = 18.0           # screen tilt from vertical, degrees
 TAB_T = 2.0                  # stop-tab thickness
 
@@ -166,7 +171,7 @@ def rear_shell():
         p = p.cut(cq.Workplane("XY").workplane(offset=Z_STANDOFF - 1).center(x, y).circle(1.4).extrude(10))
         p = p.cut(cq.Workplane("XY").workplane(offset=ZB - 1.6).center(x, y).circle(2.7).extrude(3))
     # rear vents: two banks of 12 slots
-    for xc in (25.0, VENT_X_PORT):
+    for xc in (25.0, 139.0):
         for i in range(12):
             yc = 14.0 + 6.0 * i
             p = p.cut(cq.Workplane("XY").workplane(offset=ZS - 2).center(xc, yc).slot2D(22.0, 3.0).extrude(10))
@@ -183,33 +188,33 @@ def rear_shell():
     txt = (cq.Workplane("XY").workplane(offset=ZB - 0.4)
            .center(96.0, my).text("FLIGHT", 6.5, 1.0, kind="bold", halign="center", valign="center"))
     p = p.cut(txt)   # +Z workplane: reads correctly when viewed from the rear (verified in render)
-    p = cable_channel(p)
+    p = power_hood(p)
     return p
 
-def cable_channel(p):
-    """Ribbed channel on the rear face: enters at the port edge beside the upper USB-C,
-    runs straight down and exits through a notch in the bottom edge."""
-    ZT = ZB + CH_RIB                     # top of the channel rib
-    ZF_ = ZT - CH_D                      # groove floor
-    x0, x1 = CH_X - CH_W / 2 - 1.6, CH_X + CH_W / 2 + 1.6
-    ry0, ry1 = PWR_Y - 8.0, PWR_Y + 7.0  # rib around the entry and plug relief
-    rib = rbox(x0, x1, Y0 - 0.01, ry1, ZB - 0.01, ZT, 1.5)
-    rib = rib.union(rbox(x0, X1 - 1.0, ry0, ry1, ZB - 0.01, ZT, 1.5))
-    rib = rib.union(rbox(X1 - 3.0, X1 + 0.01, ry0, ry1, ZS + 0.6, ZT, 0))
-    p = p.union(rib)
+def power_hood(p):
+    """Compact rounded hood on the port side enclosing the right-angle power plug.
+    Part of the rear shell: a skirt reaches forward over the plug outside the front-frame wall.
+    The cable leaves the plug toward the rear and exits through a round hole in the hood's rear face."""
+    hood = rbox(X1 - 0.01, HOOD_X1, HOOD_Y0, HOOD_Y1, HOOD_ZF, ZB, 4.0)
+    hood = hood.edges(">Z").fillet(1.5)
+    hood = hood.edges("<Z").fillet(1.5)
     try:
-        p = p.edges(">Z").chamfer(0.4)
+        hood = hood.edges(">X").fillet(3.0)
+    except Exception as e:
+        print("hood fillet skipped", e)
+    p = p.union(hood)
+    # hollow: open toward the port (-x) and toward the front is closed by the skirt; cavity starts at the case side wall
+    cav = rbox(X1 - 0.6, HOOD_X1 - HOOD_WALL, HOOD_Y0 + HOOD_WALL, HOOD_Y1 - HOOD_WALL, HOOD_ZF + HOOD_WALL, ZS, 2.0)
+    p = p.cut(cav)
+    # strain-relief lip and exit hole
+    lip = cq.Workplane("XY").workplane(offset=ZB - 0.01).center(EXIT_X, EXIT_Y).circle(LIP_D / 2).extrude(LIP_H + 0.01)
+    lip = lip.edges(">Z").fillet(0.5)
+    p = p.union(lip)
+    p = p.cut(cq.Workplane("XY").workplane(offset=ZS - 1).center(EXIT_X, EXIT_Y).circle(EXIT_D / 2).extrude(10))
+    try:
+        p = p.edges(">Z").fillet(0.3)
     except Exception:
         pass
-    g = rbox(CH_X - CH_W / 2, CH_X + CH_W / 2, Y0 - 1, PWR_Y + CH_W / 2, ZF_, ZT + 1)
-    g = g.union(rbox(CH_X - CH_W / 2, X1 + 1, PWR_Y - CH_W / 2, PWR_Y + CH_W / 2, ZF_, ZT + 1))
-    p = p.cut(g)
-    lw = CH_W / 2
-    ly1 = PWR_Y - 5.0
-    for xa, xb in ((CH_X - lw - 0.01, CH_X - lw + CH_LIP), (CH_X + lw - CH_LIP, CH_X + lw + 0.01)):
-        p = p.union(rbox(xa, xb, Y0 + 1.5, ly1, ZT - 0.6, ZT))
-    p = p.cut(rbox(X1 - 4.5, X1 + 1, PWR_Y - 6.5, PWR_Y + 6.5, ZB - 1.2, ZT + 1))
-    p = p.cut(rbox(CH_X - 3.0, CH_X + 3.0, Y0 - 1, Y0 + 2.6, ZF_ - 0.6, ZT + 1))
     return p
 
 # ------------------------------------------------ kickstand leaf
@@ -250,9 +255,9 @@ def params():
                    open_angle_deg=ALPHA, tilt_deg=round(TILT, 2), tab_len=round(TAB_L, 2), foot=[round(FOOT[0], 2), round(FOOT[1], 2)]),
         kickstand=dict(x=[L_X0, L_X1], width=round(L_X1 - L_X0, 2), length=round(YH - Y0, 2), thickness=K_T),
         segments=SEG,
-        cable_channel=dict(port_y=PWR_Y, groove_w=CH_W, groove_d=CH_D, rib_h=CH_RIB, centre_x=CH_X,
-                           lip_opening=round(CH_W - 2 * CH_LIP, 2), exit_x=[CH_X - 3.0, CH_X + 3.0],
-                           assumed_cable_d=CABLE_D, vent_x_port_side=VENT_X_PORT),
+        power_hood=dict(outer_x=[round(X1, 2), round(HOOD_X1, 2)], y=[HOOD_Y0, HOOD_Y1], z_front=HOOD_ZF,
+                        exit_hole=dict(x=EXIT_X, y=EXIT_Y, d=EXIT_D, lip_d=LIP_D, lip_h=LIP_H),
+                        assumed_plug_mm=[PLUG_L, PLUG_W, PLUG_T], assumed_cable_d=CABLE_D),
     )
 
 if __name__ == "__main__":

@@ -76,3 +76,4 @@ if __name__ == "__main__":
         scene(True, "stand", (230, 130, 230), (0, 42, 10), "back-34-cable-kickstand-open", cable=True)
         scene(False, "stand", (40, 90, 330), (0, 45, 10), "back-cable-kickstand-closed", angle=30, cable=True)
         scene(True, "stand", (-300, 25, 170), (60, 8, 5), "bottom-cable-kickstand-open", angle=24, cable=True)
+        scene(True, "stand", (-420, 40, 60), (-5, 40, 0), "side-ports-open", angle=24, cable=True)
