@@ -108,6 +108,13 @@ struct flight_ui {
     char photo_key[128], lights_key[128];
     lv_opa_t night_darkness, night_glow;
     bool night_active;
+    /* A failed build is not retried until the photo, lights or lighting values change. */
+    bool night_failed;
+    const void *failed_photo, *failed_lights;
+    char failed_photo_key[128], failed_lights_key[128];
+    lv_opa_t failed_darkness, failed_glow;
+    /* Test hook: counts composite build attempts. */
+    unsigned night_builds;
 };
 
 static lv_obj_t *at(lv_obj_t *object, int x, int y, int w, int h)
@@ -511,16 +518,28 @@ static bool decode_bgr(const void *src, uint8_t *rgb)
     if (lv_image_decoder_open(&dsc, src, &args) != LV_RESULT_OK) return false;
     bool ok;
     lv_area_t full = {0, 0, FLIGHT_UI_WIDTH - 1, FLIGHT_UI_HEIGHT - 1};
+    memset(rgb, 0, (size_t)FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT * 3);
     if (dsc.decoded && dsc.decoded->header.w == FLIGHT_UI_WIDTH && dsc.decoded->header.h == FLIGHT_UI_HEIGHT) {
         ok = copy_decoded_rect(dsc.decoded, &full, rgb);
     } else {
+        /* TJpgDec ends the loop the same way on a normal end and on a mid-image error, so track which
+           pixels were written and reject a partial decode (the caller falls back to the #64 path). */
+        uint8_t *seen = lv_malloc((size_t)FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT);
         lv_area_t part = {LV_COORD_MIN, LV_COORD_MIN, LV_COORD_MIN, LV_COORD_MIN};
         unsigned guard = 0;
-        ok = true;
-        while (lv_image_decoder_get_area(&dsc, &full, &part) == LV_RESULT_OK) {
+        ok = seen != NULL;
+        if (seen) memset(seen, 0, (size_t)FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT);
+        while (ok && lv_image_decoder_get_area(&dsc, &full, &part) == LV_RESULT_OK) {
             if (!copy_decoded_rect(dsc.decoded, &part, rgb) || ++guard > 200000u) { ok = false; break; }
+            for (int y = part.y1 < 0 ? 0 : part.y1; y <= part.y2 && y < FLIGHT_UI_HEIGHT; ++y)
+                for (int x = part.x1 < 0 ? 0 : part.x1; x <= part.x2 && x < FLIGHT_UI_WIDTH; ++x)
+                    seen[(size_t)y * FLIGHT_UI_WIDTH + x] = 1;
         }
-        ok = ok && guard > 0;
+        if (ok) {
+            ok = guard > 0;
+            for (size_t i = 0; ok && i < (size_t)FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT; ++i) ok = seen[i] != 0;
+        }
+        lv_free(seen);
     }
     lv_image_decoder_close(&dsc);
     return ok;
@@ -606,6 +625,30 @@ static bool build_night(flight_ui *ui, const void *photo, const flight_ui_view *
     return ok;
 }
 
+static const void *key_store(char *key, size_t size, const void *src)
+{
+    if (src && lv_image_src_get_type(src) == LV_IMAGE_SRC_FILE && strlen(src) < size) {
+        snprintf(key, size, "%s", (const char *)src);
+        return key;
+    }
+    return src;
+}
+
+static void remember_failure(flight_ui *ui, const void *photo, const flight_ui_view *view)
+{
+    ui->night_failed = true;
+    ui->failed_photo = key_store(ui->failed_photo_key, sizeof ui->failed_photo_key, photo);
+    ui->failed_lights = key_store(ui->failed_lights_key, sizeof ui->failed_lights_key, view->lights);
+    ui->failed_darkness = view->darkness;
+    ui->failed_glow = view->lights_opacity;
+}
+
+static bool failure_latched(const flight_ui *ui, const void *photo, const flight_ui_view *view)
+{
+    return ui->night_failed && same_source(ui->failed_photo, photo) && same_source(ui->failed_lights, view->lights) &&
+           ui->failed_darkness == view->darkness && ui->failed_glow == view->lights_opacity;
+}
+
 /* Returns true when the composite is on screen. */
 static bool update_night(flight_ui *ui, const flight_ui_view *view)
 {
@@ -622,11 +665,14 @@ static bool update_night(flight_ui *ui, const flight_ui_view *view)
         }
         return false;
     }
+    if (failure_latched(ui, photo, view)) return false;
     if (ui->night_active && ui->night_buf && same_source(ui->photo_src, photo) &&
         same_source(ui->night_lights, view->lights) && ui->night_darkness == view->darkness &&
         ui->night_glow == view->lights_opacity)
         return true;
+    ui->night_builds++;
     if (!build_night(ui, photo, view)) {
+        remember_failure(ui, photo, view);
         if (ui->night_active) {
             ui->night_active = false;
             lv_image_set_src(ui->photo, NULL);
@@ -639,6 +685,7 @@ static bool update_night(flight_ui *ui, const flight_ui_view *view)
     lv_image_set_scale(ui->photo, LV_SCALE_NONE);
     lv_obj_align(ui->photo, LV_ALIGN_CENTER, 0, 0);
     ui->night_active = true;
+    ui->night_failed = false;
     if (lv_image_src_get_type(photo) == LV_IMAGE_SRC_FILE && strlen(photo) < sizeof ui->photo_key) {
         snprintf(ui->photo_key, sizeof ui->photo_key, "%s", (const char *)photo);
         ui->photo_src = ui->photo_key;
@@ -1370,8 +1417,15 @@ void flight_ui_destroy(flight_ui *ui)
 {
     if (!ui) return;
     if (ui->sweep_timer) lv_timer_delete(ui->sweep_timer);
+    /* Detach and free the composite while the photo object is still alive. */
+    release_night(ui);
     lv_obj_delete(ui->root);
     if (ui->lights_buf) lv_draw_buf_destroy(ui->lights_buf);
-    release_night(ui);
     lv_free(ui);
+}
+
+/* Host-test hook (not in the public header): number of night composite build attempts. */
+unsigned flight_ui_test_night_builds(const flight_ui *ui)
+{
+    return ui ? ui->night_builds : 0;
 }

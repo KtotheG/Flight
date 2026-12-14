@@ -40,3 +40,24 @@ so only the soft glow was left.
 
 ## Not measured
 - Physical 7B, PSRAM heap on device, rebuild time on device, Phoenix fixtures.
+
+## Review fixes after HOLD on e93e6efd (review comment 7706557167)
+
+Done (host only):
+- Teardown use-after-free: `flight_ui_destroy` now calls `release_night` before `lv_obj_delete(ui->root)`, so the photo object is still alive when the composite is detached.
+- Test stack-use-after-scope: the edge test's `edge_dsc` is now `static`.
+- Failure latch: a failed build is remembered together with its photo, lights, darkness and lights opacity. It is not retried until one of those inputs changes. Until then the #64 path is used.
+- Partial decode: `decode_bgr` zeroes the scratch and records which pixels the incremental JPEG decoder wrote. If any pixel is missing, the decode is rejected and the #64 path is used.
+- New host tests:
+  - Failure latch: a truncated 1024x600 JPEG (embedded fixture) gets 1 build attempt over 5 renders, then exactly 1 more after the darkness changes. The photo widget falls back to the file source.
+  - Teardown: a second UI is destroyed while its night composite buffer is live.
+- CI: added one job, `simulator-sanitizers`, to `.github/workflows/flight-integration.yml`. It builds the simulator with ASAN+UBSAN and runs ctest and the radar regressions. No other workflow change.
+
+Evidence (host):
+- ASAN+UBSAN simulator (`detect_leaks=1`): `--test` passes and ctest passes 2/2. The radar regressions pass under sanitizers.
+- Negative control: e93e6efd built with ASAN fails with `stack-use-after-scope`.
+- Plain build: ctest passes 2/2.
+- The simulator day, twilight, night 25 NM and night 50 NM frames are byte-identical to the 60a061b7 renders.
+- ESP-IDF 5.4.5 esp32p4 build completed.
+
+Not measured: device PSRAM and timing, physical 7B.
