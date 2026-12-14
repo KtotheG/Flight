@@ -22,9 +22,10 @@ PARTITIONS = (
     (1, 2, 0x9000, 0x6000, b"nvs"),
     (1, 1, 0xf000, 0x1000, b"phy_init"),
     (0, 0, 0x10000, 8 * 1024**2, b"factory"),
+    (1, 0x81, 0x810000, 16 * 1024**2, b"mapcache"),
 )
 LIMITS = {0x2000: 0x8000 - 0x2000, 0x8000: PARTITIONS[0][2] - 0x8000,
-          0x10000: PARTITIONS[-1][3]}
+          0x10000: PARTITIONS[2][3]}
 
 
 def validate_table(data):

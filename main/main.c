@@ -26,6 +26,7 @@
 #include "network.h"
 #include "phone.h"
 #include "nvs_flash.h"
+#include "esp_vfs_fat.h"
 
 #include <errno.h>
 #include <stdatomic.h>
@@ -47,7 +48,8 @@ _Static_assert(FLIGHT_AIRCRAFT_LIMIT == FLIGHT_UI_TRACKS,
 _Static_assert(FLIGHT_FEED_MIN_TRUSTED_UTC == CORE_SOLAR_MIN_SYNCED_UTC,
                "Quota import and the solar clock gate must share one trusted epoch");
 
-#define CACHE_DIR BSP_SD_MOUNT_POINT "/flight"
+#define CACHE_DIR "/mapcache"
+static wl_handle_t cache_wl = WL_INVALID_HANDLE;
 #define WX_INTERVAL 300
 #define AWC_STATION_SWITCH_INTERVAL 60
 #define IMG_RETRY_INTERVAL 300
@@ -73,7 +75,7 @@ static unsigned ring_color = FLIGHT_RING_WHITE;
 /* D16: FLIGHT_COLOR_CUSTOM_FLAG | 0xRRGGBB while a custom accent is active, else 0. */
 static uint32_t ring_rgb;
 static bool photo;
-static bool sd_ready;
+static bool cache_ready;
 static atomic_bool wifi_ready;
 static char station[5];
 static char nearest[5];
@@ -687,7 +689,7 @@ static bool refresh_map(const flight_map *map, int64_t monotonic, bool can_downl
 {
     /* Both cached layers are hidden in radar mode. Avoid blocking the
        foreground aircraft draw loop on unused SD and HTTPS operations. */
-    if (!photo || !sd_ready) {
+    if (!photo || !cache_ready) {
         memset(image_sources, 0, sizeof image_sources);
         return false;
     }
@@ -721,7 +723,11 @@ static bool refresh_map(const flight_map *map, int64_t monotonic, bool can_downl
         }
         if (!exists && can_download && !requested && monotonic >= next_map[i] && !redraw_pending()) {
             requested = true;
-            exists = flight_https_image(url, path, png);
+            char keep_a[64], keep_b[64];
+            exists = flight_map_key(map, FLIGHT_AERIAL, keep_a, sizeof keep_a) &&
+                     flight_map_key(map, FLIGHT_NIGHT_LIGHTS, keep_b, sizeof keep_b) &&
+                     flight_cache_reserve(CACHE_DIR, keep_a, keep_b) &&
+                     flight_https_image(url, path, png);
             sizes[i] = -1;
             if (!exists) next_map[i] = monotonic + IMG_RETRY_INTERVAL;
         }
@@ -846,7 +852,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
         .lights_opacity = lights ? (lv_opa_t)(solar.lighting.lights * 255.0) : 0,
         .map_status = photo_source ? (lights ? FLIGHT_PHOTO_CREDIT " | NASA VIIRS"
                                             : FLIGHT_PHOTO_CREDIT " | Night layer unavailable")
-                                   : sd_ready ? "Aerial imagery unavailable" : "SD unavailable"
+                                   : cache_ready ? "Aerial imagery unavailable" : "Onboard map cache unavailable"
     };
     if (bsp_display_lock(100)) {
         flight_ui_restore(ui, range_tenths_nm, photo, theme);
@@ -973,7 +979,7 @@ void app_main(void)
     commands = xQueueCreate(16, sizeof(command));
     display_wake = xSemaphoreCreateBinary();
     /* Match the pinned 7B BSP defaults except for the LVGL task stack.
-     * SD-backed JPEG decoding nests FatFS calls inside the draw task. */
+     * Flash-backed JPEG decoding nests FatFS calls inside the draw task. */
     bsp_display_cfg_t cfg = {
         .lvgl_port_cfg = ESP_LVGL_PORT_INIT_CONFIG(),
         .buffer_size = BSP_LCD_DRAW_BUFF_SIZE,
@@ -1003,10 +1009,13 @@ void app_main(void)
     bsp_display_unlock();
     if (!ui) return;
     bsp_display_backlight_on();
-    sd_ready = bsp_sdcard_mount() == ESP_OK;
-    if (sd_ready && mkdir(CACHE_DIR, 0777) != 0 && errno != EEXIST) sd_ready = false;
-    ESP_LOGI("flight", "UI ready, home=%s, SD=%s", core_boot_name(home.boot),
-             sd_ready ? "mounted" : "unavailable");
+    /* The partition contains only replaceable provider imagery, never settings. */
+    const esp_vfs_fat_mount_config_t cache_config = {
+        .format_if_mount_failed = true, .max_files = 6, .allocation_unit_size = 4096,
+    };
+    cache_ready = esp_vfs_fat_spiflash_mount_rw_wl(CACHE_DIR, "mapcache", &cache_config, &cache_wl) == ESP_OK;
+    ESP_LOGI("flight", "UI ready, home=%s, onboard map cache=%s", core_boot_name(home.boot),
+             cache_ready ? "mounted" : "unavailable");
     ESP_LOGI("flight", "Display settings: range=%.1f NM, mode=%s, theme=%u, ring=%u",
              range_tenths_nm / 10.0, photo ? "photo" : "radar", theme, ring_color);
     if (xTaskCreate(start_wifi, "flight_wifi", 6144, NULL, 4, NULL) != pdPASS)

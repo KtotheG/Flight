@@ -66,12 +66,6 @@ if [[ -n "${FLIGHT_EMU_ROM:-}" ]]; then
     : "${FLIGHT_EMU_EFUSE:?Set the matching eFuse fixture}"
     rom=(--rom "$FLIGHT_EMU_ROM" --efuse "$FLIGHT_EMU_EFUSE")
 fi
-sd=()
-sd_state=unavailable
-if [[ -n "${FLIGHT_EMU_SD:-}" ]]; then
-    sd=(--sd "$FLIGHT_EMU_SD")
-    sd_state=mounted
-fi
 : >"$logs"
 for ((boot = 1; boot <= boots; boot++)); do
     printf 'Boot %s/%s, fixture %s\n' "$boot" "$boots" "$state" | tee -a "$logs"
@@ -82,7 +76,7 @@ for ((boot = 1; boot <= boots; boot++)); do
     # Boot fixtures are noninteractive. Keep the watchdog and disconnect RX.
     started=$SECONDS
     timeout --verbose --kill-after=5s 25s "$ESP_EMU" --net user --batch-size 5000 --chip esp32p4 --firmware "$flash" --elf airspace_personal.elf \
-        "${rom[@]}" "${sd[@]}" --timeout 8s \
+        "${rom[@]}" --timeout 8s \
         --i2c-dev 1:0x5d,width=2,fill=0,reg=0x8140=0x39,reg=0x8141=0x31,reg=0x8142=0x31 \
         </dev/null >"$scratch/boot.log" 2>&1 || {
         status=$?
@@ -94,7 +88,7 @@ for ((boot = 1; boot <= boots; boot++)); do
     printf 'ESP-EMU wall time %ss\n' "$((SECONDS - started))" | tee -a "$logs"
     grep -F 'Display initialized' "$scratch/boot.log"
     grep -F 'TouchPad_ID:0x39,0x31,0x31' "$scratch/boot.log"
-    grep -F "UI ready, home=$expected, SD=$sd_state" "$scratch/boot.log"
+    grep -F "UI ready, home=$expected, onboard map cache=mounted" "$scratch/boot.log"
     if [[ -n "$display" ]]; then
         grep -F "Display settings: $display" "$scratch/boot.log"
     fi

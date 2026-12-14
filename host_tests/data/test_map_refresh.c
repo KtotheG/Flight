@@ -8,9 +8,9 @@
 #include <sys/types.h>
 #include <time.h>
 
-#define CACHE_DIR "/flight"
+#define CACHE_DIR "/mapcache"
 #define IMG_RETRY_INTERVAL 300
-static bool photo, sd_ready, cached;
+static bool photo, cache_ready, cached;
 static bool signaled, inject_wake;
 static bool *display_wake = &signaled;
 #define uxQueueMessagesWaiting(queue) 0
@@ -36,6 +36,12 @@ flight_cache_status flight_cache_inspect(const char *path, bool png)
     return FLIGHT_CACHE_FRAMED;
 }
 
+bool flight_cache_reserve(const char *dir, const char *a, const char *b)
+{
+    assert(!strcmp(dir, CACHE_DIR) && strstr(a, ".jpg") && strstr(b, ".png"));
+    return true;
+}
+
 static bool flight_https_image(const char *url, const char *path, bool png)
 {
     assert(strncmp(url, "https://", 8) == 0 && strstr(path, png ? ".png" : ".jpg"));
@@ -50,7 +56,7 @@ int main(void)
 {
     flight_map map;
     assert(flight_map_init(&map, 33448400, -112074000, 25));
-    sd_ready = true;
+    cache_ready = true;
     photo = false;
     for (int i = 1; i <= 600; ++i) refresh_map(&map, i, true);
     printf("Radar view: %u lookups, %u requests\n", lookups, requests);

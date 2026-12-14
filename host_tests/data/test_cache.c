@@ -39,5 +39,29 @@ int main(void)
     assert(flight_cache_inspect(path, true) == FLIGHT_CACHE_INVALID);
     assert(unlink(path) == 0);
     assert(flight_cache_inspect(path, true) == FLIGHT_CACHE_MISSING);
-    puts("Map cache framing and truncation checks passed");
+    char dir[] = "/tmp/flight-prune-XXXXXX";
+    assert(mkdtemp(dir));
+    const char *names[] = {"v4_1_2_10.jpg","v4_1_2_10.png","v4_1_2_25.jpg",
+                           "v4_1_2_50.jpg","v4_1_2_100.jpg","v4_1_2_250.jpg",
+                           "v4_1_2_300.jpg","untouched.txt"};
+    char item[160];
+    for (unsigned i = 0; i < sizeof names / sizeof *names; ++i) {
+        snprintf(item, sizeof item, "%s/%s", dir, names[i]);
+        save(item, jpeg, sizeof jpeg);
+        if (i < 7) assert(truncate(item, FLIGHT_IMAGE_LIMIT) == 0);
+    }
+    assert(flight_cache_reserve(dir, names[0], names[1]));
+    unsigned survivors = 0;
+    for (unsigned i = 0; i < sizeof names / sizeof *names; ++i) {
+        snprintf(item, sizeof item, "%s/%s", dir, names[i]);
+        bool present = access(item, F_OK) == 0;
+        if (i < 2 || i == 7) assert(present);
+        if (present) {
+            if (i < 7) ++survivors;
+            assert(unlink(item) == 0);
+        }
+    }
+    assert(survivors == 5);
+    assert(rmdir(dir) == 0);
+    puts("Map cache framing, truncation and bounded eviction checks passed");
 }
