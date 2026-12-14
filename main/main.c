@@ -710,7 +710,11 @@ static bool refresh_map(const flight_map *map, int64_t monotonic, bool can_downl
         }
         if (!exists && can_download && !requested && monotonic >= next_map[i] && !redraw_pending()) {
             requested = true;
-            exists = flight_https_image(url, path, png);
+            char keep_a[64], keep_b[64];
+            exists = flight_map_key(map, FLIGHT_AERIAL, keep_a, sizeof keep_a) &&
+                     flight_map_key(map, FLIGHT_NIGHT_LIGHTS, keep_b, sizeof keep_b) &&
+                     flight_cache_reserve(CACHE_DIR, keep_a, keep_b) &&
+                     flight_https_image(url, path, png);
             sizes[i] = -1;
             if (!exists) next_map[i] = monotonic + IMG_RETRY_INTERVAL;
         }
