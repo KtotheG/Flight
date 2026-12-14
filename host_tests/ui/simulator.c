@@ -229,6 +229,8 @@ static void test_marker_bearings(simulation *sim)
             exit(EXIT_FAILURE);
         flight_ui_restore(sim->ui, ranges[i], false, 0);
         track.true_heading_deg = 0;
+        track.ground_track_known = true;
+        track.ground_track_deg = 0;
         flight_ui_render(sim->ui, &sim->view);
         pump();
         int x = FLIGHT_UI_WIDTH / 2 + (int)(track.east * FLIGHT_UI_HEIGHT / 2);
@@ -261,9 +263,9 @@ static void test_marker_bearings(simulation *sim)
                     names[i], bottom - top + 1, widest);
             exit(EXIT_FAILURE);
         }
-        track.true_heading_deg = 90;
+        track.true_heading_deg = 0;
         track.ground_track_known = true;
-        track.ground_track_deg = 180;
+        track.ground_track_deg = 90;
         flight_ui_render(sim->ui, &sim->view);
         pump();
         read_aircraft(x, y, pixels);
@@ -293,6 +295,7 @@ static void test_marker_bearings(simulation *sim)
     expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", before + 1);
     click(950, 570);
     track.true_heading_known = false;
+    track.ground_track_deg = 180;
     flight_ui_restore(sim->ui, 250, false, 0);
     flight_ui_render(sim->ui, &sim->view);
     pump();
