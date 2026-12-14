@@ -27,10 +27,29 @@ static const cJSON *field(const cJSON *object, const char *key)
     return cJSON_GetObjectItemCaseSensitive(object, key);
 }
 
+/* cJSON exposes decoded strings as NUL-terminated C strings. An escaped
+   NUL would silently truncate an identifier, value or object key. Reject it
+   before decoding, while allowing a literal escaped backslash followed by
+   u0000. The JSON parser still validates string and escape syntax. */
+static bool contains_json_nul(const char *json, size_t length)
+{
+    bool in_string = false;
+    for (size_t i = 0; i < length; ++i) {
+        if (json[i] == '"') in_string = !in_string;
+        else if (in_string && json[i] == '\\' && i + 1 < length) {
+            ++i;
+            if (length - i >= 5 && memcmp(json + i, "u0000", 5) == 0)
+                return true;
+        }
+    }
+    return false;
+}
+
 static cJSON *parse_document(const char *json, size_t length)
 {
     const char *end = NULL;
-    if (!json || !length || length > MAX_RESPONSE_BYTES || memchr(json, 0, length))
+    if (!json || !length || length > MAX_RESPONSE_BYTES || memchr(json, 0, length) ||
+        contains_json_nul(json, length))
         return NULL;
     cJSON *document = cJSON_ParseWithLengthOpts(json, length, &end, false);
     if (document) {
