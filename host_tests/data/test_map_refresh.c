@@ -36,6 +36,12 @@ flight_cache_status flight_cache_inspect(const char *path, bool png)
     return FLIGHT_CACHE_FRAMED;
 }
 
+bool flight_cache_reserve(const char *dir, const char *a, const char *b)
+{
+    assert(!strcmp(dir, CACHE_DIR) && strstr(a, ".jpg") && strstr(b, ".png"));
+    return true;
+}
+
 static bool flight_https_image(const char *url, const char *path, bool png)
 {
     assert(strncmp(url, "https://", 8) == 0 && strstr(path, png ? ".png" : ".jpg"));
