@@ -30,7 +30,7 @@ trap 'rm -f "$out" "$out2" "$out3" "$out4"' EXIT
 
 # Compile the actual firmware refresh path with mock storage and transport.
 refresh_dir=$(mktemp -d)
-trap 'rm -f "$out" "$out2" "$out3" "$out4" "$refresh_dir/refresh_map.inc" "$refresh_dir/display_wake.inc" "$refresh_dir/awc.inc" "$refresh_dir/dispatch.inc" "$refresh_dir/render.inc" "$refresh_dir/pending.inc"; rmdir "$refresh_dir"' EXIT
+trap 'rm -f "$out" "$out2" "$out3" "$out4" "$refresh_dir/refresh_map.inc" "$refresh_dir/display_wake.inc" "$refresh_dir/awc.inc" "$refresh_dir/dispatch.inc" "$refresh_dir/render.inc" "$refresh_dir/pending.inc" "$refresh_dir/restore_stations.inc"; rmdir "$refresh_dir"' EXIT
 sed -n '/^static bool redraw_pending(/,/^}/p; /^static bool refresh_map(/,/^}/p' main/main.c > "$refresh_dir/refresh_map.inc"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
     -fno-sanitize-recover=all -Icomponents/flight_data/include -I"$refresh_dir" \
@@ -57,6 +57,13 @@ sed -n '/^        \/\* At most one foreground HTTPS/,/^    }$/ { /^    }$/!p; }'
     main/main.c > "$refresh_dir/dispatch.inc"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I"$refresh_dir" \
     host_tests/data/test_dispatch.c -o "$out4"
+"$out4"
+
+# Validate recovered station preferences with mock NVS.
+sed -n '/^static void restore_stations(/,/^}/p' main/main.c > "$refresh_dir/restore_stations.inc"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -Icomponents/flight_data/include -I"$refresh_dir" -I"$CJSON_DIR" \
+    components/flight_data/flight_data.c "$CJSON_DIR/cJSON.c" host_tests/data/test_restore_stations.c -lm -o "$out4"
 "$out4"
 
 # Exercise the optional aircraft timing diagnostic with a deterministic clock.
