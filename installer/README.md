@@ -26,8 +26,9 @@ A new partition layout can make existing applications inaccessible.
    supplied images. Select the board's COM port and press **Start**. Leave
    **Erase** unused. If connection fails, hold BOOT, briefly press RESET,
    release BOOT, and retry at 115200.
-5. After **FINISH**, press RESET. Insert a FAT32 microSD while the board is
-   powered off to enable photo mode. Use **Wi-Fi** to connect, then **Set home
+5. After **FINISH**, press RESET. Photo mode uses the dedicated 16 MiB onboard
+   flash cache; no microSD is required. First boot may format the replaceable
+   imagery cache. Use **Wi-Fi** to connect, then **Set home
    location** to enter decimal latitude and longitude and confirm. The device
    uses that saved location until you explicitly confirm a new one.
 6. For phone controls, connect to the same trusted Wi-Fi and tap **Phone**.
