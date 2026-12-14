@@ -15,4 +15,6 @@ typedef enum {
 
 /* Bounded framing check only. A decoder must still validate the image data. */
 flight_cache_status flight_cache_inspect(const char *path, bool png);
+/* Prune inactive cache entries to make room for one bounded download. */
+bool flight_cache_reserve(const char *dir, const char *keep_a, const char *keep_b);
 #endif
