@@ -101,6 +101,13 @@ struct flight_ui {
     /* Night lights are upsampled once (bicubic) into this buffer instead of being stretched every frame. */
     lv_draw_buf_t *lights_buf;
     char lights_path[96];
+    /* Night composite: darkened, blue-tinted sharp day photo plus the smoothed VIIRS glow, built at runtime. */
+    lv_draw_buf_t *night_buf;
+    const void *photo_src;
+    const void *night_lights;
+    char photo_key[128], lights_key[128];
+    lv_opa_t night_darkness, night_glow;
+    bool night_active;
 };
 
 static lv_obj_t *at(lv_obj_t *object, int x, int y, int w, int h)
@@ -437,6 +444,214 @@ static void update_lights(flight_ui *ui, const void *next)
             return;
     }
     update_source(ui->lights, next, true);
+}
+
+
+/* ---- Night composite ------------------------------------------------------------
+ * The night view used to lay a black overlay (up to ~93 %) over the sharp 10 m/px Sentinel-2 photo and add
+ * the ~500 m/px VIIRS lights, so terrain detail was crushed and only the blurry glow remained. Instead build
+ * a night picture at runtime from the assets already stored: the day photo, mildly sharpened and partly
+ * desaturated, darkened and tinted deep blue (roads, ridges and coast stay legible), with the smoothed
+ * VIIRS glow added as a warm light layer. Twilight blends the day photo toward that night picture.
+ * One 1024x600 XRGB8888 buffer (2.4 MB PSRAM) plus transient scratch, rebuilt only when the photo, lights
+ * or lighting change. If anything fails (decode, allocation) the previous overlay + additive lights
+ * rendering is kept. */
+#define NIGHT_FULL_DARKNESS 237 /* (1 - 0.07) * 255: core_solar keeps day >= 0.07 */
+#define NIGHT_GLOW_PERCENT 45
+
+static uint8_t clamp_u8(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+
+/* 5-tap box mean along one axis of packed RGB; clamps at the edges. */
+static void box_axis(const uint8_t *src, uint8_t *dst, int w, int h, bool horizontal)
+{
+    const int count = horizontal ? w : h, lines = horizontal ? h : w;
+    const int stride = horizontal ? 3 : w * 3, advance = horizontal ? w * 3 : 3;
+    for (int l = 0; l < lines; ++l) {
+        const uint8_t *sb = src + (size_t)l * advance;
+        uint8_t *db = dst + (size_t)l * advance;
+        for (int i = 0; i < count; ++i)
+            for (int c = 0; c < 3; ++c) {
+                int sum = 0;
+                for (int k = -2; k <= 2; ++k) sum += sb[clamp_index(i + k, count) * stride + c];
+                db[i * stride + c] = (uint8_t)((sum + 2) / 5);
+            }
+    }
+}
+
+/* Copy a decoded RGB888/ARGB8888/XRGB8888 rectangle into packed B,G,R at (x1,y1). */
+static bool copy_decoded_rect(const lv_draw_buf_t *d, const lv_area_t *area, uint8_t *rgb)
+{
+    if (!d || !d->data) return false;
+    int bpp = d->header.cf == LV_COLOR_FORMAT_RGB888 ? 3 :
+              (d->header.cf == LV_COLOR_FORMAT_ARGB8888 || d->header.cf == LV_COLOR_FORMAT_XRGB8888) ? 4 : 0;
+    if (!bpp) return false;
+    for (int y = area->y1; y <= area->y2; ++y) {
+        if (y < 0 || y >= FLIGHT_UI_HEIGHT) continue;
+        const uint8_t *row = d->data + (size_t)(y - area->y1) * d->header.stride;
+        for (int x = area->x1; x <= area->x2; ++x) {
+            if (x < 0 || x >= FLIGHT_UI_WIDTH) continue;
+            memcpy(rgb + ((size_t)y * FLIGHT_UI_WIDTH + x) * 3, row + (x - area->x1) * bpp, 3);
+        }
+    }
+    return true;
+}
+
+/* Decode a 1024x600 source into packed B,G,R. TJpgDec yields one MCU per lv_image_decoder_get_area call,
+ * PNG decoders return the whole image from open. */
+static bool decode_bgr(const void *src, uint8_t *rgb)
+{
+    lv_image_header_t header;
+    if (lv_image_decoder_get_info(src, &header) != LV_RESULT_OK ||
+        header.w != FLIGHT_UI_WIDTH || header.h != FLIGHT_UI_HEIGHT)
+        return false;
+    lv_image_decoder_dsc_t dsc;
+    lv_image_decoder_args_t args;
+    lv_memzero(&args, sizeof args);
+    args.no_cache = true;
+    if (lv_image_decoder_open(&dsc, src, &args) != LV_RESULT_OK) return false;
+    bool ok;
+    lv_area_t full = {0, 0, FLIGHT_UI_WIDTH - 1, FLIGHT_UI_HEIGHT - 1};
+    if (dsc.decoded && dsc.decoded->header.w == FLIGHT_UI_WIDTH && dsc.decoded->header.h == FLIGHT_UI_HEIGHT) {
+        ok = copy_decoded_rect(dsc.decoded, &full, rgb);
+    } else {
+        lv_area_t part = {LV_COORD_MIN, LV_COORD_MIN, LV_COORD_MIN, LV_COORD_MIN};
+        unsigned guard = 0;
+        ok = true;
+        while (lv_image_decoder_get_area(&dsc, &full, &part) == LV_RESULT_OK) {
+            if (!copy_decoded_rect(dsc.decoded, &part, rgb) || ++guard > 200000u) { ok = false; break; }
+        }
+        ok = ok && guard > 0;
+    }
+    lv_image_decoder_close(&dsc);
+    return ok;
+}
+
+static unsigned night_mix(lv_opa_t darkness)
+{
+    double d = darkness > NIGHT_FULL_DARKNESS ? NIGHT_FULL_DARKNESS : darkness;
+    return (unsigned)lround(sqrt(d / (double)NIGHT_FULL_DARKNESS) * 256.0);
+}
+
+static bool same_source(const void *a, const void *b)
+{
+    if (a == b) return true;
+    if (!a || !b) return false;
+    if (lv_image_src_get_type(a) == LV_IMAGE_SRC_FILE && lv_image_src_get_type(b) == LV_IMAGE_SRC_FILE)
+        return strcmp(a, b) == 0;
+    return false;
+}
+
+static void release_night(flight_ui *ui)
+{
+    if (ui->night_buf && lv_image_get_src(ui->photo) == (const void *)ui->night_buf)
+        lv_image_set_src(ui->photo, NULL);
+    if (ui->night_buf) lv_draw_buf_destroy(ui->night_buf);
+    ui->night_buf = NULL;
+    ui->night_active = false;
+    ui->photo_src = NULL;
+}
+
+static bool build_night(flight_ui *ui, const void *photo, const flight_ui_view *view)
+{
+    const size_t pixels = (size_t)FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT;
+    uint8_t *day = lv_malloc(pixels * 3);
+    uint8_t *tmp = day ? lv_malloc(pixels * 3) : NULL;
+    uint8_t *blur = tmp ? lv_malloc(pixels * 3) : NULL;
+    if (!blur) {
+        lv_free(day);
+        lv_free(tmp);
+        return false;
+    }
+    bool ok = decode_bgr(photo, day);
+    if (ok && !ui->night_buf) {
+        ui->night_buf = lv_draw_buf_create(FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT, LV_COLOR_FORMAT_XRGB8888, 0);
+        ok = ui->night_buf != NULL;
+    }
+    if (ok) {
+        /* Mild unsharp mask (5x5 box mean, amount 1.0) keeps roads and ridges crisp after darkening. */
+        box_axis(day, tmp, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT, true);
+        box_axis(tmp, blur, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT, false);
+        const unsigned t = night_mix(view->darkness);
+        const unsigned glow = (unsigned)view->lights_opacity * NIGHT_GLOW_PERCENT / 100;
+        const lv_draw_buf_t *lights = ui->lights_buf;
+        const int tint[3] = {320, 220, 184}; /* stored order B,G,R: B 1.25, G 0.86, R 0.72 (x256) */
+        const int lift[3] = {14, 5, 2};
+        for (int y = 0; y < FLIGHT_UI_HEIGHT; ++y) {
+            uint8_t *dst = (uint8_t *)ui->night_buf->data + (size_t)y * ui->night_buf->header.stride;
+            const uint8_t *lrow = lights ? (const uint8_t *)lights->data + (size_t)y * lights->header.stride : NULL;
+            for (int x = 0; x < FLIGHT_UI_WIDTH; ++x, dst += 4) {
+                const size_t i = ((size_t)y * FLIGHT_UI_WIDTH + x) * 3;
+                int sharp[3], luma = 0;
+                static const int lw[3] = {29, 150, 77}; /* B, G, R */
+                for (int c = 0; c < 3; ++c) {
+                    sharp[c] = clamp_u8(2 * day[i + c] - blur[i + c]);
+                    luma += lw[c] * sharp[c];
+                }
+                luma = (luma + 128) >> 8;
+                for (int c = 0; c < 3; ++c) {
+                    /* 55 % saturation, gain 0.40, night tint and lift. */
+                    int desat = luma + ((sharp[c] - luma) * 141 >> 8);
+                    int night = ((desat * 102 >> 8) * tint[c] >> 8) + lift[c];
+                    int base = (sharp[c] * (int)(256 - t) + night * (int)t + 128) >> 8;
+                    int lit = lrow ? lrow[x * 4 + c] * (int)glow / 255 : 0;
+                    dst[c] = clamp_u8(base + lit);
+                }
+                dst[3] = 255;
+            }
+        }
+    }
+    lv_free(day);
+    lv_free(tmp);
+    lv_free(blur);
+    return ok;
+}
+
+/* Returns true when the composite is on screen. */
+static bool update_night(flight_ui *ui, const flight_ui_view *view)
+{
+    const void *photo = view->photo;
+    const bool usable = photo && view->darkness > 0 && lv_image_get_src(ui->photo) &&
+                        (!view->lights || ui->lights_buf);
+    if (!usable) {
+        if (ui->night_active) {
+            /* Back to day (or lights lost): show the plain photo again. */
+            ui->night_active = false;
+            lv_image_set_src(ui->photo, NULL);
+            ui->photo_src = NULL;
+            update_source(ui->photo, photo, false);
+        }
+        return false;
+    }
+    if (ui->night_active && ui->night_buf && same_source(ui->photo_src, photo) &&
+        same_source(ui->night_lights, view->lights) && ui->night_darkness == view->darkness &&
+        ui->night_glow == view->lights_opacity)
+        return true;
+    if (!build_night(ui, photo, view)) {
+        if (ui->night_active) {
+            ui->night_active = false;
+            lv_image_set_src(ui->photo, NULL);
+            update_source(ui->photo, photo, false);
+        }
+        ui->photo_src = NULL;
+        return false;
+    }
+    lv_image_set_src(ui->photo, ui->night_buf);
+    lv_image_set_scale(ui->photo, LV_SCALE_NONE);
+    lv_obj_align(ui->photo, LV_ALIGN_CENTER, 0, 0);
+    ui->night_active = true;
+    if (lv_image_src_get_type(photo) == LV_IMAGE_SRC_FILE && strlen(photo) < sizeof ui->photo_key) {
+        snprintf(ui->photo_key, sizeof ui->photo_key, "%s", (const char *)photo);
+        ui->photo_src = ui->photo_key;
+    } else ui->photo_src = photo;
+    ui->night_lights = view->lights;
+    if (view->lights && lv_image_src_get_type(view->lights) == LV_IMAGE_SRC_FILE &&
+        strlen(view->lights) < sizeof ui->lights_key) {
+        snprintf(ui->lights_key, sizeof ui->lights_key, "%s", (const char *)view->lights);
+        ui->night_lights = ui->lights_key;
+    }
+    ui->night_darkness = view->darkness;
+    ui->night_glow = view->lights_opacity;
+    return true;
 }
 
 static bool apply_mode(flight_ui *ui)
@@ -1020,16 +1235,19 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     visible(ui->rain_status, ui->rain_level != 0);
     if (ui->rain_level)
         lv_label_set_text(ui->rain_status, view->rain_status ? view->rain_status : "Precipitation unavailable");
-    update_source(ui->photo, view->photo, false);
+    if (!(ui->night_active && same_source(ui->photo_src, view->photo)))
+        update_source(ui->photo, view->photo, false);
     const char *map_status = view->map_status ? view->map_status : "Photo unavailable";
     if (view->photo && !lv_image_get_src(ui->photo)) map_status = "Full-resolution photo unavailable";
     /* Never credit imagery that is not on screen. */
     else if (!lv_image_get_src(ui->photo) && strstr(map_status, "Sentinel")) map_status = "Aerial imagery unavailable";
     lv_label_set_text(ui->map_status, map_status);
     update_lights(ui, view->lights);
-    lv_obj_set_style_bg_opa(ui->darkness, view->darkness, 0);
+    bool night = update_night(ui, view);
+    lv_obj_set_style_bg_opa(ui->darkness, night ? LV_OPA_TRANSP : view->darkness, 0);
     lv_obj_set_style_image_opa(ui->lights, view->lights_opacity, 0);
     bool showing_photo = apply_mode(ui);
+    if (night) visible(ui->lights, false); /* the glow is already in the composite */
     const flight_ui_track *selected = NULL;
     const unsigned span = aircraft_span(ranges[ui->range_index]);
     const lv_color_t color = lv_obj_get_style_border_color(ui->rings[0], LV_PART_MAIN);
@@ -1154,5 +1372,6 @@ void flight_ui_destroy(flight_ui *ui)
     if (ui->sweep_timer) lv_timer_delete(ui->sweep_timer);
     lv_obj_delete(ui->root);
     if (ui->lights_buf) lv_draw_buf_destroy(ui->lights_buf);
+    release_night(ui);
     lv_free(ui);
 }

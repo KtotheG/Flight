@@ -650,6 +650,59 @@ static void test(simulation *sim)
             exit(EXIT_FAILURE);
         }
     }
+    /* Night composite keeps the day photo's edge detail: a hard vertical edge in the day image must
+       still be a strong step on the night screen. The old black-overlay night dimmed it to ~16 %. */
+    {
+        static uint8_t edge_photo[FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT * 3];
+        for (int y = 0; y < FLIGHT_UI_HEIGHT; ++y)
+            for (int x = 0; x < FLIGHT_UI_WIDTH; ++x) {
+                uint8_t v = x < 800 ? 50 : 210; /* stored B,G,R */
+                uint8_t *p = edge_photo + ((size_t)y * FLIGHT_UI_WIDTH + x) * 3;
+                p[0] = p[1] = p[2] = v;
+            }
+        const lv_image_dsc_t edge_dsc = {
+            .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB888,
+                       .w = FLIGHT_UI_WIDTH, .h = FLIGHT_UI_HEIGHT, .stride = FLIGHT_UI_WIDTH * 3},
+            .data = edge_photo, .data_size = sizeof edge_photo
+        };
+        flight_ui_restore(sim->ui, 250, true, 1);
+        sim->view.photo = &edge_dsc;
+        sim->view.lights = NULL;
+        sim->view.darkness = 237;
+        sim->view.lights_opacity = 235;
+        flight_ui_render(sim->ui, &sim->view);
+        pump();
+        /* Row 40 is above the range rings and labels. */
+        uint32_t line[64];
+        SDL_Rect area = {800 - 32, 40, 64, 1};
+        SDL_Renderer *renderer = SDL_GetRenderer(sim_window());
+        if (SDL_RenderReadPixels(renderer, &area, SDL_PIXELFORMAT_ARGB8888, line, sizeof line)) {
+            fputs("Could not read night composite pixels\n", stderr);
+            exit(EXIT_FAILURE);
+        }
+        int left = 0, right = 0;
+        for (int i = 8; i < 28; ++i) left += (int)((line[i] >> 16) & 255) + (int)((line[i] >> 8) & 255) + (int)(line[i] & 255);
+        for (int i = 36; i < 56; ++i) right += (int)((line[i] >> 16) & 255) + (int)((line[i] >> 8) & 255) + (int)(line[i] & 255);
+        const int step = (right - left) / 20 / 3;
+        /* Night must also read as night: the dark side stays dim and blue-shifted. */
+        const int dark_r = (int)((line[16] >> 16) & 255), dark_b = (int)(line[16] & 255);
+        if (step < 45 || dark_b <= dark_r || left / 60 > 90) {
+            fprintf(stderr, "Night composite lost day edge detail or night look: step %d, dark R %d B %d, left %d\n",
+                    step, dark_r, dark_b, left / 60);
+            exit(EXIT_FAILURE);
+        }
+        printf("Night composite edge step %d (day edge 160), dark side R %d B %d\n", step, dark_r, dark_b);
+        /* Returning to day shows the plain photo again. */
+        sim->view.darkness = 0;
+        sim->view.lights_opacity = 0;
+        flight_ui_render(sim->ui, &sim->view);
+        pump();
+        if (SDL_RenderReadPixels(renderer, &area, SDL_PIXELFORMAT_ARGB8888, line, sizeof line) ||
+            ((line[16] >> 16) & 255) < 45 || ((line[16] >> 16) & 255) > 55) {
+            fputs("Day photo was not restored after night\n", stderr);
+            exit(EXIT_FAILURE);
+        }
+    }
     sim->view = saved_view;
     flight_ui_render(sim->ui, &sim->view);
 
