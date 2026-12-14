@@ -1,5 +1,6 @@
 #include "flight_ui.h"
 #include "aircraft_mask.h"
+#include "src/draw/lv_image_decoder_private.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -97,6 +98,9 @@ struct flight_ui {
     bool photo_mode;
     /* Photo mode with no usable imagery: draw a scale-true vector basemap instead of a blank panel. */
     bool basemap;
+    /* Night lights are upsampled once (bicubic) into this buffer instead of being stretched every frame. */
+    lv_draw_buf_t *lights_buf;
+    char lights_path[96];
 };
 
 static lv_obj_t *at(lv_obj_t *object, int x, int y, int w, int h)
@@ -287,6 +291,152 @@ static void basemap_draw(lv_event_t *event)
         text.text = label_text;
         lv_draw_label(layer, &text, &at_area);
     }
+}
+
+/* ---- Smooth night lights --------------------------------------------------------
+ * The VIIRS layer is about 0.5 km per pixel and GIBS serves it already resampled, so a 256x150 asset
+ * covers the 1024x600 view at 4x and shows hard 2x2..4x4 pixel blocks when stretched. Fetching more
+ * pixels cannot add detail, so soften it instead: one [1 2 1] blur pass per axis (twice), then a
+ * cubic B-spline upsample, once per asset into an ARGB8888 buffer (no per-frame transform). */
+static int16_t spline_weight[256][4];
+
+static void spline_weights_init(void)
+{
+    static bool ready;
+    if (ready) return;
+    for (int f = 0; f < 256; ++f) {
+        float t = f / 256.0f, t2 = t * t, t3 = t2 * t, u = 1.0f - t;
+        float w[4] = {u * u * u / 6, (3 * t3 - 6 * t2 + 4) / 6, (-3 * t3 + 3 * t2 + 3 * t + 1) / 6, t3 / 6};
+        int sum = 0;
+        for (int i = 0; i < 4; ++i) {
+            spline_weight[f][i] = (int16_t)lroundf(w[i] * 256.0f);
+            sum += spline_weight[f][i];
+        }
+        spline_weight[f][1] += (int16_t)(256 - sum);
+    }
+    ready = true;
+}
+
+static int clamp_index(int value, int limit)
+{
+    return value < 0 ? 0 : value >= limit ? limit - 1 : value;
+}
+
+/* [1 2 1] / 4 along one axis of a packed RGB image; line is scratch of at least max(w, h) * 3 bytes. */
+static void blur_axis(uint8_t *rgb, int w, int h, bool horizontal, uint8_t *line)
+{
+    const int count = horizontal ? w : h, lines = horizontal ? h : w;
+    const int stride = horizontal ? 3 : w * 3, advance = horizontal ? w * 3 : 3;
+    for (int l = 0; l < lines; ++l) {
+        uint8_t *base = rgb + (size_t)l * advance;
+        for (int i = 0; i < count; ++i)
+            for (int c = 0; c < 3; ++c) {
+                int a = base[clamp_index(i - 1, count) * stride + c], b = base[i * stride + c];
+                int d = base[clamp_index(i + 1, count) * stride + c];
+                line[i * 3 + c] = (uint8_t)((a + 2 * b + d + 2) >> 2);
+            }
+        for (int i = 0; i < count; ++i)
+            for (int c = 0; c < 3; ++c) base[i * stride + c] = line[i * 3 + c];
+    }
+}
+
+static bool smooth_lights(flight_ui *ui, const char *path)
+{
+    lv_image_header_t header;
+    if (lv_image_decoder_get_info(path, &header) != LV_RESULT_OK || header.w < 2 || header.h < 2 ||
+        FLIGHT_UI_WIDTH % header.w || FLIGHT_UI_HEIGHT % header.h ||
+        FLIGHT_UI_WIDTH / header.w != FLIGHT_UI_HEIGHT / header.h ||
+        FLIGHT_UI_WIDTH == (int)header.w)
+        return false;
+    lv_image_decoder_dsc_t dsc;
+    lv_image_decoder_args_t args;
+    lv_memzero(&args, sizeof args);
+    args.no_cache = true;
+    if (lv_image_decoder_open(&dsc, path, &args) != LV_RESULT_OK) return false;
+    const lv_draw_buf_t *source = dsc.decoded;
+    const int w = (int)header.w, h = (int)header.h, factor = FLIGHT_UI_WIDTH / w;
+    bool ok = source && source->data && source->header.w == header.w && source->header.h == header.h &&
+              (source->header.cf == LV_COLOR_FORMAT_ARGB8888 || source->header.cf == LV_COLOR_FORMAT_XRGB8888);
+    uint8_t *rgb = ok ? lv_malloc((size_t)w * h * 3) : NULL;
+    uint8_t *line = rgb ? lv_malloc((size_t)(w > h ? w : h) * 3) : NULL;
+    lv_draw_buf_t *out = line ? lv_draw_buf_create(FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT, LV_COLOR_FORMAT_ARGB8888, 0) : NULL;
+    if (!out) {
+        lv_free(rgb);
+        lv_free(line);
+        lv_image_decoder_close(&dsc);
+        return false;
+    }
+    for (int y = 0; y < h; ++y) {
+        const uint8_t *row = source->data + (size_t)y * source->header.stride;
+        for (int x = 0; x < w; ++x)
+            for (int c = 0; c < 3; ++c) rgb[((size_t)y * w + x) * 3 + c] = row[x * 4 + c];
+    }
+    lv_image_decoder_close(&dsc);
+    for (int pass = 0; pass < 2; ++pass) {
+        blur_axis(rgb, w, h, true, line);
+        blur_axis(rgb, w, h, false, line);
+    }
+    spline_weights_init();
+    for (int y = 0; y < FLIGHT_UI_HEIGHT; ++y) {
+        int py = ((2 * y + 1) * 256) / (2 * factor) - 128;
+        const int16_t *wy = spline_weight[py & 255];
+        const uint8_t *rows[4];
+        for (int j = 0; j < 4; ++j) rows[j] = rgb + (size_t)clamp_index((py >> 8) - 1 + j, h) * w * 3;
+        uint8_t *dst = (uint8_t *)out->data + (size_t)y * out->header.stride;
+        for (int x = 0; x < FLIGHT_UI_WIDTH; ++x, dst += 4) {
+            int px = ((2 * x + 1) * 256) / (2 * factor) - 128;
+            const int16_t *wx = spline_weight[px & 255];
+            int column[4];
+            for (int i = 0; i < 4; ++i) column[i] = clamp_index((px >> 8) - 1 + i, w) * 3;
+            for (int c = 0; c < 3; ++c) {
+                int accum = 0;
+                for (int j = 0; j < 4; ++j) {
+                    const uint8_t *r = rows[j];
+                    accum += wy[j] * (wx[0] * r[column[0] + c] + wx[1] * r[column[1] + c] +
+                                      wx[2] * r[column[2] + c] + wx[3] * r[column[3] + c]);
+                }
+                dst[c] = (uint8_t)((accum + 32768) >> 16);
+            }
+            dst[3] = 255;
+        }
+    }
+    lv_free(rgb);
+    lv_free(line);
+    lv_image_set_src(ui->lights, NULL);
+    ui->lights_buf = out;
+    lv_image_set_src(ui->lights, out);
+    lv_image_set_scale(ui->lights, LV_SCALE_NONE);
+    lv_obj_align(ui->lights, LV_ALIGN_CENTER, 0, 0);
+    snprintf(ui->lights_path, sizeof ui->lights_path, "%s", path);
+    return true;
+}
+
+static void release_lights(flight_ui *ui)
+{
+    if (!ui->lights_buf) return;
+    lv_image_set_src(ui->lights, NULL);
+    lv_draw_buf_destroy(ui->lights_buf);
+    ui->lights_buf = NULL;
+    ui->lights_path[0] = 0;
+}
+
+static void update_source(lv_obj_t *image, const void *next, bool scale_to_map);
+
+static void update_lights(flight_ui *ui, const void *next)
+{
+    const bool file = next && lv_image_src_get_type(next) == LV_IMAGE_SRC_FILE;
+    if (ui->lights_buf) {
+        if (file && !strcmp(ui->lights_path, next)) return;
+        release_lights(ui);
+    }
+    if (file && strlen(next) < sizeof ui->lights_path) {
+        const void *current = lv_image_get_src(ui->lights);
+        /* A previous attempt fell back to the transformed path for this file; do not decode it every frame. */
+        if (!(current && lv_image_src_get_type(current) == LV_IMAGE_SRC_FILE && !strcmp(current, next)) &&
+            smooth_lights(ui, next))
+            return;
+    }
+    update_source(ui->lights, next, true);
 }
 
 static bool apply_mode(flight_ui *ui)
@@ -876,7 +1026,7 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     /* Never credit imagery that is not on screen. */
     else if (!lv_image_get_src(ui->photo) && strstr(map_status, "Sentinel")) map_status = "Aerial imagery unavailable";
     lv_label_set_text(ui->map_status, map_status);
-    update_source(ui->lights, view->lights, true);
+    update_lights(ui, view->lights);
     lv_obj_set_style_bg_opa(ui->darkness, view->darkness, 0);
     lv_obj_set_style_image_opa(ui->lights, view->lights_opacity, 0);
     bool showing_photo = apply_mode(ui);
@@ -1003,5 +1153,6 @@ void flight_ui_destroy(flight_ui *ui)
     if (!ui) return;
     if (ui->sweep_timer) lv_timer_delete(ui->sweep_timer);
     lv_obj_delete(ui->root);
+    if (ui->lights_buf) lv_draw_buf_destroy(ui->lights_buf);
     lv_free(ui);
 }
