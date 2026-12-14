@@ -1,6 +1,6 @@
 # HANDOFF for ChatGPT / Codex: Flight Core (Grok) work in progress
 
-Last updated: 2026-12-14 15:40 America/Phoenix (MST) by Grok / Flight Core.
+Last updated: 2026-12-14 16:05 America/Phoenix (MST) by Grok / Flight Core.
 Update this file at every milestone. If it disagrees with the git history, trust git and fix this file.
 
 ## 1. Goal
@@ -48,7 +48,7 @@ Skip any aircraft photo database.
 ## 4. Current state (update me)
 | Item | Branch / PR | Head | Status |
 |---|---|---|---|
-| Feature 1 restyle + feature 4 visual alerts | grok/ui-restyle, PR #69 -> codex/integration | see PR head | DONE on host, awaiting independent review + MSI B-RS size numbers. Details: reviews/grok/2026-12-14-ui-restyle.md |
+| Feature 1 restyle + feature 4 visual alerts | grok/ui-restyle, PR #69 -> codex/integration | see PR head | DONE on host. CI green except live-provider production-network flake. MSI B-RS PASS (app 1.50 MB of 8 MiB factory, 82.1% headroom; DIRAM 26%/23%). Awaiting independent review. Details: reviews/grok/2026-12-14-ui-restyle.md |
 | Feature 2 altitude filter (+NVS) | - | - | NOT STARTED (range presets already exist) |
 | Feature 3 find/follow + trail | - | - | NOT STARTED |
 | Feature 5 SoftAP captive portal setup | - | - | NOT STARTED (main/phone.c is a LAN control page, not provisioning) |
@@ -105,6 +105,7 @@ emergency banner, setup portal page.
 - Staged order = file like batch-b/grok-b-ff.yml.staged; dispatch = copy it to .github/workflows/<name>.yml and push.
   Each workflow has a paths-filter run-once guard so it runs once on push. Same self-hosted runner labels as grok-batch-a.yml (runner MSI-Flight, Linux/WSL2).
 - Batch A run 49326601720: COMPLETED 2026-12-14. A7, A6, A1, A2+A3, A5 success; A4 (network fault matrix + stability boot) FAILED: triage needed (B1).
+- B-FF dispatched 2026-12-14 (run 49402893779, success). B-RS (PR 69 validation) runs 49402906593 (IDF fail, fixed) and 49404302342 (all PASS).
 - Batch B: B-FF first (install free ffmpeg, test NVENC, redo demo videos; batch-b/bff.sh), then B0a-B6 as listed in QUEUE.md.
   Video jobs source batch-b/ffmpeg-env.sh and use $FLIGHT_VENC.
 - Routine flight-msi-queue-feeder (muted, expires Dec 17) collects results.

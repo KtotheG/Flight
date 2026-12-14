@@ -28,8 +28,15 @@ Evidence label: **host** (LVGL 9.3 SDL simulator on the box and GitHub CI). Noth
 ## Screenshots (host simulator, 1024x600, radar mode, synthetic traffic)
 reviews/grok/restyle/a-full-map.png, b-plane-selected.png, c-legend.png, d-emergency-banner.png
 
+## MSI results (host build/size, B-RS run https://github.com/KtotheG/Flight-Runner/actions/runs/49404302342, code head c82c4e84)
+- Host core/data/phone PASS. Simulator ctest x5 PASS, ASAN+UBSAN ctest PASS, screenshots PASS.
+- IDF 5.4.5 early: app 1,503,712 B of the 8 MiB factory partition, headroom 6,884,896 B (82.1%). DIRAM 151,003 / 576,464 B used (26.2%).
+- IDF 5.4.5 rev3: app 1,502,992 B, headroom 6,885,616 B (82.1%). DIRAM 151,645 / 655,360 B used (23.1%).
+- PSRAM is runtime heap only. This PR adds no PSRAM buffers. The static .bss added is about 2.5 KB (alert memory plus inputs). The runtime PSRAM stress test is MSI order B3 (queued).
+- First B-RS run (29af2bb4) found an IDF -Wformat-truncation error in main.c, fixed in c82c4e84.
+
 ## Blocked / pending
-- Flash and PSRAM headroom: the MSI order B-RS (Flight-Runner, workflow grok-b-rs.yml) builds early+rev3 and records `idf.py size` plus factory-partition headroom. Results are not in yet. The new static RAM is small: alert state about 1 KB, plus 10 inputs x 64 tracks of pointers.
+- GitHub CI production-network: this needs live providers. It failed with a live provider fetch (AWC 502 on the first run, adsb.fi status 0 on the second), not a code assertion. It passed on codex/integration 660edc56.
 - (e) The setup-portal screenshot belongs to feature 5 (not started).
 
 ## Next
