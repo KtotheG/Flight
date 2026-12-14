@@ -644,6 +644,19 @@ static void test(simulation *sim)
             exit(EXIT_FAILURE);
         }
     }
+    /* D16: "Use custom" applies the HSV picker (defaults to white) and clears presets. */
+    click(362, 545);
+    expect(sim, FLIGHT_UI_RING_RGB, 0xffffff, "", events_before + FLIGHT_RING_COLOR_COUNT + 1);
+    flight_ui_set_ring_rgb(sim->ui, 0x3366cc);
+    if (!lv_color_eq(lv_obj_get_style_border_color(outer_ring, 0), lv_color_hex(0x3366cc))) {
+        fputs("Custom ring color did not update the map\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    flight_ui_set_ring_color(sim->ui, FLIGHT_RING_AMBER);
+    if (!lv_color_eq(lv_obj_get_style_border_color(outer_ring, 0), lv_color_hex(colors[FLIGHT_RING_AMBER]))) {
+        fputs("Preset after custom color did not restore the map\n", stderr);
+        exit(EXIT_FAILURE);
+    }
     const char *settings_capture = getenv("FLIGHT_SIM_RING_SETTINGS");
     if (settings_capture) capture(settings_capture);
     click(671, 345);

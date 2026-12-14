@@ -234,6 +234,14 @@ int main(void)
     const char *const invalid[] = {"c=4", "c=-1", "c=00", "c=3&t=0", "c=a", "t=2", "t=01", "t=1&r=50"};
     for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i)
         assert(post(invalid[i], strlen(invalid[i])) == ESP_OK && status == 400 && calls == 20);
+    /* D16 custom colour from the phone's native colour input (URL-encoded #). */
+    assert(strstr(response, "type=color name=x"));
+    assert(post("x=%23336699", 11) == ESP_OK && status == 303 && calls == 21);
+    assert(action == FLIGHT_UI_RING_RGB && value == 0x336699 && !station[0]);
+    assert(post("x=00FF80", 8) == ESP_OK && status == 303 && calls == 22 && value == 0x00ff80);
+    const char *const bad_rgb[] = {"x=%2336699", "x=%23zz0000", "x=1234567", "x=%24123456", "x=", "x=#12"};
+    for (size_t i = 0; i < sizeof bad_rgb / sizeof *bad_rgb; ++i)
+        assert(post(bad_rgb[i], strlen(bad_rgb[i])) == ESP_OK && status == 400 && calls == 22);
 
     flight_phone_stop();
     address = 0x0301a8c0;

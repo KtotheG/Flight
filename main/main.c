@@ -14,6 +14,7 @@
 #include "flight_map.h"
 #include "flight_cache.h"
 #include "flight_ui.h"
+#include "flight_color.h"
 #include "rain_layer.h"
 #include "cJSON.h"
 #include "esp_heap_caps.h"
@@ -67,6 +68,8 @@ static bool settings_open;
 static unsigned range_tenths_nm = 250;
 static unsigned theme;
 static unsigned ring_color = FLIGHT_RING_WHITE;
+/* D16: FLIGHT_COLOR_CUSTOM_FLAG | 0xRRGGBB while a custom accent is active, else 0. */
+static uint32_t ring_rgb;
 static bool photo;
 static bool sd_ready;
 static atomic_bool wifi_ready;
@@ -284,6 +287,7 @@ static void save_settings(void)
         nvs_set_u16(settings, "range_t10", range_tenths_nm) != ESP_OK ||
         nvs_set_u8(settings, "theme", theme) != ESP_OK ||
         nvs_set_u8(settings, "ring_color", ring_color) != ESP_OK ||
+        nvs_set_u32(settings, "ring_rgb", ring_rgb) != ESP_OK ||
         nvs_set_u8(settings, "photo", photo) != ESP_OK ||
         nvs_set_str(settings, "station", station) != ESP_OK ||
         nvs_set_blob(settings, "favorites", favorites, sizeof favorites) != ESP_OK ||
@@ -311,6 +315,13 @@ static void handle_command(const command *cmd)
     case FLIGHT_UI_RING_COLOR:
         if (cmd->value < FLIGHT_RING_COLOR_COUNT) {
             ring_color = cmd->value;
+            ring_rgb = 0;
+            save_settings();
+        }
+        break;
+    case FLIGHT_UI_RING_RGB:
+        if (cmd->value <= FLIGHT_COLOR_RGB_MASK) {
+            ring_rgb = FLIGHT_COLOR_CUSTOM_FLAG | cmd->value;
             save_settings();
         }
         break;
@@ -837,7 +848,8 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     };
     if (bsp_display_lock(100)) {
         flight_ui_restore(ui, range_tenths_nm, photo, theme);
-        flight_ui_set_ring_color(ui, ring_color);
+        if (ring_rgb & FLIGHT_COLOR_CUSTOM_FLAG) flight_ui_set_ring_rgb(ui, ring_rgb & FLIGHT_COLOR_RGB_MASK);
+        else flight_ui_set_ring_color(ui, ring_color);
         rain_layer_update(&view, flight_ui_rain_enabled(ui), map, generation, now,
                           online && now >= CORE_SOLAR_MIN_SYNCED_UTC);
         if (!flight_ui_render(ui, &view)) selected[0] = 0;
@@ -915,6 +927,12 @@ void app_main(void)
             nvs_get_u8(settings, "theme", &saved_theme);
             nvs_get_u8(settings, "photo", &saved_photo);
             nvs_get_u8(settings, "ring_color", &saved_ring_color);
+            uint32_t saved_ring_rgb = 0;
+            /* Absent on pre-D16 records; any unknown bit falls back to the preset. */
+            if (nvs_get_u32(settings, "ring_rgb", &saved_ring_rgb) == ESP_OK &&
+                (saved_ring_rgb & FLIGHT_COLOR_CUSTOM_FLAG) &&
+                !(saved_ring_rgb & ~(FLIGHT_COLOR_CUSTOM_FLAG | FLIGHT_COLOR_RGB_MASK)))
+                ring_rgb = saved_ring_rgb;
             restore_stations();
             if (range_status == ESP_ERR_NVS_NOT_FOUND) {
                 /* Legacy key is never overwritten: interrupted upgrades cannot mix units. */

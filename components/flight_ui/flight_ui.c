@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "flight_color.h"
 
 enum {
     SWEEP_REVOLUTION_MS = 6000,
@@ -88,6 +89,8 @@ struct flight_ui {
     lv_obj_t *confirm;
     lv_obj_t *settings;
     lv_obj_t *ring_options[FLIGHT_RING_COLOR_COUNT];
+    lv_obj_t *hue, *sat, *val, *preview;
+    int32_t custom_rgb; /* -1 while a preset is active */
     track_marker track[FLIGHT_UI_TRACKS];
     unsigned range_index;
     unsigned theme;
@@ -279,6 +282,38 @@ static void ring_color_clicked(lv_event_t *event)
             return;
         }
     }
+}
+
+static uint32_t picker_rgb(const flight_ui *ui)
+{
+    return flight_color_hsv_to_rgb((unsigned)lv_slider_get_value(ui->hue),
+                                   (unsigned)lv_slider_get_value(ui->sat),
+                                   (unsigned)lv_slider_get_value(ui->val));
+}
+
+static void picker_changed(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    lv_obj_set_style_bg_color(ui->preview, lv_color_hex(picker_rgb(ui)), 0);
+}
+
+static void picker_apply(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    const uint32_t rgb = picker_rgb(ui);
+    flight_ui_set_ring_rgb(ui, rgb);
+    emit(ui, FLIGHT_UI_RING_RGB, rgb, NULL);
+}
+
+static lv_obj_t *picker_slider(flight_ui *ui, lv_obj_t *card, int y, const char *name,
+                               int32_t max, int32_t value)
+{
+    label(card, 20, y + 2, 40, name);
+    lv_obj_t *slider = at(lv_slider_create(card), 64, y + 6, 290, 16);
+    lv_slider_set_range(slider, 0, max);
+    lv_slider_set_value(slider, value, LV_ANIM_OFF);
+    lv_obj_add_event_cb(slider, picker_changed, LV_EVENT_VALUE_CHANGED, ui);
+    return slider;
 }
 
 static void wifi_clicked(lv_event_t *event)
@@ -616,7 +651,8 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     visible(ui->confirm, false);
     ui->settings = panel(ui->root, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
     lv_obj_set_style_bg_opa(ui->settings, LV_OPA_TRANSP, 0);
-    lv_obj_t *settings_card = panel(ui->settings, 272, 216, 480, 160);
+    /* Presets and Close keep their original positions; the picker extends below. */
+    lv_obj_t *settings_card = panel(ui->settings, 272, 216, 480, 364);
     lv_obj_set_style_border_width(settings_card, 2, 0);
     label(settings_card, 20, 20, 220, "Radar and aircraft color");
     for (unsigned color = 0; color < FLIGHT_RING_COLOR_COUNT; ++color) {
@@ -633,6 +669,16 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
         lv_obj_set_style_border_width(option, 3, LV_STATE_CHECKED);
     }
     button(settings_card, 350, 108, 98, "Close", settings_clicked, ui);
+    label(settings_card, 20, 164, 300, "Custom color");
+    ui->hue = picker_slider(ui, settings_card, 196, "Hue", 359, 0);
+    ui->sat = picker_slider(ui, settings_card, 234, "Sat", 100, 0);
+    ui->val = picker_slider(ui, settings_card, 272, "Bri", 100, 100);
+    ui->preview = panel(settings_card, 376, 164, 84, 128);
+    lv_obj_set_style_border_width(ui->preview, 2, 0);
+    lv_obj_set_style_bg_opa(ui->preview, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(ui->preview, lv_color_white(), 0);
+    button(settings_card, 20, 308, 140, "Use custom", picker_apply, ui);
+    ui->custom_rgb = -1;
     flight_ui_set_ring_color(ui, FLIGHT_RING_WHITE);
     show_controls(ui, false);
     apply_mode(ui);
@@ -823,11 +869,8 @@ void flight_ui_restore(flight_ui *ui, unsigned range_tenths_nm, bool photo_mode,
     apply_mode(ui);
 }
 
-void flight_ui_set_ring_color(flight_ui *ui, unsigned color)
+static void apply_accent(flight_ui *ui, lv_color_t accent)
 {
-    if (color >= FLIGHT_RING_COLOR_COUNT) color = FLIGHT_RING_WHITE;
-    if (lv_obj_has_state(ui->ring_options[color], LV_STATE_CHECKED)) return;
-    lv_color_t accent = lv_color_hex(ring_colors[color].rgb);
     lv_obj_set_style_text_color(ui->detail_title, accent, 0);
     for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
         track_marker *marker = &ui->track[i];
@@ -837,11 +880,35 @@ void flight_ui_set_ring_color(flight_ui *ui, unsigned color)
         }
     }
     for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i)
-        lv_obj_set_style_border_color(ui->rings[i], lv_color_hex(ring_colors[color].rgb), 0);
+        lv_obj_set_style_border_color(ui->rings[i], accent, 0);
+}
+
+void flight_ui_set_ring_color(flight_ui *ui, unsigned color)
+{
+    if (color >= FLIGHT_RING_COLOR_COUNT) color = FLIGHT_RING_WHITE;
+    if (ui->custom_rgb < 0 && lv_obj_has_state(ui->ring_options[color], LV_STATE_CHECKED)) return;
+    ui->custom_rgb = -1;
+    apply_accent(ui, lv_color_hex(ring_colors[color].rgb));
     for (unsigned i = 0; i < FLIGHT_RING_COLOR_COUNT; ++i) {
         if (i == color) lv_obj_add_state(ui->ring_options[i], LV_STATE_CHECKED);
         else lv_obj_remove_state(ui->ring_options[i], LV_STATE_CHECKED);
     }
+}
+
+void flight_ui_set_ring_rgb(flight_ui *ui, uint32_t rgb)
+{
+    rgb &= FLIGHT_COLOR_RGB_MASK;
+    if (ui->custom_rgb == (int32_t)rgb) return;
+    ui->custom_rgb = (int32_t)rgb;
+    apply_accent(ui, lv_color_hex(rgb));
+    for (unsigned i = 0; i < FLIGHT_RING_COLOR_COUNT; ++i)
+        lv_obj_remove_state(ui->ring_options[i], LV_STATE_CHECKED);
+    unsigned h, s, v;
+    flight_color_rgb_to_hsv(rgb, &h, &s, &v);
+    lv_slider_set_value(ui->hue, (int32_t)h, LV_ANIM_OFF);
+    lv_slider_set_value(ui->sat, (int32_t)s, LV_ANIM_OFF);
+    lv_slider_set_value(ui->val, (int32_t)v, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(ui->preview, lv_color_hex(rgb), 0);
 }
 
 void flight_ui_destroy(flight_ui *ui)
