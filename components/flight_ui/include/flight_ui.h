@@ -18,7 +18,10 @@ typedef enum {
     /* D16: value carries a custom 0xRRGGBB accent. Appended; existing values unchanged. */
     FLIGHT_UI_RING_RGB,
     /* Restyle (2026-12-14). Appended. value: bit0 new-aircraft notices, bit1 emergency banner. */
-    FLIGHT_UI_ALERTS
+    FLIGHT_UI_ALERTS,
+    /* Appended 2026-12-14. ALT_FILTER value: FLIGHT_ALT_* (flight_symbol.h).
+       FIND text: callsign, flight number or ICAO hex typed by the user. */
+    FLIGHT_UI_ALT_FILTER, FLIGHT_UI_FIND
 } flight_ui_action;
 
 typedef struct {
@@ -62,7 +65,14 @@ typedef struct {
     const char *clock;    /* bottom bar, local time */
     const char *alert;    /* banner text from flight_alert_scan() */
     bool alert_emergency; /* red banner */
+    /* Appended 2026-12-14 (find/follow). trail: trail_points (east, north) pairs in
+       units of the selected radius, oldest first; copied (max FLIGHT_UI_TRAIL_POINTS). */
+    const char *follow;   /* e.g. "FOLLOWING SWA1423", NULL hides the chip */
+    const float *trail;
+    size_t trail_points;
 } flight_ui_view;
+
+#define FLIGHT_UI_TRAIL_POINTS 128
 
 typedef enum {
     FLIGHT_RING_WHITE, FLIGHT_RING_CYAN, FLIGHT_RING_GREEN, FLIGHT_RING_AMBER,
@@ -90,6 +100,8 @@ void flight_ui_set_ring_rgb(flight_ui *ui, uint32_t rgb);
 bool flight_ui_rain_enabled(const flight_ui *ui);
 /* FLIGHT_ALERTS_* bits (flight_symbol.h). Default both on. */
 void flight_ui_set_alerts(flight_ui *ui, unsigned alerts);
+/* FLIGHT_ALT_* index; shown in the legend and the bottom bar. */
+void flight_ui_set_alt_filter(flight_ui *ui, unsigned filter);
 void flight_ui_destroy(flight_ui *ui);
 
 #endif

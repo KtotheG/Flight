@@ -47,6 +47,7 @@ static unsigned ring_rgb;
 #define flight_ui_set_ring_rgb(...) ((void)0)
 /* Restyle alert toggles in the production render block. */
 #define flight_ui_set_alerts(...) ((void)0)
+#define flight_ui_set_alt_filter(...) ((void)0)
 #define flight_ui_render(...) (++renders, selected_visible)
 
 #include "pending.inc"

@@ -77,6 +77,11 @@ static unsigned ring_color = FLIGHT_RING_WHITE;
 static uint32_t ring_rgb;
 static bool photo;
 static unsigned alerts = FLIGHT_ALERTS_DEFAULT;
+static unsigned alt_filter = FLIGHT_ALT_ALL;
+/* Find / follow (feature 3): query resolved on the next draw against the shown snapshot. */
+static char find_query[9];
+static char follow_hex[7];
+static flight_trail follow_trail;
 static flight_alert_state alert_state;
 static bool cache_ready;
 static atomic_bool wifi_ready;
@@ -297,6 +302,7 @@ static void save_settings(void)
         nvs_set_u32(settings, "ring_rgb", ring_rgb) != ESP_OK ||
         nvs_set_u8(settings, "photo", photo) != ESP_OK ||
         nvs_set_u8(settings, "alerts", alerts) != ESP_OK ||
+        nvs_set_u8(settings, "alt_filter", alt_filter) != ESP_OK ||
         nvs_set_str(settings, "station", station) != ESP_OK ||
         nvs_set_blob(settings, "favorites", favorites, sizeof favorites) != ESP_OK ||
         nvs_commit(settings) != ESP_OK)
@@ -332,6 +338,15 @@ static void handle_command(const command *cmd)
             ring_rgb = FLIGHT_COLOR_CUSTOM_FLAG | cmd->value;
             save_settings();
         }
+        break;
+    case FLIGHT_UI_ALT_FILTER:
+        if (cmd->value < FLIGHT_ALT_FILTER_COUNT) {
+            alt_filter = cmd->value;
+            save_settings();
+        }
+        break;
+    case FLIGHT_UI_FIND:
+        flight_find_normalize(cmd->text, find_query);
         break;
     case FLIGHT_UI_ALERTS:
         alerts = cmd->value & FLIGHT_ALERTS_DEFAULT;
@@ -372,6 +387,8 @@ static void handle_command(const command *cmd)
     case FLIGHT_UI_TRACK:
         if (!cmd->text[0]) selected[0] = 0;
         else if (strlen(cmd->text) == 6) memcpy(selected, cmd->text, sizeof selected);
+        /* Closing the panel or picking another plane stops following. */
+        if (strcmp(selected, follow_hex)) follow_hex[0] = 0;
         break;
     case FLIGHT_UI_RELOCATE: {
         core_fix_t fix = {.pos = {strtod(cmd->text, NULL), strtod(cmd->second, NULL)},
@@ -761,6 +778,9 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     char wifi_text[48], updated_text[48], clock_text[16], alert_text[64];
     const char *alert = NULL, *updated = NULL, *clock_shown = NULL;
     bool alert_emergency = false;
+    static float trail_xy[FLIGHT_TRAIL_POINTS][2];
+    size_t trail_points = 0;
+    char follow_text[32] = "";
     char status[100];
     bool online = flight_wifi_online();
     if (map)
@@ -820,9 +840,34 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
                      stale ? " (stale)" : "");
             updated = updated_text;
         }
+        if (find_query[0]) {
+            int best = 0;
+            for (size_t i = 0; i < shown.count; ++i) {
+                const flight_aircraft *a = &shown.aircraft[i];
+                int score = flight_find_match(find_query, a->callsign, a->hex);
+                if (score > best) {
+                    best = score;
+                    memcpy(selected, a->hex, sizeof selected);
+                    memcpy(follow_hex, a->hex, sizeof follow_hex);
+                }
+            }
+            if (!best) snprintf(notice, sizeof notice, "Flight %s not in range", find_query);
+            find_query[0] = 0;
+        }
         for (size_t i = 0; i < shown.count && count < FLIGHT_UI_TRACKS; ++i) {
             const flight_aircraft *a = &shown.aircraft[i];
             float east, north;
+            const bool emergency = flight_aircraft_alert_eligible(&shown, a, now) &&
+                                   (flight_squawk_emergency(a->squawk) || a->emergency > FLIGHT_EMERGENCY_NONE);
+            if (follow_hex[0] && !strcmp(a->hex, follow_hex)) {
+                flight_trail_add(&follow_trail, a->hex, (float)a->latitude, (float)a->longitude,
+                                 esp_timer_get_time() / 1000);
+                snprintf(follow_text, sizeof follow_text, "FOLLOWING  %s", a->callsign[0] ? a->callsign : a->hex);
+            }
+            /* The followed plane stays visible whatever the altitude filter. */
+            if (!flight_alt_filter_pass(alt_filter, a->altitude_known, a->altitude_ft, a->on_ground,
+                                        emergency || !strcmp(a->hex, follow_hex)))
+                continue;
             if (!flight_map_project(map, a->latitude, a->longitude, &east, &north)) continue;
             tracks[count++] = (flight_ui_track){
                 .id = a->hex, .label = a->callsign[0] ? a->callsign : a->hex,
@@ -832,8 +877,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
                 .true_heading_known = a->true_heading_known,
                 .ground_track_known = a->ground_track_known,
                 .category = a->category[0] ? a->category : NULL,
-                .emergency = flight_aircraft_alert_eligible(&shown, a, now) &&
-                             (flight_squawk_emergency(a->squawk) || a->emergency > FLIGHT_EMERGENCY_NONE),
+                .emergency = emergency,
             };
             if (!strcmp(selected, a->hex) && flight_ui_in_view(east, north, photo))
                 flight_aircraft_detail(detail, sizeof detail, &shown, a, now, stale,
@@ -875,6 +919,20 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     const char *photo_source = photo && map && image_sources[0][0] ? image_sources[0] : NULL;
     const char *lights = timed && photo_source && image_sources[1][0] ? image_sources[1] : NULL;
     if (!detail[0]) selected[0] = 0;
+    if (!selected[0] || strcmp(selected, follow_hex)) follow_hex[0] = 0;
+    if (!follow_hex[0]) {
+        follow_text[0] = 0;
+    } else if (map && !strcmp(follow_trail.hex, follow_hex)) {
+        for (unsigned i = 0; i < follow_trail.count; ++i) {
+            const unsigned k = flight_trail_index(&follow_trail, i);
+            float east, north;
+            if (flight_map_project(map, follow_trail.lat[k], follow_trail.lon[k], &east, &north)) {
+                trail_xy[trail_points][0] = east;
+                trail_xy[trail_points][1] = north;
+                ++trail_points;
+            }
+        }
+    }
     char ip[16];
     if (!online) snprintf(wifi_text, sizeof wifi_text, "Wi-Fi offline");
     else if (flight_wifi_ip(ip, sizeof ip)) snprintf(wifi_text, sizeof wifi_text, "Wi-Fi connected  %s", ip);
@@ -889,6 +947,8 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     flight_ui_view view = {
         .wifi = wifi_text, .updated = updated, .clock = clock_shown,
         .alert = alert, .alert_emergency = alert_emergency,
+        .follow = follow_text[0] ? follow_text : NULL, .trail = trail_points ? &trail_xy[0][0] : NULL,
+        .trail_points = trail_points,
         .selected_id = selected, .detail = detail,
         .status = status, .location = location, .traffic = aircraft_status, .weather = weather,
         .tracks = tracks, .track_count = count, .photo = photo_source, .lights = lights,
@@ -901,6 +961,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     if (bsp_display_lock(100)) {
         flight_ui_restore(ui, range_tenths_nm, photo, theme);
         flight_ui_set_alerts(ui, alerts);
+        flight_ui_set_alt_filter(ui, alt_filter);
         if (ring_rgb & FLIGHT_COLOR_CUSTOM_FLAG) flight_ui_set_ring_rgb(ui, ring_rgb & FLIGHT_COLOR_RGB_MASK);
         else flight_ui_set_ring_color(ui, ring_color);
         rain_layer_update(&view, flight_ui_rain_enabled(ui), map, generation, now,
@@ -991,6 +1052,10 @@ void app_main(void)
             /* Absent before the restyle: both alert kinds stay on. */
             if (nvs_get_u8(settings, "alerts", &saved_alerts) == ESP_OK)
                 alerts = saved_alerts & FLIGHT_ALERTS_DEFAULT;
+            uint8_t saved_alt_filter = FLIGHT_ALT_ALL;
+            if (nvs_get_u8(settings, "alt_filter", &saved_alt_filter) == ESP_OK &&
+                saved_alt_filter < FLIGHT_ALT_FILTER_COUNT)
+                alt_filter = saved_alt_filter;
             nvs_get_u8(settings, "ring_color", &saved_ring_color);
             uint32_t saved_ring_rgb = 0;
             /* Absent on pre-D16 records; any unknown bit falls back to the preset. */
