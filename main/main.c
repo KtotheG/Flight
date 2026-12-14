@@ -758,7 +758,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
 #endif
     char location[80], aircraft_status[320], detail[384] = {0};
     static flight_alert_input alert_inputs[FLIGHT_UI_TRACKS];
-    char wifi_text[48], updated_text[32], clock_text[16], alert_text[64];
+    char wifi_text[48], updated_text[48], clock_text[16], alert_text[64];
     const char *alert = NULL, *updated = NULL, *clock_shown = NULL;
     bool alert_emergency = false;
     char status[100];
