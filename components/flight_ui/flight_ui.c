@@ -357,10 +357,10 @@ static void confirm_relocate(lv_event_t *event)
 
 static int16_t track_bearing(const flight_ui_track *track)
 {
-    float degrees = track->true_heading_deg;
-    if (!track->true_heading_known || !(degrees >= 0 && degrees < 360)) {
-        degrees = track->ground_track_deg;
-        if (!track->ground_track_known || !(degrees >= 0 && degrees < 360))
+    float degrees = track->ground_track_deg;
+    if (!track->ground_track_known || !(degrees >= 0 && degrees < 360)) {
+        degrees = track->true_heading_deg;
+        if (!track->true_heading_known || !(degrees >= 0 && degrees < 360))
             return BEARING_UNKNOWN;
     }
     return (int16_t)((int)(degrees + 0.5f) % 360);
