@@ -170,23 +170,24 @@ static void expect(simulation *sim, flight_ui_action action, unsigned value,
     }
 }
 
-static void expect_controls(lv_obj_t *root, bool shown)
+static void expect_controls_at(lv_obj_t *root, bool shown, int line)
 {
     const int children[] = {1, 3, 4};
     for (size_t i = 0; i < sizeof children / sizeof *children; ++i) {
         if (lv_obj_has_flag(lv_obj_get_child(root, children[i]), LV_OBJ_FLAG_HIDDEN) == shown) {
-            fputs("Controls visibility does not match map mode\n", stderr);
+            fprintf(stderr, "Controls visibility does not match map mode (line %d)\n", line);
             exit(EXIT_FAILURE);
         }
     }
 }
+#define expect_controls(root, shown) expect_controls_at((root), (shown), __LINE__)
 
 static void expect_detail(lv_obj_t *root, const char *expected)
 {
     lv_obj_t *card = lv_obj_get_child(root, 5);
     lv_obj_t *body = lv_obj_get_child(card, 2);
     if (lv_obj_has_flag(card, LV_OBJ_FLAG_HIDDEN) != !expected ||
-        lv_obj_has_flag(lv_obj_get_child(root, 4), LV_OBJ_FLAG_HIDDEN) != !!expected ||
+        (expected && !lv_obj_has_flag(lv_obj_get_child(root, 4), LV_OBJ_FLAG_HIDDEN)) ||
         strcmp(lv_label_get_text(lv_obj_get_child(body, 0)), expected ? expected : "")) {
         fputs("Aircraft details and weather visibility disagree with selection\n", stderr);
         exit(EXIT_FAILURE);
@@ -821,7 +822,8 @@ static void test(simulation *sim)
         expect_detail(root, sim->view.detail);
         click(940, 144);
         expect(sim, FLIGHT_UI_TRACK, 0, "", 13);
-        expect_controls(root, true);
+        /* A plane tap shows only the details panel; controls stay hidden. */
+        expect_controls(root, false);
     }
     for (int i = 4; i <= 6; ++i) {
         if (lv_obj_has_flag(lv_obj_get_child(map, i), LV_OBJ_FLAG_HIDDEN)) {
@@ -908,8 +910,9 @@ static void test(simulation *sim)
     }
     /* East/west jitter should not move Close out from under the finger when
      * the selected marker is clear of both possible card locations. */
-    const float positions[] = {0.17f, 0.19f, -0.19f, -0.17f, 0.19f};
-    const int sides[] = {16, 16, 620, 620, 16};
+    /* Right by default; left only when the plane would be under the right panel. */
+    const float positions[] = {0.30f, 0.24f, 0.20f, -0.19f, 0.24f, 0.30f};
+    const int sides[] = {16, 16, 620, 620, 620, 16};
     for (size_t i = 0; i < sizeof positions / sizeof positions[0]; ++i) {
         sim->tracks[1].east = positions[i];
         flight_ui_render(sim->ui, &sim->view);
@@ -935,7 +938,7 @@ static void test(simulation *sim)
     pointer_button(340, 145, SDL_MOUSEBUTTONUP);
     expect(sim, FLIGHT_UI_TRACK, 0, "", events_before + 3);
     expect_detail(root, NULL);
-    expect_controls(root, true);
+    expect_controls(root, false);
     /* The same aircraft is visible with imagery and must disappear when the
        requested Photo view falls back to radar. */
     static const uint8_t full_pixels[FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT * 2];
@@ -1035,18 +1038,48 @@ static void test_restyle(simulation *sim, const char *shots)
         fail("bottom status bar text");
     if (shots) { snprintf(path, sizeof path, "%s/a-full-map.bmp", shots); capture(path); }
     unsigned before = sim->events;
-    restyle_click_track(0);
-    expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", before + 1);
+    lv_obj_t *card = lv_obj_get_child(root, 5);
+    /* Owner rule: a plane tap shows ONLY the details panel, on the right by default. */
+    restyle_click_track(1);
+    expect(sim, FLIGHT_UI_TRACK, 0, "a1b2c3", before + 1);
+    sim->view.detail = "N172SP   |   Cessna 172 (C172)   |   4,500 ft\nPosition 2 s old   |   9.1 NM from home\n"
+                       "Ground speed   112 kt\nTrack   300 deg\nVertical rate   +300 ft/min\nSquawk   1200\n"
+                       "Registration   N172SP\nAircraft type   C172\nOperator   Unknown";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
     expect_detail(root, sim->view.detail);
-    if (shots) { snprintf(path, sizeof path, "%s/b-plane-selected.bmp", shots); capture(path); }
+    expect_controls(root, false);
+    lv_obj_t *selected_marker = NULL;
+    for (int32_t i = 0; i < (int32_t)lv_obj_get_child_count(lv_obj_get_child(root, 0)); ++i) {
+        lv_obj_t *child = lv_obj_get_child(lv_obj_get_child(root, 0), i);
+        if (lv_obj_check_type(child, &lv_button_class) && lv_obj_has_state(child, LV_STATE_CHECKED)) {
+            if (selected_marker) fail("more than one highlighted plane");
+            selected_marker = child;
+        }
+    }
+    if (!selected_marker || strcmp(lv_label_get_text(lv_obj_get_child(selected_marker, 0)), "N172SP"))
+        fail("highlight ring is not on the plane whose details are shown");
+    if (lv_obj_get_x(card) != 620) fail("panel must default to the right side");
+    if (shots) { pump(); snprintf(path, sizeof path, "%s/b-plane-selected.bmp", shots); capture(path); }
     /* Tapping empty map closes the panel. */
     click(560, 150);
     expect(sim, FLIGHT_UI_TRACK, 0, "", before + 2);
     expect_detail(root, NULL);
     click(560, 150);
     if (sim->events != before + 2) fail("empty-map tap without a selection must not emit");
-    click(950, 550);
+    /* A plane that would sit under the right panel opens the panel on the left. */
+    restyle_click_track(4);
+    expect(sim, FLIGHT_UI_TRACK, 0, "d4e5f6", before + 3);
+    sim->view.detail = "LIFE2   |   Rotorcraft";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_get_x(card) != 16) fail("panel must move left when the plane is under it");
     expect_controls(root, false);
+    click(560, 150);
+    expect(sim, FLIGHT_UI_TRACK, 0, "", before + 4);
+    expect_detail(root, NULL);
+    expect_controls(root, false);
+    before += 2;
     /* The range control opens the legend; a preset there sets the range. */
     click(820, 15);
     if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN)) fail("legend did not open");

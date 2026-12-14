@@ -778,7 +778,7 @@ static void show_controls(flight_ui *ui, bool show)
     visible(ui->header, show);
     visible(ui->toolbar, show);
     visible(ui->weather_panel, show && !ui->selected_id[0]);
-    visible(ui->detail_panel, show && ui->selected_id[0]);
+    visible(ui->detail_panel, ui->selected_id[0]);
     if (!show) {
         visible(ui->keyboard, false);
         visible(ui->settings, false);
@@ -1132,7 +1132,7 @@ static void track_clicked(lv_event_t *event)
             if (!ui->track[i].pressed) return;
             ui->track[i].pressed = false;
             visible(ui->keyboard, false);
-            show_controls(ui, true);
+            /* Owner rule: a plane tap shows ONLY the details panel, not the controls. */
             emit(ui, FLIGHT_UI_TRACK, 0, ui->track[i].id);
             return;
         }
@@ -1592,12 +1592,15 @@ static void render_detail(flight_ui *ui, const flight_ui_view *view,
         bool changed = strcmp(ui->selected_id, selected->id) != 0;
         if (changed) {
             memcpy(ui->selected_id, selected->id, sizeof ui->selected_id);
-            lv_label_set_text_fmt(ui->detail_title, "AIRCRAFT  /  %s", selected->id);
+            lv_label_set_text_fmt(ui->detail_title, "AIRCRAFT  /  %s", selected->label && *selected->label ? selected->label : selected->id);
         }
-        /* Either side clears the 94 px marker by at least 7 px within
-         * +/-54 px of center. Keep Close still while a track jitters here. */
-        bool left = selected->east > 0.18f ||
-                    (!changed && ui->detail_left && selected->east >= -0.18f);
+        /* Right side by default. Move left only when the selected plane would be
+         * hidden under the right panel (x 620..1008, y 112..528). Hysteresis keeps
+         * Close still while a track jitters near the edge. */
+        const int py = FLIGHT_UI_HEIGHT / 2 - (int)(selected->north * FLIGHT_UI_HEIGHT / 2);
+        const bool rows = py + 24 > 112 && py - 24 < 528;
+        bool left = (rows && selected->east > 0.27f) ||
+                    (!changed && ui->detail_left && rows && selected->east > 0.21f);
         if (left != ui->detail_left && !lv_obj_has_state(ui->detail_close, LV_STATE_PRESSED)) {
             ui->detail_left = left;
             lv_obj_set_x(ui->detail_panel, left ? 16 : 620);
@@ -1620,7 +1623,7 @@ static void render_detail(flight_ui *ui, const flight_ui_view *view,
     }
     bool controls = !lv_obj_has_flag(ui->toolbar, LV_OBJ_FLAG_HIDDEN);
     visible(ui->weather_panel, controls && !selected);
-    visible(ui->detail_panel, controls && selected);
+    visible(ui->detail_panel, selected);
 }
 
 bool flight_ui_in_view(float east, float north, bool photo)
