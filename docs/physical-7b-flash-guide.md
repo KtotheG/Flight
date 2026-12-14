@@ -12,8 +12,8 @@ below are the first evidence that may be labelled **physical**.
 | `airspace-personal-7b-early.zip` | same run | **HOLD** — early-silicon (v0.1–v1.99) boot is not emulator-qualified (ROM mismatch). Do not flash unless the tool reports an early chip and the owner accepts the risk. |
 
 Important: `471f5ebd` predates the onboard-flash map cache (#59). That build still expects a
-microSD card for photo-mode imagery. Once #59 lands, use the package from the landing run of the
-new `codex/integration` head instead: it adds a 16 MiB `mapcache` partition at `0x810000` and
+microSD card for photo-mode imagery. #59 has since landed (merged into `codex/integration` `0e066db`), so use a
+package built from the current `codex/integration` head instead (the run above does not contain it): it adds a 16 MiB `mapcache` partition at `0x810000` and
 **needs no SD card**. The flashing steps below are identical for both; the cache partition
 formats itself on first boot (it only holds replaceable map imagery, never settings).
 
@@ -45,7 +45,7 @@ DIO, 80 MHz, 32 MB (or **DoNotChgBin**), 115200 baud, **do not press Erase**, th
 ## 3b. Flash from Mac or Windows (esptool, command line)
 
 ```
-python3 -m pip install --user "esptool>=4.8"
+python3 -m pip install --user "esptool>=5.1"
 python3 -m esptool --chip esp32p4 --port <PORT> chip_id          # prints chip revision; must be v3.x for the rev3 ZIP
 python3 -m esptool --chip esp32p4 --port <PORT> --baud 460800 \
   --before default_reset --after hard_reset write_flash \
@@ -79,7 +79,7 @@ video where noted. Label all results **physical**.
 | P4 | Radar | Radar mode shows rings + sweep; precipitation overlay appears when there is rain in range (else N/A) and turns off when disabled. |
 | P5 | No SD card (after #59) | With no card inserted, photo mode still renders cached imagery after a power cycle with Wi-Fi off. |
 | P6 | Wi-Fi drop/recover + D11a | Switch the router (or phone hotspot) off 60 s, then on. Device reconnects without reboot; serial shows `NETDIAG DISCONNECTED … code=<reason> rssi=…`, then `CONNECTED` and `GOT_IP`, `reconnects=1`. |
-| P7 | C6 reset recovery | Trigger a companion reset (power-cycle test per #1 guidance, or brown-out by unplugging/replugging USB quickly). Device returns to live data unattended within 2 min; serial shows `NETDIAG` hosted/connect events. Save log. |
+| P7 | C6 reset recovery | Trigger a companion reset. A USB power-cycle (unplug USB power, wait 10 s, replug) is the cold-boot test; a quick unplug/replug also exercises brown-out recovery. Device returns to live data unattended within 2 min; serial shows `NETDIAG` hosted/connect events. Save log. |
 | P8 | Settings colour persists | Settings → pick a preset, reboot → preset kept. After D16 (#61): pick **Use custom** with a distinctive colour (or phone *Custom color*), reboot → rings/markers keep that colour. |
 | P9 | Touch & phone | Range/mode/theme buttons respond; phone page opens via **Phone** and changes range and colour. |
 | P10 | Thermal (30 min) | Back of board/enclosure warm but touchable; no resets in the serial log. |
