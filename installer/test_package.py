@@ -29,7 +29,8 @@ class PackageTests(unittest.TestCase):
             if dest == "partition-table.bin":
                 entries = b"".join(struct.pack("<HBBII16sI", 0x50aa, *row, 0) for row in (
                     (1, 2, 36864, 24576, b"nvs"), (1, 1, 61440, 4096, b"phy_init"),
-                    (0, 0, 65536, 8388608, b"factory")))
+                    (0, 0, 65536, 8388608, b"factory"),
+                    (1, 0x81, 0x810000, 16 * 1024**2, b"mapcache")))
                 digest = hashlib.md5(entries, usedforsecurity=False).digest()
                 path.write_bytes((entries + b"\xeb\xeb" + b"\xff"*14 + digest).ljust(3072, b"\xff"))
             else:
@@ -204,7 +205,7 @@ class PackageTests(unittest.TestCase):
         path = self.build / FILES[0x8000][0]
         data = bytearray(path.read_bytes())
         data[73] ^= 1
-        data[112:128] = hashlib.md5(data[:96], usedforsecurity=False).digest()
+        data[144:160] = hashlib.md5(data[:128], usedforsecurity=False).digest()
         path.write_bytes(data)
         with self.assertRaises(ValueError):
             package(self.build, self.output)
