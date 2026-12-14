@@ -425,7 +425,8 @@ static void test(simulation *sim)
     flight_ui_render(sim->ui, &sim->view);
     pump();
     /* Keep the timestamp between map credit and the movable inspector. */
-    lv_obj_t *caption = lv_obj_get_child(root, -4);
+    /* The restyle appends four chrome children (top bar, bottom bar, banner, legend). */
+    lv_obj_t *caption = lv_obj_get_child(root, -8);
     lv_area_t bounds, credit;
     lv_obj_get_coords(caption, &bounds);
     lv_obj_get_coords(lv_obj_get_child(root, 2), &credit);
@@ -968,6 +969,119 @@ static void test(simulation *sim)
          "report scrolling, full-screen map, controls toggle, ICAO keyboard, relocation confirmation/cancel, offline view, and ring colors");
 }
 
+
+/* Restyle (2026-12-14): chrome, category symbols, legend, alerts, tap-to-open panel. */
+static flight_ui_track restyle_tracks[10];
+
+static void restyle_view(simulation *sim)
+{
+    static const struct { const char *id, *label, *cat; float e, n, hdg; bool emergency; } f[] = {
+        {"abcdef", "SWA1423", "A3", 0.30f, 0.22f, 75, false},
+        {"a1b2c3", "N172SP", "A1", -0.42f, 0.38f, 300, false},
+        {"b2c3d4", "UAL88", "A5", 0.05f, -0.55f, 200, false},
+        {"c3d4e5", "VIPER1", "A6", -0.62f, -0.18f, 20, false},
+        {"d4e5f6", "LIFE2", "A7", 0.62f, -0.30f, 135, false},
+        {"e5f6a7", "GLIDE", "B1", -0.18f, 0.70f, 250, false},
+        {"f6a7b8", "DRONE7", "B6", 0.48f, 0.58f, 0, false},
+        {"a7b8c9", "TUG12", "C1", -0.05f, 0.05f, 90, false},
+        {"b8c9d0", "AAL2207", "A3", -0.70f, 0.45f, 160, true},
+        {"c9d0e1", "TOWER", "C3", 0.80f, 0.15f, 0, false},
+    };
+    for (size_t i = 0; i < 10; ++i)
+        restyle_tracks[i] = (flight_ui_track){.id = f[i].id, .label = f[i].label, .category = f[i].cat,
+            .east = f[i].e, .north = f[i].n, .ground_track_deg = f[i].hdg, .ground_track_known = true,
+            .emergency = f[i].emergency};
+    sim->view = (flight_ui_view){.tracks = restyle_tracks, .track_count = 10,
+        .status = "Wi-Fi connected", .location = "Home 32.22260, -110.97470",
+        .traffic = "adsb.fi | oldest position 3s\n10 positions", .weather = "Fixture METAR sample",
+        .map_status = "Photo unavailable", .wifi = "Wi-Fi connected  192.168.1.42",
+        .updated = "Updated 2 s ago", .clock = "14:52 MST"};
+}
+
+static void restyle_click_track(size_t i)
+{
+    click(FLIGHT_UI_WIDTH / 2 + (int)(restyle_tracks[i].east * FLIGHT_UI_HEIGHT / 2),
+          FLIGHT_UI_HEIGHT / 2 - (int)(restyle_tracks[i].north * FLIGHT_UI_HEIGHT / 2));
+}
+
+static void fail(const char *why)
+{
+    fprintf(stderr, "Restyle: %s\n", why);
+    exit(EXIT_FAILURE);
+}
+
+static void test_restyle(simulation *sim, const char *shots)
+{
+    lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
+    lv_obj_t *topbar = lv_obj_get_child(root, -4), *bottom = lv_obj_get_child(root, -3);
+    lv_obj_t *banner = lv_obj_get_child(root, -2), *legend = lv_obj_get_child(root, -1);
+    char path[512];
+    if (!lv_obj_has_flag(lv_obj_get_child(root, 3), LV_OBJ_FLAG_HIDDEN)) click(950, 550);
+    flight_ui_restore(sim->ui, 250, false, 0);
+    restyle_view(sim);
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    /* Keith's rule: full-width map by default; no side panel until a plane is tapped. */
+    if (!lv_obj_has_flag(lv_obj_get_child(root, 4), LV_OBJ_FLAG_HIDDEN) ||
+        !lv_obj_has_flag(lv_obj_get_child(root, 5), LV_OBJ_FLAG_HIDDEN))
+        fail("side panel visible without a selection");
+    if (lv_obj_has_flag(topbar, LV_OBJ_FLAG_HIDDEN) || lv_obj_has_flag(bottom, LV_OBJ_FLAG_HIDDEN) ||
+        !lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(banner, LV_OBJ_FLAG_HIDDEN))
+        fail("chrome visibility");
+    if (strcmp(lv_label_get_text(lv_obj_get_child(bottom, 0)), sim->view.wifi) ||
+        strcmp(lv_label_get_text(lv_obj_get_child(bottom, 1)), sim->view.updated) ||
+        strcmp(lv_label_get_text(lv_obj_get_child(bottom, 2)), sim->view.clock) ||
+        strcmp(lv_label_get_text(lv_obj_get_child(bottom, 3)), "RANGE 25 NM"))
+        fail("bottom status bar text");
+    if (shots) { snprintf(path, sizeof path, "%s/a-full-map.bmp", shots); capture(path); }
+    unsigned before = sim->events;
+    restyle_click_track(0);
+    expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", before + 1);
+    expect_detail(root, sim->view.detail);
+    if (shots) { snprintf(path, sizeof path, "%s/b-plane-selected.bmp", shots); capture(path); }
+    /* Tapping empty map closes the panel. */
+    click(560, 150);
+    expect(sim, FLIGHT_UI_TRACK, 0, "", before + 2);
+    expect_detail(root, NULL);
+    click(560, 150);
+    if (sim->events != before + 2) fail("empty-map tap without a selection must not emit");
+    click(950, 550);
+    expect_controls(root, false);
+    /* The range control opens the legend; a preset there sets the range. */
+    click(820, 15);
+    if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN)) fail("legend did not open");
+    pump();
+    if (shots) { snprintf(path, sizeof path, "%s/c-legend.bmp", shots); capture(path); }
+    click(74, 459);
+    expect(sim, FLIGHT_UI_RANGE, 10, "", before + 3);
+    if (!lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN)) fail("legend stayed open after a range pick");
+    if (strcmp(lv_label_get_text(lv_obj_get_child(bottom, 3)), "RANGE 1 NM")) fail("range text");
+    flight_ui_restore(sim->ui, 250, false, 0);
+    restyle_view(sim);
+    /* Alert toggles. */
+    click(572, 15);
+    expect(sim, FLIGHT_UI_ALERTS, 2, "", before + 4);
+    click(572, 15);
+    expect(sim, FLIGHT_UI_ALERTS, 3, "", before + 5);
+    sim->view.alert = "EMERGENCY  AAL2207  SQUAWK 7700";
+    sim->view.alert_emergency = true;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_has_flag(banner, LV_OBJ_FLAG_HIDDEN) || strcmp(lv_label_get_text(banner), sim->view.alert))
+        fail("emergency banner");
+    if (shots) { snprintf(path, sizeof path, "%s/d-emergency-banner.bmp", shots); capture(path); }
+    click(648, 15);
+    expect(sim, FLIGHT_UI_ALERTS, 1, "", before + 6);
+    flight_ui_render(sim->ui, &sim->view);
+    if (!lv_obj_has_flag(banner, LV_OBJ_FLAG_HIDDEN)) fail("EMRG off must hide the emergency banner");
+    click(648, 15);
+    sim->view.alert = NULL;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    puts("Restyle workflow passed: full-width default, tap-to-open panel, empty-map close, legend, "
+         "range preset, alert toggles, emergency banner, bottom status bar");
+}
+
 int main(int argc, char **argv)
 {
     lv_init();
@@ -997,8 +1111,16 @@ int main(int argc, char **argv)
     flight_ui_restore(sim.ui, 250, false, 0);
     flight_ui_render(sim.ui, &sim.view);
     pump();
+    const char *restyle_shots = getenv("FLIGHT_SIM_RESTYLE_DIR");
+    if (!testing && restyle_shots) {
+        test_restyle(&sim, restyle_shots);
+        flight_ui_destroy(sim.ui);
+        lv_deinit();
+        return EXIT_SUCCESS;
+    }
     if (testing) {
         test(&sim);
+        test_restyle(&sim, NULL);
         flight_ui_destroy(sim.ui);
         lv_deinit();
         return EXIT_SUCCESS;

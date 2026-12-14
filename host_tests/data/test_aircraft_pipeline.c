@@ -123,6 +123,9 @@ static void test_contract_fields(void)
     assert(flags->emergency == FLIGHT_EMERGENCY_LIFEGUARD);
     assert(!strcmp(flags->squawk, "1200"));
     assert(!bad->squawk[0]);
+    /* Emitter category (restyle symbols): valid kept, malformed dropped. */
+    assert(find_hex(&traffic, "a1b2c3") && !strcmp(find_hex(&traffic, "a1b2c3")->category, "A3"));
+    assert(find_hex(&traffic, "00abce") && !find_hex(&traffic, "00abce")->category[0]);
     assert(bad->emergency == FLIGHT_EMERGENCY_UNKNOWN);
 
     {
