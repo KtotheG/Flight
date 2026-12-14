@@ -28,8 +28,9 @@ set_source_files_properties("${sdio_source}" TARGET_DIRECTORY "${hosted}"
                             PROPERTIES HEADER_FILE_ONLY TRUE)
 target_sources("${hosted}" PRIVATE "${sdio_patched}")
 
-# Wi-Fi uses SDMMC slot 1. A failed C6 probe must leave the microSD on slot 0
-# mounted. The 1.4.7 wrapper otherwise deinitializes both slots at once.
+# Wi-Fi uses SDMMC slot 1. A failed C6 probe must not tear down slot 0 as well
+# (the product has no SD card; maps live in onboard flash). The 1.4.7 wrapper
+# otherwise deinitializes both slots at once.
 set(sdio_wrapper "${hosted_dir}/host/port/src/sdio_wrapper.c")
 file(READ "${sdio_wrapper}" wrapper_contents)
 string(REGEX MATCHALL "sdmmc_host_deinit\\(\\)" full_bus_deinit "${wrapper_contents}")

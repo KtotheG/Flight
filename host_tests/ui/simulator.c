@@ -551,7 +551,7 @@ static void test(simulation *sim)
     click(637, 340);
     expect(sim, FLIGHT_UI_RELOCATE, 0, "", 11);
     sim->view = (flight_ui_view){.status = "Network unavailable",
-                                .map_status = "SD unavailable"};
+                                .map_status = "Onboard map cache unavailable"};
     flight_ui_render(sim->ui, &sim->view);
     click(512, 300);
     expect(sim, FLIGHT_UI_RELOCATE, 0, "", 11);
