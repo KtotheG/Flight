@@ -1193,6 +1193,17 @@ static void test_restyle(simulation *sim, const char *shots)
     flight_ui_render(sim->ui, &sim->view);
     pump();
     if (lv_obj_has_flag(chip, LV_OBJ_FLAG_HIDDEN)) fail("follow chip hidden");
+    lv_obj_t *pan_map = lv_obj_get_child(root, 0);
+    lv_obj_t *outer = lv_obj_get_child(pan_map, 6);
+    const int outer_x = lv_obj_get_x(outer), outer_y = lv_obj_get_y(outer);
+    if (outer_x != (FLIGHT_UI_WIDTH - FLIGHT_UI_HEIGHT) / 2 - 90 || outer_y != 66)
+        fail("follow home ring translation");
+    restyle_tracks[0].east = 0.50f;
+    restyle_tracks[0].north = 0.10f;
+    if (!flight_ui_render(sim->ui, &sim->view)) fail("follow target lost on pan");
+    pump();
+    if (lv_obj_get_x(outer) != outer_x - 60 || lv_obj_get_y(outer) != outer_y - 36)
+        fail("follow map did not pan with target");
     if (shots) { pump(); snprintf(path, sizeof path, "%s/f-follow-trail.bmp", shots); capture(path); }
 
     sim->view.follow = NULL;
@@ -1203,6 +1214,8 @@ static void test_restyle(simulation *sim, const char *shots)
     flight_ui_render(sim->ui, &sim->view);
     pump();
     if (!lv_obj_has_flag(chip, LV_OBJ_FLAG_HIDDEN)) fail("follow chip stayed visible");
+    if (lv_obj_get_x(outer) != (FLIGHT_UI_WIDTH - FLIGHT_UI_HEIGHT) / 2 || lv_obj_get_y(outer) != 0)
+        fail("follow exit did not restore home camera");
     /* First-boot setup card: a map child that ignores taps and hides with NULL. */
     restyle_view(sim);
     sim->view.track_count = 0; /* first boot: no Wi-Fi yet, so no traffic */

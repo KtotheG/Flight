@@ -927,7 +927,8 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
                 .category = a->category[0] ? a->category : NULL,
                 .emergency = emergency,
             };
-            if (!strcmp(selected, a->hex) && flight_ui_in_view(east, north, photo))
+            if (!strcmp(selected, a->hex) &&
+                (!strcmp(follow_hex, a->hex) || flight_ui_in_view(east, north, photo)))
                 flight_aircraft_detail(detail, sizeof detail, &shown, a, now, stale,
                                        shown_range != range_tenths_nm);
         }
