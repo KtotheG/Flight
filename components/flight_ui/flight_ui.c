@@ -62,6 +62,9 @@ typedef struct {
     bool pressed;
     uint8_t symbol;
     bool emergency;
+    float east, north; /* home-relative, re-placed while the follow view pans */
+    bool present;      /* slot holds a drawable track (ignoring the viewport) */
+    bool shown;
 } track_marker;
 
 struct flight_ui {
@@ -144,6 +147,7 @@ struct flight_ui {
     int shift_x, shift_y;
     bool shift_valid;
     lv_timer_t *view_timer;
+    bool view_photo;
 };
 
 static lv_obj_t *at(lv_obj_t *object, int x, int y, int w, int h)
@@ -1818,6 +1822,8 @@ static void apply_view_shift(flight_ui *ui)
     lv_obj_invalidate(ui->sweep);
 }
 
+static void place_markers(flight_ui *ui);
+
 static bool view_settled(const flight_ui *ui)
 {
     int cx, cy, tx, ty;
@@ -1838,6 +1844,26 @@ static void view_anim_cb(lv_timer_t *timer)
         ui->view_north += (ui->target_north - ui->view_north) * VIEW_EASE;
     }
     apply_view_shift(ui);
+    place_markers(ui);
+}
+
+/* Markers move with the view between data renders, and appear or disappear as the
+ * panned viewport uncovers or leaves them. */
+static void place_markers(flight_ui *ui)
+{
+    for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
+        track_marker *marker = &ui->track[i];
+        if (!marker->button || !marker->present) continue;
+        const bool in = flight_ui_in_view(marker->east - ui->view_east, marker->north - ui->view_north, ui->view_photo);
+        if (!in) {
+            if (marker->shown) { marker->shown = false; visible(marker->button, false); }
+            continue;
+        }
+        lv_obj_set_pos(marker->button,
+                       (FLIGHT_UI_WIDTH - MARKER_WIDTH) / 2 + (int)(marker->east * FLIGHT_UI_HEIGHT / 2) + ui->shift_x,
+                       FLIGHT_UI_HEIGHT / 2 - MARKER_ANCHOR_Y - (int)(marker->north * FLIGHT_UI_HEIGHT / 2) + ui->shift_y);
+        if (!marker->shown) { marker->shown = true; visible(marker->button, true); }
+    }
 }
 
 static void view_set_target(flight_ui *ui, const flight_ui_view *view)
@@ -1868,7 +1894,7 @@ bool flight_ui_in_view(float east, float north, bool photo)
 bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
 {
     view_set_target(ui, view);
-    apply_view_shift(ui); /* re-apply after any image source change realigned a layer */
+    apply_view_shift(ui);
     lv_label_set_text(ui->status, view->status ? view->status : "Offline");
     lv_label_set_text(ui->location, view->location ? view->location : "Home location required");
     lv_label_set_text(ui->traffic, view->traffic ? view->traffic : "Traffic unavailable");
@@ -1929,9 +1955,12 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
         track_marker *marker = &ui->track[i];
         const flight_ui_track *track = view->tracks && i < view->track_count ? &view->tracks[i] : NULL;
-        if (!track || !track->id || strlen(track->id) != 6 ||
+        marker->present = track && track->id && strlen(track->id) == 6;
+        if (track) { marker->east = track->east; marker->north = track->north; }
+        if (!marker->present ||
             !flight_ui_in_view(track->east - ui->view_east, track->north - ui->view_north, showing_photo)) {
             marker->pressed = false;
+            marker->shown = false;
             if (marker->button) {
                 lv_obj_remove_state(marker->button, LV_STATE_CHECKED);
                 visible(marker->button, false);
@@ -1984,8 +2013,13 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         }
         lv_obj_set_pos(marker->button, (FLIGHT_UI_WIDTH - MARKER_WIDTH) / 2 + (int)(track->east * FLIGHT_UI_HEIGHT / 2) + ui->shift_x,
                        FLIGHT_UI_HEIGHT / 2 - MARKER_ANCHOR_Y - (int)(track->north * FLIGHT_UI_HEIGHT / 2) + ui->shift_y);
+        marker->shown = true;
         visible(marker->button, true);
     }
+    ui->view_photo = showing_photo;
+    ui->shift_valid = false; /* image sources above may have re-centred a layer */
+    apply_view_shift(ui);
+    place_markers(ui);
     render_detail(ui, view, selected);
     return selected != NULL;
 }
