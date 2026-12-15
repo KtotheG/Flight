@@ -36,8 +36,22 @@ static esp_err_t send_html(httpd_req_t *req, const char *status, const char *mes
     return httpd_resp_send(req, page, (ssize_t)n);
 }
 
+/* Only phones joined to the setup SoftAP may use the portal. The server also listens on the
+ * station interface while Wi-Fi is up, so refuse any request whose local address is not the AP's. */
+static bool request_on_ap(httpd_req_t *req)
+{
+    struct sockaddr_in local;
+    socklen_t len = sizeof local;
+    esp_netif_ip_info_t info;
+    int fd = httpd_req_to_sockfd(req);
+    return ap_netif && fd >= 0 && getsockname(fd, (struct sockaddr *)&local, &len) == 0 &&
+           esp_netif_get_ip_info(ap_netif, &info) == ESP_OK && info.ip.addr &&
+           local.sin_addr.s_addr == info.ip.addr;
+}
+
 static esp_err_t get_page(httpd_req_t *req)
 {
+    if (!request_on_ap(req)) return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Setup is only available on the setup Wi-Fi");
     /* Every path, including OS connectivity probes, gets the setup page so the
        phone shows its captive-portal sheet. */
     return send_html(req, "200 OK", NULL, false, false);
@@ -45,6 +59,7 @@ static esp_err_t get_page(httpd_req_t *req)
 
 static esp_err_t post_save(httpd_req_t *req)
 {
+    if (!request_on_ap(req)) return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Setup is only available on the setup Wi-Fi");
     char body[FLIGHT_PORTAL_BODY_MAX + 1];
     if (req->content_len == 0 || req->content_len > FLIGHT_PORTAL_BODY_MAX)
         return send_html(req, "400 Bad Request", "Please fill in every field.", true, false);

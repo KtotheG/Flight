@@ -61,6 +61,7 @@ typedef struct {
     unsigned value;
     char text[33];
     char second[64];
+    double lat, lon; /* COMMAND_SETUP_SAVE only */
 } command;
 
 static core_loc_t home;
@@ -84,7 +85,7 @@ static char find_query[9];
 static char follow_hex[7];
 static flight_trail follow_trail;
 /* First-boot SoftAP setup (feature 5). */
-enum { COMMAND_SETUP_DONE = 0x1000 }; /* main-internal, never reaches flight_ui */
+enum { COMMAND_SETUP_SAVE = 0x1000 }; /* main-internal, never reaches flight_ui */
 static atomic_bool setup_active;
 static char setup_text[320];
 static int64_t restart_at_s;
@@ -257,14 +258,12 @@ static void show_dialog(flight_ui_action action)
 /* HTTP server task: queue Wi-Fi, home and completion in order for the app task. */
 static bool setup_submit(const flight_portal_form *form)
 {
-    command wifi = {.action = FLIGHT_UI_WIFI}, place = {.action = FLIGHT_UI_RELOCATE};
-    command done = {.action = (flight_ui_action)COMMAND_SETUP_DONE};
-    snprintf(wifi.text, sizeof wifi.text, "%s", form->ssid);
-    snprintf(wifi.second, sizeof wifi.second, "%s", form->password);
-    snprintf(place.text, sizeof place.text, "%.6f", form->latitude);
-    snprintf(place.second, sizeof place.second, "%.6f", form->longitude);
-    bool ok = send_command(&wifi) && send_command(&place) && send_command(&done);
-    memset(&wifi, 0, sizeof wifi);
+    /* One queue item carries the whole form, so a full queue rejects it with nothing applied. */
+    command save = {.action = (flight_ui_action)COMMAND_SETUP_SAVE, .lat = form->latitude, .lon = form->longitude};
+    snprintf(save.text, sizeof save.text, "%s", form->ssid);
+    snprintf(save.second, sizeof save.second, "%s", form->password);
+    bool ok = send_command(&save);
+    memset(&save, 0, sizeof save);
     return ok;
 }
 
@@ -331,14 +330,28 @@ static void save_settings(void)
 
 static void handle_command(const command *cmd)
 {
-    if ((unsigned)cmd->action == COMMAND_SETUP_DONE) {
-        if (home.have_home && flight_wifi_saved()) {
+    if ((unsigned)cmd->action == COMMAND_SETUP_SAVE) {
+        /* Restart only when THIS submission saved the home and started the Wi-Fi connect. */
+        core_fix_t fix = {.pos = {cmd->lat, cmd->lon}, .confirmed = true};
+        core_fix_result_t result = home.have_home ? core_loc_relocate_explicit(&home, fix)
+                                                  : core_loc_setup(&home, fix);
+        const bool home_ok = result == CORE_FIX_SETUP_DONE || result == CORE_FIX_RELOCATED;
+        if (home.needs_reload) core_loc_reload(&home);
+        if (home_ok) {
+            next_map[0] = next_map[1] = next_nearest = 0;
+            nearest[0] = 0;
+            traffic_expedite_pending = true;
+        }
+        const bool wifi_ok = home_ok && atomic_load(&wifi_ready) &&
+                             flight_wifi_connect(cmd->text, cmd->second) == ESP_OK;
+        if (home_ok && wifi_ok && home.have_home && flight_wifi_saved()) {
             flight_setup_portal_stop();
             atomic_store(&setup_active, false);
             snprintf(notice, sizeof notice, "Setup saved, restarting");
             restart_at_s = esp_timer_get_time() / 1000000 + 3;
         } else {
-            snprintf(notice, sizeof notice, "Setup incomplete, check Wi-Fi and home");
+            snprintf(notice, sizeof notice, "Setup not saved (%s), try again",
+                     !home_ok ? core_fix_result_name(result) : "Wi-Fi");
         }
         return;
     }
