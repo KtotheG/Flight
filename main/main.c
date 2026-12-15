@@ -864,7 +864,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
                 .eligible = !stale && flight_aircraft_alert_eligible(&shown, a, now)};
         }
         alert = flight_alert_scan(&alert_state, alert_inputs, alert_count, now, alert_text,
-                                  sizeof alert_text, &alert_emergency);
+                                  sizeof alert_text, &alert_emergency, alerts);
         int64_t age_ms = esp_timer_get_time() / 1000 - shown.received_mono_ms;
         if (shown.received_mono_ms > 0 && age_ms >= 0) {
             snprintf(updated_text, sizeof updated_text, "Updated %" PRId64 " s ago%s", age_ms / 1000,
@@ -878,6 +878,8 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
                 int score = flight_find_match(find_query, a->callsign, a->hex);
                 if (score > best) {
                     best = score;
+                    /* A fresh follow starts a fresh trail, not a line back to an old session. */
+                    if (strcmp(follow_hex, a->hex)) flight_trail_reset(&follow_trail, a->hex);
                     memcpy(selected, a->hex, sizeof selected);
                     memcpy(follow_hex, a->hex, sizeof follow_hex);
                 }

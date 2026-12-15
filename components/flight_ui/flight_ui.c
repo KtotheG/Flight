@@ -315,35 +315,8 @@ static void basemap_draw(lv_event_t *event)
         line.p2.y = cy - ((radius - length) * c) / LV_TRIGO_SIN_MAX;
         lv_draw_line(layer, &line);
     }
-
-    lv_draw_label_dsc_t text;
-    lv_draw_label_dsc_init(&text);
-    text.color = ink;
-    text.opa = 200;
-    text.font = lv_font_get_default();
-    text.align = LV_TEXT_ALIGN_CENTER;
-    text.text_local = 1;
-    static const char *const cardinals[4] = {"N", "E", "S", "W"};
-    for (int i = 0; i < 4; ++i) {
-        int32_t s = lv_trigo_sin(i * 90), c = lv_trigo_sin(i * 90 + 90);
-        int tx = cx + ((radius - 36) * s) / LV_TRIGO_SIN_MAX, ty = cy - ((radius - 36) * c) / LV_TRIGO_SIN_MAX;
-        lv_area_t at_area = {tx - 14, ty - 10, tx + 14, ty + 10};
-        text.text = cardinals[i];
-        lv_draw_label(layer, &text, &at_area);
-    }
-    /* Distance of each ring from the home position, along the east axis. */
-    const unsigned tenths = ranges[ui->range_index];
-    for (unsigned ring = 1; ring <= 3; ++ring) {
-        unsigned value = (tenths * ring * 2 + 3) / 6;
-        char label_text[16];
-        if (value % 10) snprintf(label_text, sizeof label_text, "%u.%u NM", value / 10, value % 10);
-        else snprintf(label_text, sizeof label_text, "%u NM", value / 10);
-        int tx = cx + (int)ring * step + 6;
-        lv_area_t at_area = {tx, cy + 4, tx + 70, cy + 24};
-        text.align = LV_TEXT_ALIGN_LEFT;
-        text.text = label_text;
-        lv_draw_label(layer, &text, &at_area);
-    }
+    /* Cardinals and ring distances are real widgets (compass[], ring_labels[]) so every map
+     * mode shows them exactly once; the vector basemap must not draw a second set. */
 }
 
 /* ---- Smooth night lights --------------------------------------------------------
@@ -804,6 +777,9 @@ static void settings_clicked(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
     visible(ui->keyboard, false);
+    /* The legend is created after the settings card and would hide it. */
+    if (ui->legend) visible(ui->legend, false);
+    if (ui->find) visible(ui->find, false);
     visible(ui->settings, lv_obj_has_flag(ui->settings, LV_OBJ_FLAG_HIDDEN));
 }
 
@@ -1209,7 +1185,13 @@ void flight_ui_set_alerts(flight_ui *ui, unsigned alerts)
 static void legend_toggle(lv_event_t *e)
 {
     flight_ui *ui = lv_event_get_user_data(e);
-    visible(ui->legend, lv_obj_has_flag(ui->legend, LV_OBJ_FLAG_HIDDEN));
+    const bool open = lv_obj_has_flag(ui->legend, LV_OBJ_FLAG_HIDDEN);
+    if (open) {
+        visible(ui->settings, false);
+        visible(ui->keyboard, false);
+        visible(ui->find, false);
+    }
+    visible(ui->legend, open);
 }
 
 static void legend_range_clicked(lv_event_t *e)
@@ -1257,7 +1239,13 @@ static void find_toggle(lv_event_t *e)
 {
     flight_ui *ui = lv_event_get_user_data(e);
     const bool show = lv_obj_has_flag(ui->find, LV_OBJ_FLAG_HIDDEN);
-    if (show) lv_textarea_set_text(ui->find_text, "");
+    if (show) {
+        /* Full-screen overlays never stack: FIND sits above the legend and settings, so close them. */
+        visible(ui->legend, false);
+        visible(ui->settings, false);
+        visible(ui->keyboard, false);
+        lv_textarea_set_text(ui->find_text, "");
+    }
     visible(ui->find, show);
 }
 
@@ -1727,17 +1715,25 @@ static void render_detail(flight_ui *ui, const flight_ui_view *view,
 {
     if (selected) {
         bool changed = strcmp(ui->selected_id, selected->id) != 0;
-        if (changed) {
+        if (changed)
             memcpy(ui->selected_id, selected->id, sizeof ui->selected_id);
-            lv_label_set_text_fmt(ui->detail_title, "AIRCRAFT  /  %s", selected->label && *selected->label ? selected->label : selected->id);
-        }
-        /* Right side by default. Move left only when the selected plane would be
-         * hidden under the right panel (x 620..1008, y 112..528). Hysteresis keeps
-         * Close still while a track jitters near the edge. */
-        const int py = FLIGHT_UI_HEIGHT / 2 - (int)(selected->north * FLIGHT_UI_HEIGHT / 2);
-        const bool rows = py + 24 > 112 && py - 24 < 528;
-        bool left = (rows && selected->east > 0.27f) ||
-                    (!changed && ui->detail_left && rows && selected->east > 0.21f);
+        const char *name = selected->label && *selected->label ? selected->label : selected->id;
+        const char prefix[] = "AIRCRAFT  /  ";
+        const char *title = lv_label_get_text(ui->detail_title);
+        if (strncmp(title, prefix, sizeof prefix - 1) ||
+            strcmp(title + sizeof prefix - 1, name))
+            lv_label_set_text_fmt(ui->detail_title, "%s%s", prefix, name);
+
+        /* Match the actual marker rectangle, including the callsign below the
+         * symbol. Preserve a small horizontal return margin to avoid jitter. */
+        const int x = (FLIGHT_UI_WIDTH - MARKER_WIDTH) / 2 +
+                      (int)(selected->east * FLIGHT_UI_HEIGHT / 2);
+        const int y = FLIGHT_UI_HEIGHT / 2 - MARKER_ANCHOR_Y -
+                      (int)(selected->north * FLIGHT_UI_HEIGHT / 2);
+        const bool rows = y + MARKER_HEIGHT > 112 && y < 528;
+        const bool columns = x + MARKER_WIDTH > 620 && x < 1008;
+        bool left = rows && (columns ||
+                    (!changed && ui->detail_left && x + MARKER_WIDTH > 604 && x < 1008));
         if (left != ui->detail_left && !lv_obj_has_state(ui->detail_close, LV_STATE_PRESSED)) {
             ui->detail_left = left;
             lv_obj_set_x(ui->detail_panel, left ? 16 : 620);
