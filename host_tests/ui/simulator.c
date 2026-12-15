@@ -911,7 +911,9 @@ static void test(simulation *sim)
     /* East/west jitter should not move Close out from under the finger when
      * the selected marker is clear of both possible card locations. */
     /* Right by default; left only when the plane would be under the right panel. */
-    const float positions[] = {0.30f, 0.24f, 0.20f, -0.19f, 0.24f, 0.30f};
+    /* Marker half-width is 47 px: overlap begins above east 61/300;
+     * return hysteresis ends at 45/300. Exercise both sides of each threshold. */
+    const float positions[] = {0.30f, 0.20f, 0.14f, -0.19f, 0.20f, 0.30f};
     const int sides[] = {16, 16, 620, 620, 620, 16};
     for (size_t i = 0; i < sizeof positions / sizeof positions[0]; ++i) {
         sim->tracks[1].east = positions[i];
