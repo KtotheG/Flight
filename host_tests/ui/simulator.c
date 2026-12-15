@@ -1019,7 +1019,7 @@ static void test_restyle(simulation *sim, const char *shots)
 {
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
     /* Root tail: top bar, bottom bar, banner, legend, find panel, follow chip. */
-    lv_obj_t *topbar = lv_obj_get_child(root, -6), *bottom = lv_obj_get_child(root, -7);
+    lv_obj_t *topbar = lv_obj_get_child(root, -6), *bottom = lv_obj_get_child(root, -5);
     lv_obj_t *banner = lv_obj_get_child(root, -4), *legend = lv_obj_get_child(root, -3);
     lv_obj_t *find = lv_obj_get_child(root, -2), *chip = lv_obj_get_child(root, -1);
     char path[512];
