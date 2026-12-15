@@ -1,6 +1,6 @@
 # HANDOFF for ChatGPT / Codex: Flight Core (Grok) work in progress
 
-Last updated: 2026-12-14 16:02 America/Phoenix (MST) by ChatGPT / Flight.
+Last updated: 2026-12-14 19:49 America/Phoenix (MST) by ChatGPT / Flight.
 Update this file at every milestone. If it disagrees with the git history, trust git and fix this file.
 
 ## 1. Goal
@@ -368,3 +368,9 @@ Keith decided on Dec 14, 2026 that KtotheG/Flight stays public permanently; the 
 - Implemented runner-only harness fixes in batch-c/a4_recovery.py and batch-c/a4-recovery.sh: fault cycles ahead of providers, single 5s-backoff retry on status 0/5xx, strict independent fault/live/abort gates, and C6 bridge plus 60s smoke before 5400s stability. Historical log classifier replay 8/8 expected verdicts; production firmware unchanged.
 - MSI C-A4-RECOVERY workflow commit `3d52a867af53f33aebdc3c66ffa4e60d0a76e10d`; run 49416247042 observed in progress. Full corrected execution pending; do not claim pass or repeat dispatch. Evidence note PR #72 head `0260cd221e26cd6413bc8a06600f42d3c1a243ac`.
 - NEXT: collect A4 artifacts, verify both targeted trials and dual-chip stability independently; keep original result intact. #69 documentation-only head will change with this update; exact-head review/CI recheck required.
+
+
+## 2026-12-14 evening — implementation and A4 result
+- PR #69: implemented full marker bounds panel positioning and callsign refresh in commits b0b4ac54231d064938422a5daf248bc846ca0ae5 and 2410246265ec0f674490edb7598ecd986c53d63d (regression tests). Changes are on the inherited PR branch, no shared-contract changes. CI and independent exact-head review pending; no merge.
+- A4 recovery run 49416247042 completed SUCCESS: oracle self-test 8/8, targeted emulator matrix 2/2, 24/24 reconnect cycles and both live provider gates PASS, 60s smoke and 5400s stability rc=0. Artifact 16832237803. Original matrix remains historical 6/8; no physical claims. Queue marked PASS. B1 targeted correction validated; full regression on final integrated head remains.
+- NEXT: #69 exact-head CI and reviewer CLEAR/HOLD; rebase downstream branches only after #69 lands; address #70 Find and #71 save/queue/trail findings; dispatch remaining independent MSI orders as ready.
