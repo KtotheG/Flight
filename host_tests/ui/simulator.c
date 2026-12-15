@@ -1230,6 +1230,44 @@ static void test_restyle(simulation *sim, const char *shots)
 }
 
 
+/* Regression: start following an offscreen aircraft; the animation must not
+ * resurrect an old label in a reused marker slot, and missing target resets home. */
+static void test_follow_offscreen(simulation *sim)
+{
+    restyle_view(sim);
+    flight_ui_restore(sim->ui, 250, false, 0);
+    sim->view.selected_id = "abcdef";
+    sim->view.detail = "follow fixture";
+    sim->view.follow = "FOLLOWING SWA1423";
+    restyle_tracks[0].east = 1.4f;
+    restyle_tracks[0].north = 0.2f;
+    restyle_tracks[1].id = "123abc";
+    restyle_tracks[1].label = "NEWTRACK";
+    restyle_tracks[1].east = 1.5f;
+    restyle_tracks[1].north = 0.2f;
+    if (!flight_ui_render(sim->ui, &sim->view)) fail("offscreen follow selection lost");
+    for (unsigned i = 0; i < 48; ++i) pump();
+    float e, n;
+    flight_ui_get_view(sim->ui, &e, &n);
+    if (fabsf(e - 1.4f) > 0.01f || fabsf(n - 0.2f) > 0.01f)
+        fail("follow camera did not reach offscreen aircraft");
+    lv_obj_t *map = lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 0), 0);
+    bool fresh = false;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(map); ++i) {
+        lv_obj_t *obj = lv_obj_get_child(map, (int32_t)i);
+        if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN) || !lv_obj_check_type(obj, &lv_button_class)) continue;
+        lv_obj_t *label = lv_obj_get_child(obj, 0);
+        if (label && lv_obj_check_type(label, &lv_label_class) &&
+            !strcmp(lv_label_get_text(label), "NEWTRACK")) fresh = true;
+    }
+    if (!fresh) fail("panned-in aircraft has stale or missing identity");
+    sim->view.track_count = 0;
+    flight_ui_render(sim->ui, &sim->view);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    flight_ui_get_view(sim->ui, &e, &n);
+    if (fabsf(e) > 0.01f || fabsf(n) > 0.01f) fail("missing followed aircraft did not restore home");
+}
+
 /* ---- Follow view sequence (host simulator, simulated traffic) ----
  * FLIGHT_SIM_FOLLOW_DIR=<dir> [FLIGHT_SIM_FOLLOW_PHOTO=1] [FLIGHT_SIM_AERIAL=...] [FLIGHT_SIM_LIGHTS=...]
  * Writes frame-%04d.bmp. Timeline (30 fps):
@@ -1357,6 +1395,7 @@ int main(int argc, char **argv)
     if (testing) {
         test(&sim);
         test_restyle(&sim, NULL);
+        test_follow_offscreen(&sim);
         flight_ui_destroy(sim.ui);
         lv_deinit();
         return EXIT_SUCCESS;
