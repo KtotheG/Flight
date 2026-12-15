@@ -1019,7 +1019,7 @@ static void test_restyle(simulation *sim, const char *shots)
 {
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
     /* Root tail: top bar, bottom bar, banner, legend, find panel, follow chip. */
-    lv_obj_t *topbar = lv_obj_get_child(root, -6), *bottom = lv_obj_get_child(root, -5);
+    lv_obj_t *topbar = lv_obj_get_child(root, -6), *bottom = lv_obj_get_child(root, -7);
     lv_obj_t *banner = lv_obj_get_child(root, -4), *legend = lv_obj_get_child(root, -3);
     lv_obj_t *find = lv_obj_get_child(root, -2), *chip = lv_obj_get_child(root, -1);
     char path[512];
@@ -1126,11 +1126,19 @@ static void test_restyle(simulation *sim, const char *shots)
     if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN)) fail("legend did not reopen");
     click(960, 15);
     if (!lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN)) fail("settings opened behind the legend");
-    if (lv_obj_has_flag(lv_obj_get_child(root, -5), LV_OBJ_FLAG_HIDDEN)) fail("settings did not open");
+    if (lv_obj_has_flag(lv_obj_get_child(root, -7), LV_OBJ_FLAG_HIDDEN)) fail("settings did not open");
     click(820, 15);
-    if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(lv_obj_get_child(root, -5), LV_OBJ_FLAG_HIDDEN))
+    if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(lv_obj_get_child(root, -7), LV_OBJ_FLAG_HIDDEN))
         fail("legend must close settings");
-    click(820, 15);
+    /* FIND (above settings) closes settings; settings closes FIND. */
+    click(960, 15);
+    click(487, 15);
+    if (lv_obj_has_flag(find, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(lv_obj_get_child(root, -7), LV_OBJ_FLAG_HIDDEN))
+        fail("FIND must close settings");
+    click(960, 15);
+    if (!lv_obj_has_flag(find, LV_OBJ_FLAG_HIDDEN) || lv_obj_has_flag(lv_obj_get_child(root, -7), LV_OBJ_FLAG_HIDDEN))
+        fail("settings must close FIND");
+    click(960, 15);
     /* Alert toggles. */
     click(572, 15);
     expect(sim, FLIGHT_UI_ALERTS, 2, "", before + 4);

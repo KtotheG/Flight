@@ -779,6 +779,7 @@ static void settings_clicked(lv_event_t *event)
     visible(ui->keyboard, false);
     /* The legend is created after the settings card and would hide it. */
     if (ui->legend) visible(ui->legend, false);
+    if (ui->find) visible(ui->find, false);
     visible(ui->settings, lv_obj_has_flag(ui->settings, LV_OBJ_FLAG_HIDDEN));
 }
 
@@ -1188,6 +1189,7 @@ static void legend_toggle(lv_event_t *e)
     if (open) {
         visible(ui->settings, false);
         visible(ui->keyboard, false);
+        visible(ui->find, false);
     }
     visible(ui->legend, open);
 }
@@ -1237,7 +1239,13 @@ static void find_toggle(lv_event_t *e)
 {
     flight_ui *ui = lv_event_get_user_data(e);
     const bool show = lv_obj_has_flag(ui->find, LV_OBJ_FLAG_HIDDEN);
-    if (show) lv_textarea_set_text(ui->find_text, "");
+    if (show) {
+        /* Full-screen overlays never stack: FIND sits above the legend and settings, so close them. */
+        visible(ui->legend, false);
+        visible(ui->settings, false);
+        visible(ui->keyboard, false);
+        lv_textarea_set_text(ui->find_text, "");
+    }
     visible(ui->find, show);
 }
 

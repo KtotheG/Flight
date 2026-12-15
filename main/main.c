@@ -847,6 +847,8 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
                 int score = flight_find_match(find_query, a->callsign, a->hex);
                 if (score > best) {
                     best = score;
+                    /* A fresh follow starts a fresh trail, not a line back to an old session. */
+                    if (strcmp(follow_hex, a->hex)) flight_trail_reset(&follow_trail, a->hex);
                     memcpy(selected, a->hex, sizeof selected);
                     memcpy(follow_hex, a->hex, sizeof follow_hex);
                 }
