@@ -911,7 +911,9 @@ static void test(simulation *sim)
     /* East/west jitter should not move Close out from under the finger when
      * the selected marker is clear of both possible card locations. */
     /* Right by default; left only when the plane would be under the right panel. */
-    const float positions[] = {0.30f, 0.24f, 0.20f, -0.19f, 0.24f, 0.30f};
+    /* Marker half-width is 47 px: overlap begins above east 61/300;
+     * return hysteresis ends at 45/300. Exercise both sides of each threshold. */
+    const float positions[] = {0.30f, 0.20f, 0.14f, -0.19f, 0.20f, 0.30f};
     const int sides[] = {16, 16, 620, 620, 620, 16};
     for (size_t i = 0; i < sizeof positions / sizeof positions[0]; ++i) {
         sim->tracks[1].east = positions[i];
@@ -1063,6 +1065,32 @@ static void test_restyle(simulation *sim, const char *shots)
         fail("highlight ring is not on the plane whose details are shown");
     if (lv_obj_get_x(card) != 620) fail("panel must default to the right side");
     if (shots) { pump(); snprintf(path, sizeof path, "%s/b-plane-selected.bmp", shots); capture(path); }
+    /* Refresh the title without changing selection, including the hex fallback. */
+    lv_obj_t *title = lv_obj_get_child(card, 0);
+    restyle_tracks[1].label = "";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (strcmp(lv_label_get_text(title), "AIRCRAFT  /  a1b2c3")) fail("missing callsign fallback");
+    restyle_tracks[1].label = "NEW172";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (strcmp(lv_label_get_text(title), "AIRCRAFT  /  NEW172")) fail("same-ID callsign refresh");
+    restyle_tracks[1].label = "N172SP";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (strcmp(lv_label_get_text(title), "AIRCRAFT  /  N172SP")) fail("same-ID changed callsign");
+    /* The marker's lower label overlaps the card although its center is above it. */
+    restyle_tracks[1].east = 0.62f;
+    restyle_tracks[1].north = 0.72f;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_get_x(card) != 16) fail("panel obscures aircraft label above card");
+    restyle_tracks[1].east = -0.42f;
+    restyle_tracks[1].north = 0.38f;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_get_x(card) != 620) fail("panel did not return right after clear");
+    if (sim->events != before + 1) fail("refresh changed selection");
     /* Tapping empty map closes the panel. */
     click(560, 150);
     expect(sim, FLIGHT_UI_TRACK, 0, "", before + 2);
@@ -1093,6 +1121,16 @@ static void test_restyle(simulation *sim, const char *shots)
     if (strcmp(lv_label_get_text(lv_obj_get_child(bottom, 3)), "RANGE 1 NM")) fail("range text");
     flight_ui_restore(sim->ui, 250, false, 0);
     restyle_view(sim);
+    /* Legend and settings never stack: opening one closes the other. */
+    click(820, 15);
+    if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN)) fail("legend did not reopen");
+    click(960, 15);
+    if (!lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN)) fail("settings opened behind the legend");
+    if (lv_obj_has_flag(lv_obj_get_child(root, -5), LV_OBJ_FLAG_HIDDEN)) fail("settings did not open");
+    click(820, 15);
+    if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(lv_obj_get_child(root, -5), LV_OBJ_FLAG_HIDDEN))
+        fail("legend must close settings");
+    click(820, 15);
     /* Alert toggles. */
     click(572, 15);
     expect(sim, FLIGHT_UI_ALERTS, 2, "", before + 4);
