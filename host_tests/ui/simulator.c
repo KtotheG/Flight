@@ -1119,6 +1119,16 @@ static void test_restyle(simulation *sim, const char *shots)
     if (strcmp(lv_label_get_text(lv_obj_get_child(bottom, 3)), "RANGE 1 NM")) fail("range text");
     flight_ui_restore(sim->ui, 250, false, 0);
     restyle_view(sim);
+    /* Legend and settings never stack: opening one closes the other. */
+    click(820, 15);
+    if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN)) fail("legend did not reopen");
+    click(960, 15);
+    if (!lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN)) fail("settings opened behind the legend");
+    if (lv_obj_has_flag(lv_obj_get_child(root, -5), LV_OBJ_FLAG_HIDDEN)) fail("settings did not open");
+    click(820, 15);
+    if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(lv_obj_get_child(root, -5), LV_OBJ_FLAG_HIDDEN))
+        fail("legend must close settings");
+    click(820, 15);
     /* Alert toggles. */
     click(572, 15);
     expect(sim, FLIGHT_UI_ALERTS, 2, "", before + 4);

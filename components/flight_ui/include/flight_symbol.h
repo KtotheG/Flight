@@ -80,6 +80,7 @@ typedef struct {
     bool primed;
     int64_t new_until;
     char new_text[40];
+    char new_hex[7];      /* aircraft that raised new_text; the notice ends when it is no longer fresh */
 } flight_alert_state;
 
 static inline bool flight_alert_seen(flight_alert_state *s, const char *hex, bool remember)
@@ -99,15 +100,16 @@ static inline bool flight_alert_seen(flight_alert_state *s, const char *hex, boo
  * restart does not flood "new aircraft" notices. Emergencies win. */
 static inline const char *flight_alert_scan(flight_alert_state *s, const flight_alert_input *in,
                                             size_t count, int64_t now, char *out, size_t cap,
-                                            bool *emergency)
+                                            bool *emergency, unsigned enabled)
 {
     *emergency = false;
     const char *result = NULL;
+    bool new_still_fresh = false;
     for (size_t i = 0; i < count; ++i) {
         const flight_alert_input *a = &in[i];
         if (!a->hex || strlen(a->hex) != 6) continue;
         const char *code = flight_squawk_emergency(a->squawk);
-        if (a->eligible && (code || a->emergency_flag) && !*emergency) {
+        if ((enabled & FLIGHT_ALERTS_EMERGENCY) && a->eligible && (code || a->emergency_flag) && !*emergency) {
             snprintf(out, cap, "%s  %s  SQUAWK %s", code ? code : "EMERGENCY",
                      a->label ? a->label : a->hex, a->squawk && a->squawk[0] ? a->squawk : "----");
             *emergency = true;
@@ -116,11 +118,15 @@ static inline const char *flight_alert_scan(flight_alert_state *s, const flight_
         if (!flight_alert_seen(s, a->hex, a->eligible) && a->eligible && s->primed) {
             snprintf(s->new_text, sizeof s->new_text, "NEW AIRCRAFT  %.16s", a->label ? a->label : a->hex);
             s->new_until = now + FLIGHT_ALERT_NEW_SHOW_S;
+            snprintf(s->new_hex, sizeof s->new_hex, "%.6s", a->hex);
         }
+        if (a->eligible && !strcmp(a->hex, s->new_hex)) new_still_fresh = true;
     }
     s->primed = true;
     if (result) return result;
-    if (s->new_text[0] && now < s->new_until) {
+    /* A disabled or stale-source notice never masks, and an emergency never hides, the other kind. */
+    if (!new_still_fresh) s->new_until = 0;
+    if ((enabled & FLIGHT_ALERTS_NEW) && s->new_text[0] && now < s->new_until) {
         snprintf(out, cap, "%s", s->new_text);
         return out;
     }

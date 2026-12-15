@@ -309,35 +309,8 @@ static void basemap_draw(lv_event_t *event)
         line.p2.y = cy - ((radius - length) * c) / LV_TRIGO_SIN_MAX;
         lv_draw_line(layer, &line);
     }
-
-    lv_draw_label_dsc_t text;
-    lv_draw_label_dsc_init(&text);
-    text.color = ink;
-    text.opa = 200;
-    text.font = lv_font_get_default();
-    text.align = LV_TEXT_ALIGN_CENTER;
-    text.text_local = 1;
-    static const char *const cardinals[4] = {"N", "E", "S", "W"};
-    for (int i = 0; i < 4; ++i) {
-        int32_t s = lv_trigo_sin(i * 90), c = lv_trigo_sin(i * 90 + 90);
-        int tx = cx + ((radius - 36) * s) / LV_TRIGO_SIN_MAX, ty = cy - ((radius - 36) * c) / LV_TRIGO_SIN_MAX;
-        lv_area_t at_area = {tx - 14, ty - 10, tx + 14, ty + 10};
-        text.text = cardinals[i];
-        lv_draw_label(layer, &text, &at_area);
-    }
-    /* Distance of each ring from the home position, along the east axis. */
-    const unsigned tenths = ranges[ui->range_index];
-    for (unsigned ring = 1; ring <= 3; ++ring) {
-        unsigned value = (tenths * ring * 2 + 3) / 6;
-        char label_text[16];
-        if (value % 10) snprintf(label_text, sizeof label_text, "%u.%u NM", value / 10, value % 10);
-        else snprintf(label_text, sizeof label_text, "%u NM", value / 10);
-        int tx = cx + (int)ring * step + 6;
-        lv_area_t at_area = {tx, cy + 4, tx + 70, cy + 24};
-        text.align = LV_TEXT_ALIGN_LEFT;
-        text.text = label_text;
-        lv_draw_label(layer, &text, &at_area);
-    }
+    /* Cardinals and ring distances are real widgets (compass[], ring_labels[]) so every map
+     * mode shows them exactly once; the vector basemap must not draw a second set. */
 }
 
 /* ---- Smooth night lights --------------------------------------------------------
@@ -798,6 +771,8 @@ static void settings_clicked(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
     visible(ui->keyboard, false);
+    /* The legend is created after the settings card and would hide it. */
+    if (ui->legend) visible(ui->legend, false);
     visible(ui->settings, lv_obj_has_flag(ui->settings, LV_OBJ_FLAG_HIDDEN));
 }
 
@@ -1203,7 +1178,12 @@ void flight_ui_set_alerts(flight_ui *ui, unsigned alerts)
 static void legend_toggle(lv_event_t *e)
 {
     flight_ui *ui = lv_event_get_user_data(e);
-    visible(ui->legend, lv_obj_has_flag(ui->legend, LV_OBJ_FLAG_HIDDEN));
+    const bool open = lv_obj_has_flag(ui->legend, LV_OBJ_FLAG_HIDDEN);
+    if (open) {
+        visible(ui->settings, false);
+        visible(ui->keyboard, false);
+    }
+    visible(ui->legend, open);
 }
 
 static void legend_range_clicked(lv_event_t *e)
