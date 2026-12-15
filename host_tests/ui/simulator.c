@@ -1061,6 +1061,32 @@ static void test_restyle(simulation *sim, const char *shots)
         fail("highlight ring is not on the plane whose details are shown");
     if (lv_obj_get_x(card) != 620) fail("panel must default to the right side");
     if (shots) { pump(); snprintf(path, sizeof path, "%s/b-plane-selected.bmp", shots); capture(path); }
+    /* Refresh the title without changing selection, including the hex fallback. */
+    lv_obj_t *title = lv_obj_get_child(card, 0);
+    restyle_tracks[1].label = "";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (strcmp(lv_label_get_text(title), "AIRCRAFT  /  a1b2c3")) fail("missing callsign fallback");
+    restyle_tracks[1].label = "NEW172";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (strcmp(lv_label_get_text(title), "AIRCRAFT  /  NEW172")) fail("same-ID callsign refresh");
+    restyle_tracks[1].label = "N172SP";
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (strcmp(lv_label_get_text(title), "AIRCRAFT  /  N172SP")) fail("same-ID changed callsign");
+    /* The marker's lower label overlaps the card although its center is above it. */
+    restyle_tracks[1].east = 0.62f;
+    restyle_tracks[1].north = 0.72f;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_get_x(card) != 16) fail("panel obscures aircraft label above card");
+    restyle_tracks[1].east = -0.42f;
+    restyle_tracks[1].north = 0.38f;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_get_x(card) != 620) fail("panel did not return right after clear");
+    if (sim->events != before + 1) fail("refresh changed selection");
     /* Tapping empty map closes the panel. */
     click(560, 150);
     expect(sim, FLIGHT_UI_TRACK, 0, "", before + 2);
