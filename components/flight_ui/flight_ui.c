@@ -131,6 +131,12 @@ struct flight_ui {
     lv_obj_t *compass[4], *ring_labels[3];
     lv_obj_t *legend, *banner;
     unsigned alerts;
+    /* Feature 2 / 3 */
+    lv_obj_t *range_buttons, *alt_buttons;
+    unsigned alt_filter;
+    lv_obj_t *find, *find_text, *follow_chip, *trail_layer;
+    float trail[FLIGHT_UI_TRAIL_POINTS][2];
+    size_t trail_count;
 };
 
 static lv_obj_t *at(lv_obj_t *object, int x, int y, int w, int h)
@@ -773,6 +779,7 @@ static void settings_clicked(lv_event_t *event)
     visible(ui->keyboard, false);
     /* The legend is created after the settings card and would hide it. */
     if (ui->legend) visible(ui->legend, false);
+    if (ui->find) visible(ui->find, false);
     visible(ui->settings, lv_obj_has_flag(ui->settings, LV_OBJ_FLAG_HIDDEN));
 }
 
@@ -1182,6 +1189,7 @@ static void legend_toggle(lv_event_t *e)
     if (open) {
         visible(ui->settings, false);
         visible(ui->keyboard, false);
+        visible(ui->find, false);
     }
     visible(ui->legend, open);
 }
@@ -1200,6 +1208,76 @@ static void legend_range_clicked(lv_event_t *e)
     update_range_text(ui);
     visible(ui->legend, false);
     emit(ui, FLIGHT_UI_RANGE, ranges[index], NULL);
+}
+
+static void mark_checked(lv_obj_t *row, unsigned index)
+{
+    for (uint32_t i = 0; i < lv_obj_get_child_count(row); ++i) {
+        if (i == index) lv_obj_add_state(lv_obj_get_child(row, (int32_t)i), LV_STATE_CHECKED);
+        else lv_obj_remove_state(lv_obj_get_child(row, (int32_t)i), LV_STATE_CHECKED);
+    }
+}
+
+void flight_ui_set_alt_filter(flight_ui *ui, unsigned filter)
+{
+    if (!ui) return;
+    ui->alt_filter = filter < FLIGHT_ALT_FILTER_COUNT ? filter : FLIGHT_ALT_ALL;
+    mark_checked(ui->alt_buttons, ui->alt_filter);
+    update_range_text(ui);
+}
+
+static void alt_filter_clicked(lv_event_t *e)
+{
+    flight_ui *ui = lv_event_get_user_data(e);
+    unsigned index = (unsigned)lv_obj_get_index(lv_event_get_target(e));
+    flight_ui_set_alt_filter(ui, index);
+    visible(ui->legend, false);
+    emit(ui, FLIGHT_UI_ALT_FILTER, ui->alt_filter, NULL);
+}
+
+static void find_toggle(lv_event_t *e)
+{
+    flight_ui *ui = lv_event_get_user_data(e);
+    const bool show = lv_obj_has_flag(ui->find, LV_OBJ_FLAG_HIDDEN);
+    if (show) {
+        /* Full-screen overlays never stack: FIND sits above the legend and settings, so close them. */
+        visible(ui->legend, false);
+        visible(ui->settings, false);
+        visible(ui->keyboard, false);
+        lv_textarea_set_text(ui->find_text, "");
+    }
+    visible(ui->find, show);
+}
+
+static void find_submit(lv_event_t *e)
+{
+    flight_ui *ui = lv_event_get_user_data(e);
+    const char *text = lv_textarea_get_text(ui->find_text);
+    visible(ui->find, false);
+    if (lv_event_get_code(e) == LV_EVENT_CANCEL || !text[0]) return;
+    char query[9];
+    if (flight_find_normalize(text, query)) emit(ui, FLIGHT_UI_FIND, 0, query);
+}
+
+static void trail_draw(lv_event_t *e)
+{
+    flight_ui *ui = lv_event_get_user_data(e);
+    if (ui->trail_count < 2) return;
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(lv_event_get_target(e), &a);
+    const float cx = a.x1 + FLIGHT_UI_WIDTH / 2.0f, cy = a.y1 + FLIGHT_UI_HEIGHT / 2.0f, k = FLIGHT_UI_HEIGHT / 2.0f;
+    lv_draw_line_dsc_t line;
+    lv_draw_line_dsc_init(&line);
+    line.color = lv_color_hex(UI_CYAN);
+    line.width = 3;
+    line.round_start = line.round_end = 1;
+    for (size_t i = 1; i < ui->trail_count; ++i) {
+        line.p1 = (lv_point_precise_t){cx + ui->trail[i - 1][0] * k, cy - ui->trail[i - 1][1] * k};
+        line.p2 = (lv_point_precise_t){cx + ui->trail[i][0] * k, cy - ui->trail[i][1] * k};
+        line.opa = (lv_opa_t)(80 + 175 * i / ui->trail_count); /* older segments fade */
+        lv_draw_line(layer, &line);
+    }
 }
 
 static void legend_symbol_draw(lv_event_t *e)
@@ -1293,10 +1371,57 @@ static void create_chrome(flight_ui *ui)
         char text[16];
         if (ranges[i] % 10) snprintf(text, sizeof text, "%u.%u NM", ranges[i] / 10, ranges[i] % 10);
         else snprintf(text, sizeof text, "%u NM", ranges[i] / 10);
-        button(row, (int)i * 108, 2, 100, text, legend_range_clicked, ui);
+        lv_obj_t *b = button(row, (int)i * 108, 2, 100, text, legend_range_clicked, ui);
+        lv_obj_set_style_bg_color(b, lv_color_hex(0x0e7490), LV_STATE_CHECKED);
     }
+    ui->range_buttons = row;
+    lv_obj_t *alt_head = label(ui->legend, 24, 462, 400, "ALTITUDE FILTER");
+    lv_obj_set_style_text_color(alt_head, lv_color_hex(UI_CYAN), 0);
+    lv_obj_t *alt_row = panel(ui->legend, 24, 486, 600, 46);
+    lv_obj_set_style_bg_opa(alt_row, LV_OPA_TRANSP, 0);
+    for (unsigned i = 0; i < FLIGHT_ALT_FILTER_COUNT; ++i) {
+        lv_obj_t *b = button(alt_row, (int)i * 108, 2, 100, flight_alt_filter_label(i), alt_filter_clicked, ui);
+        lv_obj_set_style_bg_color(b, lv_color_hex(0x0e7490), LV_STATE_CHECKED);
+    }
+    ui->alt_buttons = alt_row;
     button(ui->legend, 880, 480, 120, "Close", legend_toggle, ui);
     visible(ui->legend, false);
+
+    /* Find a flight (feature 3). */
+    lv_obj_t *find_button = button(ui->topbar, 446, 3, 82, LV_SYMBOL_EYE_OPEN " FIND", find_toggle, ui);
+    lv_obj_set_height(find_button, 24);
+    ui->find = panel(ui->root, 0, 30, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT - 54);
+    chrome(ui->find, 245);
+    lv_obj_set_style_radius(ui->find, 0, 0);
+    lv_obj_t *find_head = label(ui->find, 24, 16, 700, "FIND AND FOLLOW A FLIGHT   (callsign, flight number or ICAO hex)");
+    lv_obj_set_style_text_color(find_head, lv_color_hex(UI_CYAN), 0);
+    ui->find_text = at(lv_textarea_create(ui->find), 24, 48, 420, 44);
+    lv_textarea_set_one_line(ui->find_text, true);
+    lv_textarea_set_max_length(ui->find_text, 8);
+    lv_textarea_set_accepted_chars(ui->find_text, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789");
+    lv_textarea_set_placeholder_text(ui->find_text, "e.g. SWA1423");
+    lv_obj_set_style_bg_color(ui->find_text, lv_color_hex(UI_NAVY2), 0);
+    lv_obj_set_style_border_color(ui->find_text, lv_color_hex(UI_CYAN), 0);
+    button(ui->find, 460, 49, 120, "Find", find_submit, ui);
+    button(ui->find, 596, 49, 120, "Cancel", find_toggle, ui);
+    lv_obj_t *find_keys = at(lv_keyboard_create(ui->find), 24, 110, 976, 300);
+    lv_keyboard_set_mode(find_keys, LV_KEYBOARD_MODE_TEXT_UPPER);
+    lv_keyboard_set_textarea(find_keys, ui->find_text);
+    lv_obj_set_style_bg_color(find_keys, lv_color_hex(UI_NAVY), 0);
+    lv_obj_set_style_bg_color(find_keys, lv_color_hex(UI_NAVY2), LV_PART_ITEMS);
+    lv_obj_set_style_text_color(find_keys, lv_color_hex(UI_TEXT), LV_PART_ITEMS);
+    lv_obj_add_event_cb(find_keys, find_submit, LV_EVENT_READY, ui);
+    lv_obj_add_event_cb(find_keys, find_submit, LV_EVENT_CANCEL, ui);
+    small_text(label(ui->find, 24, 424, 960, "Following keeps the flight selected and draws the path it has flown "
+                     "(last 128 positions). Close its panel or tap the map to stop."));
+    visible(ui->find, false);
+    ui->follow_chip = label(ui->root, 12, 36, LV_SIZE_CONTENT, "");
+    lv_obj_set_style_bg_color(ui->follow_chip, lv_color_hex(0x0e7490), 0);
+    lv_obj_set_style_bg_opa(ui->follow_chip, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(ui->follow_chip, lv_color_white(), 0);
+    lv_obj_set_style_pad_all(ui->follow_chip, 4, 0);
+    lv_obj_set_style_radius(ui->follow_chip, 4, 0);
+    visible(ui->follow_chip, false);
     ui->alerts = FLIGHT_ALERTS_DEFAULT;
     apply_alert_toggles(ui);
 }
@@ -1309,8 +1434,11 @@ static void update_range_text(flight_ui *ui)
     if (r % 10) snprintf(text, sizeof text, "%u.%u NM  " LV_SYMBOL_LIST, r / 10, r % 10);
     else snprintf(text, sizeof text, "%u NM  " LV_SYMBOL_LIST, r / 10);
     lv_label_set_text(ui->top_range, text);
-    if (r % 10) lv_label_set_text_fmt(ui->bottom_range, "RANGE %u.%u NM", r / 10, r % 10);
-    else lv_label_set_text_fmt(ui->bottom_range, "RANGE %u NM", r / 10);
+    char alt[24] = "";
+    if (ui->alt_filter) snprintf(alt, sizeof alt, "  |  ALT %s", flight_alt_filter_label(ui->alt_filter));
+    if (r % 10) lv_label_set_text_fmt(ui->bottom_range, "RANGE %u.%u NM%s", r / 10, r % 10, alt);
+    else lv_label_set_text_fmt(ui->bottom_range, "RANGE %u NM%s", r / 10, alt);
+    if (ui->range_buttons) mark_checked(ui->range_buttons, ui->range_index);
     for (unsigned i = 0; i < 3; ++i) {
         const unsigned t = r * (i + 1); /* tenths x 3 */
         if (t % 30 == 0) lv_label_set_text_fmt(ui->ring_labels[i], "%u", t / 30);
@@ -1376,6 +1504,11 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
         lv_obj_set_style_bg_opa(ui->ring_labels[i], LV_OPA_70, 0);
         lv_obj_set_style_pad_hor(ui->ring_labels[i], 3, 0);
     }
+    ui->trail_layer = lv_label_create(ui->map); /* label class keeps the sweep the last plain object */
+    lv_label_set_text(ui->trail_layer, "");
+    at(ui->trail_layer, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    lv_obj_remove_flag(ui->trail_layer, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(ui->trail_layer, trail_draw, LV_EVENT_DRAW_MAIN_END, ui);
     ui->sweep = panel(ui->map, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
     lv_obj_set_style_bg_opa(ui->sweep, LV_OPA_TRANSP, 0);
     lv_obj_remove_flag(ui->sweep, LV_OBJ_FLAG_CLICKABLE);
@@ -1521,7 +1654,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     ui->custom_rgb = -1;
     lv_obj_set_style_text_color(ui->root, lv_color_hex(UI_TEXT), 0);
     create_chrome(ui);
-    update_range_text(ui);
+    flight_ui_set_alt_filter(ui, FLIGHT_ALT_ALL);
     flight_ui_set_ring_color(ui, FLIGHT_RING_WHITE);
     show_controls(ui, false);
     apply_mode(ui);
@@ -1637,6 +1770,16 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         lv_obj_set_style_border_color(ui->banner, lv_color_hex(view->alert_emergency ? 0xffffff : UI_CYAN), 0);
     }
     visible(ui->banner, banner);
+    const bool follow = view->follow && view->follow[0];
+    if (follow && strcmp(lv_label_get_text(ui->follow_chip), view->follow))
+        lv_label_set_text(ui->follow_chip, view->follow);
+    visible(ui->follow_chip, follow);
+    size_t points = view->trail ? LV_MIN(view->trail_points, (size_t)FLIGHT_UI_TRAIL_POINTS) : 0;
+    if (points != ui->trail_count || (points && memcmp(ui->trail, view->trail, points * 2 * sizeof(float)))) {
+        if (points) memcpy(ui->trail, view->trail, points * 2 * sizeof(float));
+        ui->trail_count = points;
+        lv_obj_invalidate(ui->trail_layer);
+    }
     const char *report = view->weather ? view->weather : "Weather unavailable";
     if (strcmp(lv_label_get_text(ui->weather), report) != 0) {
         lv_label_set_text(ui->weather, report);

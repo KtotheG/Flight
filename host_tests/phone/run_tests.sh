@@ -17,6 +17,6 @@ test -s "$temp/phone_expiry.inc"
     -fno-sanitize-recover=all -Icomponents/flight_ui/include host_tests/phone/test_color.c -o "$temp/test_color"
 "$temp/test_color"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
-    -fno-sanitize-recover=all -Icomponents/flight_ui/include host_tests/phone/test_symbol.c -o "$temp/test_symbol"
+    -fno-sanitize-recover=all -Icomponents/flight_ui/include host_tests/phone/test_symbol.c -o "$temp/test_symbol" -lm
 "$temp/test_symbol"
 "$out"

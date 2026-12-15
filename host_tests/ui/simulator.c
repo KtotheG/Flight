@@ -427,7 +427,7 @@ static void test(simulation *sim)
     pump();
     /* Keep the timestamp between map credit and the movable inspector. */
     /* The restyle appends four chrome children (top bar, bottom bar, banner, legend). */
-    lv_obj_t *caption = lv_obj_get_child(root, -8);
+    lv_obj_t *caption = lv_obj_get_child(root, -10);
     lv_area_t bounds, credit;
     lv_obj_get_coords(caption, &bounds);
     lv_obj_get_coords(lv_obj_get_child(root, 2), &credit);
@@ -1018,8 +1018,10 @@ static void fail(const char *why)
 static void test_restyle(simulation *sim, const char *shots)
 {
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
-    lv_obj_t *topbar = lv_obj_get_child(root, -4), *bottom = lv_obj_get_child(root, -3);
-    lv_obj_t *banner = lv_obj_get_child(root, -2), *legend = lv_obj_get_child(root, -1);
+    /* Root tail: top bar, bottom bar, banner, legend, find panel, follow chip. */
+    lv_obj_t *topbar = lv_obj_get_child(root, -6), *bottom = lv_obj_get_child(root, -5);
+    lv_obj_t *banner = lv_obj_get_child(root, -4), *legend = lv_obj_get_child(root, -3);
+    lv_obj_t *find = lv_obj_get_child(root, -2), *chip = lv_obj_get_child(root, -1);
     char path[512];
     if (!lv_obj_has_flag(lv_obj_get_child(root, 3), LV_OBJ_FLAG_HIDDEN)) click(950, 550);
     flight_ui_restore(sim->ui, 250, false, 0);
@@ -1124,11 +1126,19 @@ static void test_restyle(simulation *sim, const char *shots)
     if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN)) fail("legend did not reopen");
     click(960, 15);
     if (!lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN)) fail("settings opened behind the legend");
-    if (lv_obj_has_flag(lv_obj_get_child(root, -5), LV_OBJ_FLAG_HIDDEN)) fail("settings did not open");
+    if (lv_obj_has_flag(lv_obj_get_child(root, -7), LV_OBJ_FLAG_HIDDEN)) fail("settings did not open");
     click(820, 15);
-    if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(lv_obj_get_child(root, -5), LV_OBJ_FLAG_HIDDEN))
+    if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(lv_obj_get_child(root, -7), LV_OBJ_FLAG_HIDDEN))
         fail("legend must close settings");
-    click(820, 15);
+    /* FIND (above settings) closes settings; settings closes FIND. */
+    click(960, 15);
+    click(487, 15);
+    if (lv_obj_has_flag(find, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(lv_obj_get_child(root, -7), LV_OBJ_FLAG_HIDDEN))
+        fail("FIND must close settings");
+    click(960, 15);
+    if (!lv_obj_has_flag(find, LV_OBJ_FLAG_HIDDEN) || lv_obj_has_flag(lv_obj_get_child(root, -7), LV_OBJ_FLAG_HIDDEN))
+        fail("settings must close FIND");
+    click(960, 15);
     /* Alert toggles. */
     click(572, 15);
     expect(sim, FLIGHT_UI_ALERTS, 2, "", before + 4);
@@ -1149,8 +1159,51 @@ static void test_restyle(simulation *sim, const char *shots)
     sim->view.alert = NULL;
     flight_ui_render(sim->ui, &sim->view);
     pump();
+    /* Feature 2: altitude filter from the legend, shown in the bottom bar. */
+    unsigned base = sim->events;
+    click(820, 15);
+    click(24 + 2 * 108 + 50, 30 + 486 + 23);
+    expect(sim, FLIGHT_UI_ALT_FILTER, 2, "", base + 1);
+    if (!lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN) ||
+        strcmp(lv_label_get_text(lv_obj_get_child(bottom, 3)), "RANGE 25 NM  |  ALT < 10k ft"))
+        fail("altitude filter selection");
+    flight_ui_set_alt_filter(sim->ui, 0);
+    if (strcmp(lv_label_get_text(lv_obj_get_child(bottom, 3)), "RANGE 25 NM")) fail("altitude filter reset");
+    /* Feature 3: find by callsign, then follow with a trail. */
+    click(487, 15);
+    if (lv_obj_has_flag(find, LV_OBJ_FLAG_HIDDEN)) fail("find panel did not open");
+    lv_textarea_set_text(lv_obj_get_child(find, 1), "swa1423");
+    pump();
+    click(520, 100);
+    expect(sim, FLIGHT_UI_FIND, 0, "SWA1423", base + 2);
+    if (!lv_obj_has_flag(find, LV_OBJ_FLAG_HIDDEN)) fail("find panel stayed open");
+    static float trail[24][2];
+    for (int i = 0; i < 24; ++i) {
+        trail[i][0] = -0.55f + i * (0.85f / 23) ;
+        trail[i][1] = -0.35f + 0.57f * (i / 23.0f) * (i / 23.0f);
+    }
+    restyle_click_track(0);
+    expect(sim, FLIGHT_UI_TRACK, 0, "abcdef", base + 3);
+    sim->view.detail = "SWA1423   |   Boeing 737-800 (B738)   |   11,300 ft\nPosition 1 s old   |   9.2 NM from home\n"
+                       "Ground speed   286 kt\nTrack   075 deg\nVertical rate   +1,800 ft/min\nSquawk   4521\n"
+                       "Registration   N8642E\nAircraft type   B738\nOperator   Unknown";
+    sim->view.follow = "FOLLOWING  SWA1423";
+    sim->view.trail = &trail[0][0];
+    sim->view.trail_points = 24;
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (lv_obj_has_flag(chip, LV_OBJ_FLAG_HIDDEN)) fail("follow chip hidden");
+    if (shots) { pump(); snprintf(path, sizeof path, "%s/f-follow-trail.bmp", shots); capture(path); }
+    sim->view.follow = NULL;
+    sim->view.trail = NULL;
+    sim->view.trail_points = 0;
+    click(700, 520);
+    expect(sim, FLIGHT_UI_TRACK, 0, "", base + 4);
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    if (!lv_obj_has_flag(chip, LV_OBJ_FLAG_HIDDEN)) fail("follow chip stayed visible");
     puts("Restyle workflow passed: full-width default, tap-to-open panel, empty-map close, legend, "
-         "range preset, alert toggles, emergency banner, bottom status bar");
+         "range preset, alert toggles, emergency banner, bottom status bar, altitude filter, find, follow trail");
 }
 
 int main(int argc, char **argv)
