@@ -1590,17 +1590,25 @@ static void render_detail(flight_ui *ui, const flight_ui_view *view,
 {
     if (selected) {
         bool changed = strcmp(ui->selected_id, selected->id) != 0;
-        if (changed) {
+        if (changed)
             memcpy(ui->selected_id, selected->id, sizeof ui->selected_id);
-            lv_label_set_text_fmt(ui->detail_title, "AIRCRAFT  /  %s", selected->label && *selected->label ? selected->label : selected->id);
-        }
-        /* Right side by default. Move left only when the selected plane would be
-         * hidden under the right panel (x 620..1008, y 112..528). Hysteresis keeps
-         * Close still while a track jitters near the edge. */
-        const int py = FLIGHT_UI_HEIGHT / 2 - (int)(selected->north * FLIGHT_UI_HEIGHT / 2);
-        const bool rows = py + 24 > 112 && py - 24 < 528;
-        bool left = (rows && selected->east > 0.27f) ||
-                    (!changed && ui->detail_left && rows && selected->east > 0.21f);
+        const char *name = selected->label && *selected->label ? selected->label : selected->id;
+        const char prefix[] = "AIRCRAFT  /  ";
+        const char *title = lv_label_get_text(ui->detail_title);
+        if (strncmp(title, prefix, sizeof prefix - 1) ||
+            strcmp(title + sizeof prefix - 1, name))
+            lv_label_set_text_fmt(ui->detail_title, "%s%s", prefix, name);
+
+        /* Match the actual marker rectangle, including the callsign below the
+         * symbol. Preserve a small horizontal return margin to avoid jitter. */
+        const int x = (FLIGHT_UI_WIDTH - MARKER_WIDTH) / 2 +
+                      (int)(selected->east * FLIGHT_UI_HEIGHT / 2);
+        const int y = FLIGHT_UI_HEIGHT / 2 - MARKER_ANCHOR_Y -
+                      (int)(selected->north * FLIGHT_UI_HEIGHT / 2);
+        const bool rows = y + MARKER_HEIGHT > 112 && y < 528;
+        const bool columns = x + MARKER_WIDTH > 620 && x < 1008;
+        bool left = rows && (columns ||
+                    (!changed && ui->detail_left && x + MARKER_WIDTH > 604 && x < 1008));
         if (left != ui->detail_left && !lv_obj_has_state(ui->detail_close, LV_STATE_PRESSED)) {
             ui->detail_left = left;
             lv_obj_set_x(ui->detail_panel, left ? 16 : 620);
