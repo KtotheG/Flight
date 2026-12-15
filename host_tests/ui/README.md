@@ -13,7 +13,7 @@ ctest --test-dir build/simulator --output-on-failure
 The 1024×600 SDL window runs the same LVGL widgets and callbacks as the board.
 The runner supplies labeled fixtures. The automated workflow sends SDL pointer
 events, including touches on the LVGL keyboard. The LCD, physical touch
-controller, Wi-Fi, NVS and SD are outside this simulator's coverage.
+controller, Wi-Fi, NVS and the onboard-flash map cache are outside this simulator's coverage.
 
 Tap a marker to inspect its position and aircraft details. The panel moves to
 the left for an eastern marker. Drag inside the details to scroll. Close clears

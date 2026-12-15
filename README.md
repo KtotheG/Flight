@@ -71,5 +71,5 @@ view range. Current implementations omit wrapped imagery at the antimeridian.
 
 The user enters and confirms a home on the touchscreen. There is no location
 sensor or background location lookup. Wi-Fi changes and view changes do
-not update the saved home. A change of view range selects its own SD cache
+not update the saved home. A change of view range selects its own onboard-flash cache
 key, and returning to a prior range reuses the prior cache.

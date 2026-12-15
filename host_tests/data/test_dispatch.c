@@ -75,7 +75,7 @@ int main(void)
             bool rendered = render();
             assert((selected[0] != 0) == (!lock_available || selected_visible));
             assert(rendered == lock_available && renders == rendered && unlocks == renders);
-            /* Aircraft publication after the snapshot or during an SD lookup.
+            /* Aircraft publication after the snapshot or during a flash-cache lookup.
                wait_for_display consumes this signal on the next iteration. */
             signaled = !monotonic && (mask & 128);
             during_map = !monotonic && (mask & 256) && !image_due;

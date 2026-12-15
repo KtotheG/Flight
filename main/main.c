@@ -748,8 +748,8 @@ static void refresh_weather(int64_t monotonic, int64_t now)
     }
 }
 
-/* A snapshot may arrive after draw() copied the previous one, or during SD
-   access. Leave its wake pending for wait_for_display() instead of sleeping
+/* A snapshot may arrive after draw() copied the previous one, or during
+   flash-cache access. Leave its wake pending for wait_for_display() instead of sleeping
    behind a new HTTPS request. This cannot interrupt a request in progress. */
 static bool redraw_pending(void)
 {
@@ -759,7 +759,7 @@ static bool redraw_pending(void)
 static bool refresh_map(const flight_map *map, int64_t monotonic, bool can_download)
 {
     /* Both cached layers are hidden in radar mode. Avoid blocking the
-       foreground aircraft draw loop on unused SD and HTTPS operations. */
+       foreground aircraft draw loop on unused flash-cache and HTTPS operations. */
     if (!photo || !cache_ready) {
         memset(image_sources, 0, sizeof image_sources);
         return false;
@@ -1240,7 +1240,7 @@ void app_main(void)
             xSemaphoreGive(traffic_lock);
         }
         /* At most one foreground HTTPS exchange between draws. Alternate
-           image attempts with weather opportunities even on a faulty SD. */
+           image attempts with weather opportunities even when the flash cache is unavailable. */
         if (!rendered || redraw_pending()) continue;
         if (located && online && refresh_nearest(saved, monotonic, now)) continue;
         defer_image = located && refresh_map(&map, monotonic, online && !defer_image);
