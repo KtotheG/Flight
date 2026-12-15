@@ -9,6 +9,8 @@ esp_err_t flight_wifi_connect(const char *ssid, const char *password);
 bool flight_wifi_online(void);
 /* Appended 2026-12-14: dotted IPv4 of the station while online. */
 bool flight_wifi_ip(char *out, size_t capacity);
+/* Appended 2026-12-14: true when station credentials are stored (first-boot check). */
+bool flight_wifi_saved(void);
 typedef struct {
     int status;
     int retry_after_s; /* -1 when the response has no delta-seconds Retry-After */

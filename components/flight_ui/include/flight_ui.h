@@ -70,6 +70,8 @@ typedef struct {
     const char *follow;   /* e.g. "FOLLOWING SWA1423", NULL hides the chip */
     const float *trail;
     size_t trail_points;
+    /* Appended 2026-12-14 (first-boot setup): instructions card, NULL hides it. */
+    const char *setup;
 } flight_ui_view;
 
 #define FLIGHT_UI_TRAIL_POINTS 128

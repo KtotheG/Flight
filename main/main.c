@@ -26,6 +26,7 @@
 #include "freertos/semphr.h"
 #include "network.h"
 #include "phone.h"
+#include "portal.h"
 #include "nvs_flash.h"
 #include "esp_vfs_fat.h"
 
@@ -60,6 +61,7 @@ typedef struct {
     unsigned value;
     char text[33];
     char second[64];
+    double lat, lon; /* COMMAND_SETUP_SAVE only */
 } command;
 
 static core_loc_t home;
@@ -82,6 +84,11 @@ static unsigned alt_filter = FLIGHT_ALT_ALL;
 static char find_query[9];
 static char follow_hex[7];
 static flight_trail follow_trail;
+/* First-boot SoftAP setup (feature 5). */
+enum { COMMAND_SETUP_SAVE = 0x1000 }; /* main-internal, never reaches flight_ui */
+static atomic_bool setup_active;
+static char setup_text[320];
+static int64_t restart_at_s;
 static flight_alert_state alert_state;
 static bool cache_ready;
 static atomic_bool wifi_ready;
@@ -248,6 +255,18 @@ static void show_dialog(flight_ui_action action)
     lv_obj_add_event_cb(keyboard, close_dialog, LV_EVENT_CANCEL, NULL);
 }
 
+/* HTTP server task: queue Wi-Fi, home and completion in order for the app task. */
+static bool setup_submit(const flight_portal_form *form)
+{
+    /* One queue item carries the whole form, so a full queue rejects it with nothing applied. */
+    command save = {.action = (flight_ui_action)COMMAND_SETUP_SAVE, .lat = form->latitude, .lon = form->longitude};
+    snprintf(save.text, sizeof save.text, "%s", form->ssid);
+    snprintf(save.second, sizeof save.second, "%s", form->password);
+    bool ok = send_command(&save);
+    memset(&save, 0, sizeof save);
+    return ok;
+}
+
 static void ui_action(flight_ui_action action, unsigned value, const char *text, void *context)
 {
     (void)context;
@@ -311,6 +330,33 @@ static void save_settings(void)
 
 static void handle_command(const command *cmd)
 {
+    if ((unsigned)cmd->action == COMMAND_SETUP_SAVE) {
+        /* Restart only when THIS submission saved the home and started the Wi-Fi connect. */
+        core_fix_t fix = {.pos = {cmd->lat, cmd->lon}, .confirmed = true};
+        core_fix_result_t result = home.have_home ? core_loc_relocate_explicit(&home, fix)
+                                                  : core_loc_setup(&home, fix);
+        const bool moved = result == CORE_FIX_SETUP_DONE || result == CORE_FIX_RELOCATED;
+        /* UNCHANGED: this exact home is already stored, so it counts as saved (retry after a Wi-Fi failure). */
+        const bool home_ok = moved || result == CORE_FIX_UNCHANGED;
+        if (home.needs_reload) core_loc_reload(&home);
+        if (moved) {
+            next_map[0] = next_map[1] = next_nearest = 0;
+            nearest[0] = 0;
+            traffic_expedite_pending = true;
+        }
+        const bool wifi_ok = home_ok && atomic_load(&wifi_ready) &&
+                             flight_wifi_connect(cmd->text, cmd->second) == ESP_OK;
+        if (home_ok && wifi_ok && home.have_home && flight_wifi_saved()) {
+            flight_setup_portal_stop();
+            atomic_store(&setup_active, false);
+            snprintf(notice, sizeof notice, "Setup saved, restarting");
+            restart_at_s = esp_timer_get_time() / 1000000 + 3;
+        } else {
+            snprintf(notice, sizeof notice, "Setup not saved (%s), try again",
+                     !home_ok ? core_fix_result_name(result) : "Wi-Fi");
+        }
+        return;
+    }
     switch (cmd->action) {
     case FLIGHT_UI_RANGE:
         range_tenths_nm = cmd->value;
@@ -951,6 +997,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
         .alert = alert, .alert_emergency = alert_emergency,
         .follow = follow_text[0] ? follow_text : NULL, .trail = trail_points ? &trail_xy[0][0] : NULL,
         .trail_points = trail_points,
+        .setup = atomic_load(&setup_active) ? setup_text : NULL,
         .selected_id = selected, .detail = detail,
         .status = status, .location = location, .traffic = aircraft_status, .weather = weather,
         .tracks = tracks, .track_count = count, .photo = photo_source, .lights = lights,
@@ -1025,6 +1072,18 @@ static void start_wifi(void *arg)
     esp_err_t err = flight_wifi_start();
     atomic_store(&wifi_ready, err == ESP_OK);
     if (err != ESP_OK) ESP_LOGW("flight", "Wi-Fi startup failed: %s", esp_err_to_name(err));
+    /* First boot: no stored Wi-Fi or no home yet. Offer phone setup over a SoftAP. */
+    if (err == ESP_OK && (!flight_wifi_saved() || !home.have_home)) {
+        char ap[33], pass[12];
+        if (flight_setup_portal_start(setup_submit, ap, sizeof ap, pass, sizeof pass)) {
+            snprintf(setup_text, sizeof setup_text,
+                     "FIRST-TIME SETUP\n1.  On your phone, join Wi-Fi  %s\n     password  %s\n"
+                     "2.  The setup page opens (or browse to http://192.168.4.1)\n"
+                     "3.  Enter your Wi-Fi and home location, then Save.\n"
+                     "You can also use Wi-Fi and Set home location under Controls.", ap, pass);
+            atomic_store(&setup_active, true);
+        }
+    }
     vTaskDelete(NULL);
 }
 
@@ -1148,6 +1207,7 @@ void app_main(void)
         command cmd;
         if (wait_for_display(&cmd))
             handle_command(&cmd);
+        if (restart_at_s && esp_timer_get_time() / 1000000 >= restart_at_s) esp_restart();
         uint32_t generation = 0;
         flight_map map;
         core_geo_t saved;

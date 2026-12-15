@@ -134,7 +134,7 @@ struct flight_ui {
     /* Feature 2 / 3 */
     lv_obj_t *range_buttons, *alt_buttons;
     unsigned alt_filter;
-    lv_obj_t *find, *find_text, *follow_chip, *trail_layer;
+    lv_obj_t *find, *find_text, *follow_chip, *trail_layer, *setup_card;
     float trail[FLIGHT_UI_TRAIL_POINTS][2];
     size_t trail_count;
 };
@@ -1509,6 +1509,18 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     at(ui->trail_layer, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
     lv_obj_remove_flag(ui->trail_layer, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui->trail_layer, trail_draw, LV_EVENT_DRAW_MAIN_END, ui);
+    /* First-boot setup instructions (label class: keeps the sweep the last plain object). */
+    ui->setup_card = label(ui->map, 202, 150, 620, "");
+    lv_obj_set_style_bg_color(ui->setup_card, lv_color_hex(UI_NAVY), 0);
+    lv_obj_set_style_bg_opa(ui->setup_card, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(ui->setup_card, lv_color_hex(UI_CYAN), 0);
+    lv_obj_set_style_border_width(ui->setup_card, 1, 0);
+    lv_obj_set_style_radius(ui->setup_card, 6, 0);
+    lv_obj_set_style_pad_all(ui->setup_card, 20, 0);
+    lv_obj_set_style_text_line_space(ui->setup_card, 8, 0);
+    lv_obj_set_style_text_color(ui->setup_card, lv_color_hex(UI_TEXT), 0);
+    lv_obj_remove_flag(ui->setup_card, LV_OBJ_FLAG_CLICKABLE);
+    visible(ui->setup_card, false);
     ui->sweep = panel(ui->map, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
     lv_obj_set_style_bg_opa(ui->sweep, LV_OPA_TRANSP, 0);
     lv_obj_remove_flag(ui->sweep, LV_OBJ_FLAG_CLICKABLE);
@@ -1774,6 +1786,10 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     if (follow && strcmp(lv_label_get_text(ui->follow_chip), view->follow))
         lv_label_set_text(ui->follow_chip, view->follow);
     visible(ui->follow_chip, follow);
+    const bool setup = view->setup && view->setup[0];
+    if (setup && strcmp(lv_label_get_text(ui->setup_card), view->setup)) lv_label_set_text(ui->setup_card, view->setup);
+    visible(ui->setup_card, setup);
+    if (setup) lv_obj_move_foreground(ui->setup_card); /* above markers; first boot only */
     size_t points = view->trail ? LV_MIN(view->trail_points, (size_t)FLIGHT_UI_TRAIL_POINTS) : 0;
     if (points != ui->trail_count || (points && memcmp(ui->trail, view->trail, points * 2 * sizeof(float)))) {
         if (points) memcpy(ui->trail, view->trail, points * 2 * sizeof(float));

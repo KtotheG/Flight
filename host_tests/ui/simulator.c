@@ -1194,6 +1194,7 @@ static void test_restyle(simulation *sim, const char *shots)
     pump();
     if (lv_obj_has_flag(chip, LV_OBJ_FLAG_HIDDEN)) fail("follow chip hidden");
     if (shots) { pump(); snprintf(path, sizeof path, "%s/f-follow-trail.bmp", shots); capture(path); }
+
     sim->view.follow = NULL;
     sim->view.trail = NULL;
     sim->view.trail_points = 0;
@@ -1202,8 +1203,29 @@ static void test_restyle(simulation *sim, const char *shots)
     flight_ui_render(sim->ui, &sim->view);
     pump();
     if (!lv_obj_has_flag(chip, LV_OBJ_FLAG_HIDDEN)) fail("follow chip stayed visible");
+    /* First-boot setup card: a map child that ignores taps and hides with NULL. */
+    restyle_view(sim);
+    sim->view.track_count = 0; /* first boot: no Wi-Fi yet, so no traffic */
+    sim->view.wifi = "Setup network on";
+    sim->view.setup = "FIRST-TIME SETUP\n1.  On your phone, join Wi-Fi  Airspace-Setup-1A2B\n     password  48213067\n"
+                      "2.  The setup page opens (or browse to http://192.168.4.1)\n"
+                      "3.  Enter your Wi-Fi and home location, then Save.\n"
+                      "You can also use Wi-Fi and Set home location under Controls.";
+    flight_ui_render(sim->ui, &sim->view);
+    lv_obj_t *map_obj = lv_obj_get_child(root, 0), *setup = NULL;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(map_obj); ++i) {
+        lv_obj_t *child = lv_obj_get_child(map_obj, (int32_t)i);
+        if (lv_obj_check_type(child, &lv_label_class) && !strncmp(lv_label_get_text(child), "FIRST-TIME SETUP", 16)) setup = child;
+    }
+    if (!setup || lv_obj_has_flag(setup, LV_OBJ_FLAG_HIDDEN)) fail("setup card shows on first boot");
+    if (lv_obj_has_flag(setup, LV_OBJ_FLAG_CLICKABLE)) fail("setup card must not swallow taps");
+    if (!strstr(lv_label_get_text(setup), "48213067")) fail("setup card shows the SoftAP password");
+    if (shots) { pump(); snprintf(path, sizeof path, "%s/g-setup-screen.bmp", shots); capture(path); }
+    sim->view.setup = NULL;
+    flight_ui_render(sim->ui, &sim->view);
+    if (!lv_obj_has_flag(setup, LV_OBJ_FLAG_HIDDEN)) fail("setup card hides after setup");
     puts("Restyle workflow passed: full-width default, tap-to-open panel, empty-map close, legend, "
-         "range preset, alert toggles, emergency banner, bottom status bar, altitude filter, find, follow trail");
+         "range preset, alert toggles, emergency banner, bottom status bar, altitude filter, find, follow trail, setup card");
 }
 
 int main(int argc, char **argv)

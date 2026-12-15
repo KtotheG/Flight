@@ -402,3 +402,9 @@ bool flight_wifi_ip(char *out, size_t capacity)
              (unsigned)(a >> 16 & 255), (unsigned)(a >> 24 & 255));
     return true;
 }
+
+bool flight_wifi_saved(void)
+{
+    wifi_config_t saved = {0};
+    return esp_wifi_get_config(WIFI_IF_STA, &saved) == ESP_OK && saved.sta.ssid[0];
+}

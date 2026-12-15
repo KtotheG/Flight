@@ -3,14 +3,14 @@
 Last updated: 2026-12-14 19:49 America/Phoenix (MST) by ChatGPT / Flight.
 Update this file at every milestone. If it disagrees with the git history, trust git and fix this file.
 
-## CURRENT STATUS (read first) — 2026-12-14 22:50 MST
-**Grok (Flight Core) is back in control.** Keith said ChatGPT could not run the program. ChatGPT's hourly jobs may be ignored unless Keith re-enables them.
-- PR #69 (restyle, alerts, tap-to-open panel): independent Grok pass done, MERGED into codex/integration as 5b3f632 (head 28aec60, CI green). Evidence: host/CI only. No physical evidence.
-- PR #70 (altitude filter + find/follow trail) and #71 (first-boot SoftAP portal, stacked on #70): OPEN, CI green on their old heads. Need rebase onto integration, fresh review. Portal hotspot/reboot untested until hardware.
-- A4 network fault matrix: original run 49326601720 was 6/8 (TLS server-hello timeouts, C6 transport). ChatGPT's recovery harness passed on MSI (Flight-Runner 49416247042: oracle 8/8, 24/24 recovery cycles, 60 s smoke, 5400 s dual-chip stability). Closed as PASS (emulator/MSI evidence, not physical).
-- PR #72 (ChatGPT checkpoint docs) and #68 (7B case, fit unverified): open. Case design paused until Keith asks.
-- Flight-Runner run 49471614054 (ChatGPT B0 merged-map visual regression) was in progress; check its result before re-running.
-- Rules unchanged: grok/ branches, PRs into codex/integration, never push main, exact-SHA independent review + green CI before merge, label evidence host/emulator/live/physical. Keith wants minimal usage and few pings.
+## CURRENT STATUS (read first) — 2026-12-15 04:00 MST
+**Grok (Flight Core) is in control.** ChatGPT could not run the program; its hourly jobs may be ignored unless Keith re-enables them. Keith wants minimal usage and few pings.
+- Merged into codex/integration with Grok independent passes (exact SHA, CI green, evidence host/CI only): #69 restyle/alerts 5b3f632, #73 handoff docs 961840c, #70 altitude filter + find/follow 4d3daf1.
+- PR #71 (first-boot SoftAP setup portal): review fixes applied (portal answers only SoftAP clients, one atomic setup command, restart only if THIS submission saved home + Wi-Fi). Merged by Grok in the same PR as this status block if CI is green; check git log. **SoftAP hotspot, captive DNS, phone join and the reboot are untested until hardware (host parser/page/DNS tests only).**
+- A4 network fault matrix: PASS on MSI via ChatGPT's recovery harness (Flight-Runner 49416247042; emulator/MSI evidence, not physical). B0 merged-map regression (49471614054) passed.
+- Open: #72 (ChatGPT checkpoint docs), #68 (7B case, fit unverified, paused until Keith asks), #66.
+- Next: 7B bring-up Dec 26-30 when the board arrives (flash, touch, Wi-Fi, C6 transport, portal), then physical evidence. No physical acceptance claimed anywhere yet.
+- Rules unchanged: grok/ branches, PRs into codex/integration, never push main, exact-SHA independent review + green CI before merge, label evidence host/emulator/live/physical.
 
 ## 1. Goal
 Airspace Personal: a desk aircraft tracker on the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (1024x600, ESP-IDF 5.4.5, LVGL 9.3).
