@@ -3,13 +3,15 @@
 Last updated: 2026-12-14 19:49 America/Phoenix (MST) by ChatGPT / Flight.
 Update this file at every milestone. If it disagrees with the git history, trust git and fix this file.
 
-## CURRENT STATUS (read first) — 2026-12-15 04:00 MST
+## CURRENT STATUS (read first) — 2026-12-15 07:10 MST
 **Grok (Flight Core) is in control.** ChatGPT could not run the program; its hourly jobs may be ignored unless Keith re-enables them. Keith wants minimal usage and few pings.
-- Merged into codex/integration with Grok independent passes (exact SHA, CI green, evidence host/CI only): #69 restyle/alerts 5b3f632, #73 handoff docs 961840c, #70 altitude filter + find/follow 4d3daf1.
-- PR #71 (first-boot SoftAP setup portal): review fixes applied (portal answers only SoftAP clients, one atomic setup command, restart only if THIS submission saved home + Wi-Fi). Merged by Grok in the same PR as this status block if CI is green; check git log. **SoftAP hotspot, captive DNS, phone join and the reboot are untested until hardware (host parser/page/DNS tests only).**
-- A4 network fault matrix: PASS on MSI via ChatGPT's recovery harness (Flight-Runner 49416247042; emulator/MSI evidence, not physical). B0 merged-map regression (49471614054) passed.
+- Merged into codex/integration with Grok independent passes (exact SHA, CI green, evidence host/CI only): #69 restyle/alerts 5b3f632, #73 handoff docs 961840c, #70 altitude filter + find/follow 4d3daf1, #71 first-boot SoftAP portal 45d45f7.
+- **Portal fixes that the earlier status text did not list** (all in #71): requests are refused unless they arrive on the SoftAP interface; a form Origin header must match Host (cross-site form posts rejected); one atomic setup command; restart only when THIS submission saved the home (an identical stored home counts as saved) and started the Wi-Fi connect. **SoftAP hotspot, captive DNS, phone join and the reboot are untested until hardware (host parser/page/DNS tests only).**
+- **MSI Batch C** (Flight-Runner run 49553862424, workflow grok-batch-c.yml, scripts batch-c/cc-*.sh, pinned to codex/integration 45d45f7): (a) IDF build early+rev3 with headroom, (b) host suites + simulator x5 + ASAN/UBSAN, (c) UI regression + portal page render, (d) demo video (h264_nvenc), (e) A4 network matrix rerun (K=4, 60 s smoke, 1800 s stability), (f) 4 h simulator soak with RSS + leak tracking, then one PASS/FAIL table in the run summary. Results go in QUEUE.md (row C-BATCH) and an issue #1 comment; do not re-dispatch it.
+- A4 matrix earlier: PASS on MSI via ChatGPT's recovery harness (49416247042; emulator/MSI evidence). B0 merged-map regression (49471614054) passed.
+- Stale SD-card wording cleaned up in this PR (backlog 6). Remaining mentions are intentional ("no SD card", the board's unused socket, the SDMMC bus name, old briefs and past-run reviews).
 - Open: #72 (ChatGPT checkpoint docs), #68 (7B case, fit unverified, paused until Keith asks), #66.
-- Next: 7B bring-up Dec 26-30 when the board arrives (flash, touch, Wi-Fi, C6 transport, portal), then physical evidence. No physical acceptance claimed anywhere yet.
+- Next: (1) read Batch C results; fix anything red. (2) 7B bring-up plan for Dec 26-30 (item 7 below: power supply, flash at landed head, boot log, portal on first boot, touch, map, filter/follow, 1 h heap watermarks; physical evidence recorded with photos). (3) Optional weather overlay polish and display styles (item 8).
 - Rules unchanged: grok/ branches, PRs into codex/integration, never push main, exact-SHA independent review + green CI before merge, label evidence host/emulator/live/physical.
 
 ## 1. Goal
@@ -253,7 +255,7 @@ Message Keith only for a milestone (a feature merged, a physical test result), a
 ## B. Ordered backlog (update the markers every wake)
 Markers: [DONE] [NEXT] [IN PROGRESS] [BLOCKED: reason] [TODO]. Work top-down. Skip a BLOCKED item and come back to it.
 
-1. [IN PROGRESS] PR #69 review and merge path (restyle, visual alerts, panel polish).
+1. [DONE 5b3f632] PR #69 review and merge path (restyle, visual alerts, panel polish).
    - The code head is 2896c12f with all CI green. Later commits on grok/ui-restyle change only this doc.
    - Get an independent reviewer: any agent other than the author (Grok), or Keith. Their comment must say CLEAR and name the exact head SHA.
    - Confirm CI is green on that same SHA. If a doc-only commit lands after the CLEAR, the CLEAR must be refreshed for the new SHA.
@@ -262,22 +264,22 @@ Markers: [DONE] [NEXT] [IN PROGRESS] [BLOCKED: reason] [TODO]. Work top-down. Sk
      - #69 is merged into codex/integration at the reviewed SHA.
      - Shots a-d in reviews/grok/restyle/ match the build.
      - A plane tap opens only the right-side panel, and an empty-map tap closes it.
-2. [TODO] Feature 2, altitude filter: draft PR #70 (WIP, Grok's implementation). See section 9 for files, the NVS key "alt_filter", tests and acceptance.
+2. [DONE 4d3daf1] Feature 2, altitude filter: draft PR #70 (WIP, Grok's implementation). See section 9 for files, the NVS key "alt_filter", tests and acceptance.
    - After #69 merges, rebase #70 onto codex/integration and force-push only that branch: git rebase --onto origin/codex/integration <old #69 head> grok/alt-follow.
    - Mark it ready, get a CLEAR, and merge as in item 1.
    - Accept when: the section 9 acceptance criteria are met, CI is green, and an MSI B-RS-style run passes at the head.
-3. [TODO] Feature 3, find and follow with trail: also in PR #70. Same path. Acceptance is in section 9.
-4. [TODO] Feature 5, SoftAP setup portal: draft PR #71 (stacked on #70). Rebase after #70 merges. Acceptance is in section 9.
+3. [DONE 4d3daf1] Feature 3, find and follow with trail: also in PR #70. Same path. Acceptance is in section 9.
+4. [DONE 45d45f7 host; physical part BLOCKED: board] Feature 5, SoftAP setup portal: draft PR #71 (stacked on #70). Rebase after #70 merges. Acceptance is in section 9.
    - The host part can merge after review.
    - The physical part (APSTA on the hosted C6, the phone captive sheet, the reboot) waits for item 7. Record it as BLOCKED: board until then.
-5. [IN PROGRESS] MSI Batch A A4 triage, then Batch B.
+5. [IN PROGRESS: Batch C run 49553862424 queued/running; A4 itself PASS] MSI Batch A A4 triage, then Batch B.
    - A4 (network fault matrix plus the 90-min rev3 stability boot) FAILED in Flight-Runner run 49326601720.
    - Download its artifacts (gh run download 49326601720 -R KtotheG/Flight-Runner), find the first failing sub-step, and decide whether it's a code bug or a harness bug.
    - Code bug: write a minimized failing host test plus the fix in a chatgpt/ PR (this is order B1).
    - Harness bug: fix the Flight-Runner script and re-queue A4.
    - Then run B0a/B0b/B0c follow-ups, B2 (onboard-flash map assets within the 16 MiB mapcache budget), B3 (PSRAM radar stress), B4 (early-silicon emulator ROM), B5 (emulator fault injection), and B6 (re-run A1+A4 on the landed head), in QUEUE.md order. One order runs at a time on the single runner.
    - Accept when: every row in QUEUE.md is DONE or has a written reason. A4 is green, or its failure is explained with a fix merged.
-6. [TODO] Stale SD-card wording.
+6. [DONE in this PR] Stale SD-card wording.
    - Remove or reword "SD card" mentions in README.md (around line 74), main/main.c comments and host_tests/ui/README.md. Storage is onboard flash/NVS only.
    - Accept when: grep -rni "sd card\|sdcard\|sd_card" (excluding vendor/managed_components) shows only intentional "no SD card" statements. Do it in a small docs PR.
 7. [BLOCKED: board arrives Dec 26-30, 2026] Physical 7B bring-up. Follow docs/physical-7b-flash-guide.md. Keith does the hands-on steps; you write exact commands for him in one issue #1 comment and one message.

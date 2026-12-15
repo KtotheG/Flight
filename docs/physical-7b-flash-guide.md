@@ -11,8 +11,8 @@ below are the first evidence that may be labelled **physical**.
 | `airspace-personal-7b-rev3.zip` | [Actions run 49229145583](https://github.com/KtotheG/Flight/actions/runs/49229145583) → *Artifacts* (built from `codex/integration` `471f5ebd`, kept until 2027-03-14) | Use for P4 chip revision **v3.x**. |
 | `airspace-personal-7b-early.zip` | same run | **HOLD** — early-silicon (v0.1–v1.99) boot is not emulator-qualified (ROM mismatch). Do not flash unless the tool reports an early chip and the owner accepts the risk. |
 
-Important: `471f5ebd` predates the onboard-flash map cache (#59). That build still expects a
-microSD card for photo-mode imagery. #59 has since landed (merged into `codex/integration` `0e066db`), so use a
+Important: `471f5ebd` predates the onboard-flash map cache (#59). That build still reads photo-mode imagery from a
+microSD card (since removed from the product). #59 has since landed (merged into `codex/integration` `0e066db`), so use a
 package built from the current `codex/integration` head instead (the run above does not contain it): it adds a 16 MiB `mapcache` partition at `0x810000` and
 **needs no SD card**. The flashing steps below are identical for both; the cache partition
 formats itself on first boot (it only holds replaceable map imagery, never settings).

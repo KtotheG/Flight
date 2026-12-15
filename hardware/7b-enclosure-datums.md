@@ -61,7 +61,7 @@ A flush socket-size wall hole would leave a recessed connector. Size and
 verify a recess or service opening using actual plug nose, overmold,
 insertion direction and cable bend before fixing the cutout.
 
-The microSD socket assembly reference is near PCB x=83.18 mm
+The board's microSD socket is unused (the product has no SD card); its assembly reference is near PCB x=83.18 mm
 (panel x≈96.18 mm from the rear left edge). This STEP placement origin is
 a locator for service-access planning. Verify the mouth extent, insertion
 travel and finger access on the assembly, plus reachable BOOT and RESET.
