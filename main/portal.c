@@ -12,6 +12,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 /* First-boot SoftAP captive portal (feature 5). Portable parsing, page and DNS
  * logic live in components/flight_data/flight_portal.c and are host-tested. */
@@ -49,6 +50,19 @@ static bool request_on_ap(httpd_req_t *req)
            local.sin_addr.s_addr == info.ip.addr;
 }
 
+/* A form on some other web page already open in the phone's browser must not be able to post to
+ * the portal: when the browser sends Origin, its host must be the Host this request was sent to. */
+static bool same_origin(httpd_req_t *req)
+{
+    char origin[96], host[64];
+    if (httpd_req_get_hdr_value_len(req, "Origin") == 0) return true;
+    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof origin) != ESP_OK ||
+        httpd_req_get_hdr_value_str(req, "Host", host, sizeof host) != ESP_OK)
+        return false;
+    const char *name = strncmp(origin, "http://", 7) == 0 ? origin + 7 : NULL;
+    return name && strcasecmp(name, host) == 0;
+}
+
 static esp_err_t get_page(httpd_req_t *req)
 {
     if (!request_on_ap(req)) return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Setup is only available on the setup Wi-Fi");
@@ -59,7 +73,8 @@ static esp_err_t get_page(httpd_req_t *req)
 
 static esp_err_t post_save(httpd_req_t *req)
 {
-    if (!request_on_ap(req)) return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Setup is only available on the setup Wi-Fi");
+    if (!request_on_ap(req) || !same_origin(req))
+        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Setup is only available on the setup Wi-Fi");
     char body[FLIGHT_PORTAL_BODY_MAX + 1];
     if (req->content_len == 0 || req->content_len > FLIGHT_PORTAL_BODY_MAX)
         return send_html(req, "400 Bad Request", "Please fill in every field.", true, false);

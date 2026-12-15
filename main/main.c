@@ -335,9 +335,11 @@ static void handle_command(const command *cmd)
         core_fix_t fix = {.pos = {cmd->lat, cmd->lon}, .confirmed = true};
         core_fix_result_t result = home.have_home ? core_loc_relocate_explicit(&home, fix)
                                                   : core_loc_setup(&home, fix);
-        const bool home_ok = result == CORE_FIX_SETUP_DONE || result == CORE_FIX_RELOCATED;
+        const bool moved = result == CORE_FIX_SETUP_DONE || result == CORE_FIX_RELOCATED;
+        /* UNCHANGED: this exact home is already stored, so it counts as saved (retry after a Wi-Fi failure). */
+        const bool home_ok = moved || result == CORE_FIX_UNCHANGED;
         if (home.needs_reload) core_loc_reload(&home);
-        if (home_ok) {
+        if (moved) {
             next_map[0] = next_map[1] = next_nearest = 0;
             nearest[0] = 0;
             traffic_expedite_pending = true;
