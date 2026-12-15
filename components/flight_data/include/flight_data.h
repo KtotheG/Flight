@@ -101,6 +101,9 @@ typedef struct {
     float ground_track_deg;
     bool true_heading_known;
     bool ground_track_known;
+    /* Appended 2026-12-14: ADS-B emitter category "A0".."D7" from readsb
+       "category", or "" when absent or malformed. */
+    char category[3];
 } flight_aircraft;
 
 typedef struct {

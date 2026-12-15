@@ -45,6 +45,8 @@ static unsigned ring_rgb;
 #define FLIGHT_COLOR_CUSTOM_FLAG 0x1000000u
 #define FLIGHT_COLOR_RGB_MASK 0xffffffu
 #define flight_ui_set_ring_rgb(...) ((void)0)
+/* Restyle alert toggles in the production render block. */
+#define flight_ui_set_alerts(...) ((void)0)
 #define flight_ui_render(...) (++renders, selected_visible)
 
 #include "pending.inc"

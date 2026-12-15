@@ -16,7 +16,9 @@ typedef enum {
     FLIGHT_UI_STATION, FLIGHT_UI_WEATHER, FLIGHT_UI_RELOCATE, FLIGHT_UI_WIFI,
     FLIGHT_UI_FAVORITE, FLIGHT_UI_PHONE, FLIGHT_UI_RING_COLOR,
     /* D16: value carries a custom 0xRRGGBB accent. Appended; existing values unchanged. */
-    FLIGHT_UI_RING_RGB
+    FLIGHT_UI_RING_RGB,
+    /* Restyle (2026-12-14). Appended. value: bit0 new-aircraft notices, bit1 emergency banner. */
+    FLIGHT_UI_ALERTS
 } flight_ui_action;
 
 typedef struct {
@@ -30,6 +32,10 @@ typedef struct {
     float ground_track_deg;
     bool true_heading_known;
     bool ground_track_known;
+    /* Appended 2026-12-14. ADS-B emitter category "A0".."C7" or NULL/"" (draws the
+       original silhouette). emergency draws the symbol red. */
+    const char *category;
+    bool emergency;
 } flight_ui_track;
 
 typedef struct {
@@ -50,6 +56,12 @@ typedef struct {
        FLIGHT_UI_TRACK carries a six-character ID or "" to close. */
     const char *selected_id;
     const char *detail;
+    /* Appended 2026-12-14 (restyle). NULL shows a "--" placeholder / no banner. */
+    const char *wifi;     /* bottom bar, e.g. "Wi-Fi 192.168.1.20" */
+    const char *updated;  /* bottom bar, e.g. "Updated 3 s ago" */
+    const char *clock;    /* bottom bar, local time */
+    const char *alert;    /* banner text from flight_alert_scan() */
+    bool alert_emergency; /* red banner */
 } flight_ui_view;
 
 typedef enum {
@@ -76,6 +88,8 @@ void flight_ui_set_ring_color(flight_ui *ui, unsigned color);
 /* Custom accent from the HSV picker or phone; clears the preset selection. */
 void flight_ui_set_ring_rgb(flight_ui *ui, uint32_t rgb);
 bool flight_ui_rain_enabled(const flight_ui *ui);
+/* FLIGHT_ALERTS_* bits (flight_symbol.h). Default both on. */
+void flight_ui_set_alerts(flight_ui *ui, unsigned alerts);
 void flight_ui_destroy(flight_ui *ui);
 
 #endif

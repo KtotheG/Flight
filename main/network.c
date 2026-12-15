@@ -390,3 +390,15 @@ bool flight_https_image(const char *url, const char *path, bool png)
     esp_http_client_cleanup(client);
     return ok;
 }
+
+bool flight_wifi_ip(char *out, size_t capacity)
+{
+    esp_netif_ip_info_t info;
+    if (!out || capacity < 16 || !station || !atomic_load(&online) ||
+        esp_netif_get_ip_info(station, &info) != ESP_OK || !info.ip.addr)
+        return false;
+    const uint32_t a = info.ip.addr; /* lwIP stores network order; first octet is the low byte */
+    snprintf(out, capacity, "%u.%u.%u.%u", (unsigned)(a & 255), (unsigned)(a >> 8 & 255),
+             (unsigned)(a >> 16 & 255), (unsigned)(a >> 24 & 255));
+    return true;
+}

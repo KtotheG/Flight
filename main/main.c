@@ -16,6 +16,7 @@
 #include "flight_netdiag.h"
 #include "esp_system.h"
 #include "flight_ui.h"
+#include "flight_symbol.h"
 #include "flight_color.h"
 #include "rain_layer.h"
 #include "cJSON.h"
@@ -75,6 +76,8 @@ static unsigned ring_color = FLIGHT_RING_WHITE;
 /* D16: FLIGHT_COLOR_CUSTOM_FLAG | 0xRRGGBB while a custom accent is active, else 0. */
 static uint32_t ring_rgb;
 static bool photo;
+static unsigned alerts = FLIGHT_ALERTS_DEFAULT;
+static flight_alert_state alert_state;
 static bool cache_ready;
 static atomic_bool wifi_ready;
 static char station[5];
@@ -293,6 +296,7 @@ static void save_settings(void)
         nvs_set_u8(settings, "ring_color", ring_color) != ESP_OK ||
         nvs_set_u32(settings, "ring_rgb", ring_rgb) != ESP_OK ||
         nvs_set_u8(settings, "photo", photo) != ESP_OK ||
+        nvs_set_u8(settings, "alerts", alerts) != ESP_OK ||
         nvs_set_str(settings, "station", station) != ESP_OK ||
         nvs_set_blob(settings, "favorites", favorites, sizeof favorites) != ESP_OK ||
         nvs_commit(settings) != ESP_OK)
@@ -328,6 +332,10 @@ static void handle_command(const command *cmd)
             ring_rgb = FLIGHT_COLOR_CUSTOM_FLAG | cmd->value;
             save_settings();
         }
+        break;
+    case FLIGHT_UI_ALERTS:
+        alerts = cmd->value & FLIGHT_ALERTS_DEFAULT;
+        save_settings();
         break;
     case FLIGHT_UI_WEATHER:
         if (cmd->value < FLIGHT_REPORT_TYPES) weather_type = cmd->value;
@@ -749,6 +757,10 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     static flight_freshness_tracker freshness_tracker;
 #endif
     char location[80], aircraft_status[320], detail[384] = {0};
+    static flight_alert_input alert_inputs[FLIGHT_UI_TRACKS];
+    char wifi_text[48], updated_text[48], clock_text[16], alert_text[64];
+    const char *alert = NULL, *updated = NULL, *clock_shown = NULL;
+    bool alert_emergency = false;
     char status[100];
     bool online = flight_wifi_online();
     if (map)
@@ -792,6 +804,22 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
                      provider, (int64_t)ceil(oldest), stale ? " | stale" : "",
                      shown.truncated ? " | capped" : "", shown.count,
                      shown_range != range_tenths_nm ? " (previous range)" : "", credit);
+        size_t alert_count = 0;
+        for (size_t i = 0; i < shown.count && alert_count < FLIGHT_UI_TRACKS; ++i) {
+            const flight_aircraft *a = &shown.aircraft[i];
+            alert_inputs[alert_count++] = (flight_alert_input){
+                .hex = a->hex, .label = a->callsign[0] ? a->callsign : a->hex, .squawk = a->squawk,
+                .emergency_flag = a->emergency > FLIGHT_EMERGENCY_NONE,
+                .eligible = !stale && flight_aircraft_alert_eligible(&shown, a, now)};
+        }
+        alert = flight_alert_scan(&alert_state, alert_inputs, alert_count, now, alert_text,
+                                  sizeof alert_text, &alert_emergency, alerts);
+        int64_t age_ms = esp_timer_get_time() / 1000 - shown.received_mono_ms;
+        if (shown.received_mono_ms > 0 && age_ms >= 0) {
+            snprintf(updated_text, sizeof updated_text, "Updated %" PRId64 " s ago%s", age_ms / 1000,
+                     stale ? " (stale)" : "");
+            updated = updated_text;
+        }
         for (size_t i = 0; i < shown.count && count < FLIGHT_UI_TRACKS; ++i) {
             const flight_aircraft *a = &shown.aircraft[i];
             float east, north;
@@ -803,6 +831,9 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
                 .ground_track_deg = a->ground_track_deg,
                 .true_heading_known = a->true_heading_known,
                 .ground_track_known = a->ground_track_known,
+                .category = a->category[0] ? a->category : NULL,
+                .emergency = flight_aircraft_alert_eligible(&shown, a, now) &&
+                             (flight_squawk_emergency(a->squawk) || a->emergency > FLIGHT_EMERGENCY_NONE),
             };
             if (!strcmp(selected, a->hex) && flight_ui_in_view(east, north, photo))
                 flight_aircraft_detail(detail, sizeof detail, &shown, a, now, stale,
@@ -844,7 +875,20 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     const char *photo_source = photo && map && image_sources[0][0] ? image_sources[0] : NULL;
     const char *lights = timed && photo_source && image_sources[1][0] ? image_sources[1] : NULL;
     if (!detail[0]) selected[0] = 0;
+    char ip[16];
+    if (!online) snprintf(wifi_text, sizeof wifi_text, "Wi-Fi offline");
+    else if (flight_wifi_ip(ip, sizeof ip)) snprintf(wifi_text, sizeof wifi_text, "Wi-Fi connected  %s", ip);
+    else snprintf(wifi_text, sizeof wifi_text, "Wi-Fi connected");
+    if (now >= CORE_SOLAR_MIN_SYNCED_UTC) {
+        time_t t = (time_t)now;
+        struct tm utc;
+        /* No time zone database on the device yet: label the clock UTC honestly. */
+        if (gmtime_r(&t, &utc) && strftime(clock_text, sizeof clock_text, "%H:%M UTC", &utc))
+            clock_shown = clock_text;
+    }
     flight_ui_view view = {
+        .wifi = wifi_text, .updated = updated, .clock = clock_shown,
+        .alert = alert, .alert_emergency = alert_emergency,
         .selected_id = selected, .detail = detail,
         .status = status, .location = location, .traffic = aircraft_status, .weather = weather,
         .tracks = tracks, .track_count = count, .photo = photo_source, .lights = lights,
@@ -856,6 +900,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     };
     if (bsp_display_lock(100)) {
         flight_ui_restore(ui, range_tenths_nm, photo, theme);
+        flight_ui_set_alerts(ui, alerts);
         if (ring_rgb & FLIGHT_COLOR_CUSTOM_FLAG) flight_ui_set_ring_rgb(ui, ring_rgb & FLIGHT_COLOR_RGB_MASK);
         else flight_ui_set_ring_color(ui, ring_color);
         rain_layer_update(&view, flight_ui_rain_enabled(ui), map, generation, now,
@@ -942,6 +987,10 @@ void app_main(void)
             esp_err_t range_status = nvs_get_u16(settings, "range_t10", &saved_range);
             nvs_get_u8(settings, "theme", &saved_theme);
             nvs_get_u8(settings, "photo", &saved_photo);
+            uint8_t saved_alerts = FLIGHT_ALERTS_DEFAULT;
+            /* Absent before the restyle: both alert kinds stay on. */
+            if (nvs_get_u8(settings, "alerts", &saved_alerts) == ESP_OK)
+                alerts = saved_alerts & FLIGHT_ALERTS_DEFAULT;
             nvs_get_u8(settings, "ring_color", &saved_ring_color);
             uint32_t saved_ring_rgb = 0;
             /* Absent on pre-D16 records; any unknown bit falls back to the preset. */

@@ -289,6 +289,10 @@ static void aircraft_parse(flight_aircraft *out, const cJSON *item, uint32_t key
     const char *squawk = cJSON_GetStringValue(field(item, "squawk"));
     if (octal_squawk(squawk)) memcpy(out->squawk, squawk, 4);
     out->emergency = parse_emergency(cJSON_GetStringValue(field(item, "emergency")));
+    const char *category = cJSON_GetStringValue(field(item, "category"));
+    if (category && category[0] >= 'A' && category[0] <= 'D' &&
+        category[1] >= '0' && category[1] <= '7' && !category[2])
+        memcpy(out->category, category, 2);
     const cJSON *flags = field(item, "dbFlags");
     if (bounded_number(flags, 0, 255) && floor(flags->valuedouble) == flags->valuedouble) {
         out->db_flags = (int)flags->valuedouble;
@@ -371,6 +375,8 @@ static bool prefer_observation(const flight_aircraft *a, const flight_aircraft *
     if (call) return call < 0;
     int squawk = strcmp(a->squawk, b->squawk);
     if (squawk) return squawk < 0;
+    int category = strcmp(a->category, b->category);
+    if (category) return category < 0;
     LOWER_FIRST(altitude_known);
     LOWER_FIRST(altitude_ft);
     LOWER_FIRST(on_ground);
