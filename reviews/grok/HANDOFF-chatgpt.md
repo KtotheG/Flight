@@ -1,18 +1,17 @@
 # HANDOFF for ChatGPT / Codex: Flight Core (Grok) work in progress
 
-Last updated: 2026-12-14 19:49 America/Phoenix (MST) by ChatGPT / Flight.
+Last updated: 2026-12-15 15:40 America/Phoenix (MST) by ChatGPT / Flight.
 Update this file at every milestone. If it disagrees with the git history, trust git and fix this file.
 
-## CURRENT STATUS (read first) — 2026-12-15 07:10 MST
-**Grok (Flight Core) is in control.** ChatGPT could not run the program; its hourly jobs may be ignored unless Keith re-enables them. Keith wants minimal usage and few pings.
-- Merged into codex/integration with Grok independent passes (exact SHA, CI green, evidence host/CI only): #69 restyle/alerts 5b3f632, #73 handoff docs 961840c, #70 altitude filter + find/follow 4d3daf1, #71 first-boot SoftAP portal 45d45f7.
-- **Portal fixes that the earlier status text did not list** (all in #71): requests are refused unless they arrive on the SoftAP interface; a form Origin header must match Host (cross-site form posts rejected); one atomic setup command; restart only when THIS submission saved the home (an identical stored home counts as saved) and started the Wi-Fi connect. **SoftAP hotspot, captive DNS, phone join and the reboot are untested until hardware (host parser/page/DNS tests only).**
-- **MSI Batch C** (Flight-Runner run 49553862424, workflow grok-batch-c.yml, scripts batch-c/cc-*.sh, pinned to codex/integration 45d45f7): (a) IDF build early+rev3 with headroom, (b) host suites + simulator x5 + ASAN/UBSAN, (c) UI regression + portal page render, (d) demo video (h264_nvenc), (e) A4 network matrix rerun (K=4, 60 s smoke, 1800 s stability), (f) 4 h simulator soak with RSS + leak tracking, then one PASS/FAIL table in the run summary. Results go in QUEUE.md (row C-BATCH) and an issue #1 comment; do not re-dispatch it.
-- A4 matrix earlier: PASS on MSI via ChatGPT's recovery harness (49416247042; emulator/MSI evidence). B0 merged-map regression (49471614054) passed.
-- Stale SD-card wording cleaned up in this PR (backlog 6). Remaining mentions are intentional ("no SD card", the board's unused socket, the SDMMC bus name, old briefs and past-run reviews).
-- Open: #72 (ChatGPT checkpoint docs), #68 (7B case, fit unverified, paused until Keith asks), #66.
-- Next: (1) read Batch C results; fix anything red. (2) 7B bring-up plan for Dec 26-30 (item 7 below: power supply, flash at landed head, boot log, portal on first boot, touch, map, filter/follow, 1 h heap watermarks; physical evidence recorded with photos). (3) Optional weather overlay polish and display styles (item 8).
-- Rules unchanged: grok/ branches, PRs into codex/integration, never push main, exact-SHA independent review + green CI before merge, label evidence host/emulator/live/physical.
+## CURRENT STATUS (read first) — 2026-12-15 15:40 MST
+**Keith re-enabled ChatGPT as Flight lead until Wednesday December 16, 21:30 America/Phoenix.** This supersedes the earlier Grok-in-control note. Confirm actual return before transfer. Issue #1 and Slack #flight are coordination sources; no routine owner pings. Exact-head independent review and fully complete green CI before pinned nonauthor merge.
+- Integration base verified `f41ee22adbe43f4e738bad29b6abb0e0865505e0`; #69–71, #73, #74 merged per owner handoff; physical board not yet tested.
+- Batch C original [49553862424](https://github.com/KtotheG/Flight-Runner/actions/runs/49553862424) FAIL: C-a builds and C-d demo pass; C-b clone reset; C-c unused argv in Werror portal fixture; C-e 3/4 live+clean, 48/48 fault cycles, smoke and 1800s stability rc0; C-f 4h ASan exit0, 241 samples, 93431 frames, +43948 KiB RSS after warmup (limit 8192). Do not relabel as pass. Runner commits 0641dc7, 2551da8, 967be20, 890ac04: bounded clone retry, fixture fix, A4 failure logs and matched unsanitized control (original ASan RSS gate retained). Targeted recovery [49664841118](https://github.com/KtotheG/Flight-Runner/actions/runs/49664841118): b,c PASS; e in progress, f pending chain. Do not duplicate. Investigate exact live failure and memory growth if still red. 24h endurance deferred.
+- Follow-pan canonical [#75](https://github.com/KtotheG/Flight/pull/75) on grok/follow-pan. Exact candidate `bd92a26550b5ca712cbf0e51562add200e3288fe`: offscreen follow selection, current marker identity before animation, missing target home reset, darkness translated and settled timer guard; added simulator regression. CI pending; separate reviewer requested. Duplicate #76 closed without merge, branch preserved. Next: verify green exact head, independent review, 18s radar/photo video; home-cached imagery and traffic coverage remains limited (vector fallback outside imagery). No physical evidence.
+- Weather NEXT after follow: free/no-key precipitation RainViewer/NOAA fallback, cloud NOAA GOES or Open-Meteo, wind/temperature Open-Meteo, airport category AWC METAR; chooser, legend, timestamps, unavailable state, common projection. Existing branches `codex/weather-cache-order` 99348de and `codex/weather-setting-restore` e1c49f7 exist; inspect diffs before work. No layer implementation claimed yet.
+- Batch D NEXT: one chained MSI order pinned to final candidate: builds, host suites, UI, live weather endpoints, A4, 4h soak, fresh gallery and tracking video. Stage exact scripts, no concurrent duplicate order; executable reserve still not established.
+- Physical bring-up pending. Never change home location or trade/Money Bot, no SD, no paid services, no aircraft photo database. 
+- At deadline leave exact PR/CI/runner evidence and remaining blockers, no unreviewed merge.
 
 ## 1. Goal
 Airspace Personal: a desk aircraft tracker on the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (1024x600, ESP-IDF 5.4.5, LVGL 9.3).
