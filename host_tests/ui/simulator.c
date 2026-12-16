@@ -1251,6 +1251,7 @@ static void test_follow_offscreen(simulation *sim)
     flight_ui_render(sim->ui, &sim->view);
     click(800, 552); /* enable the independent weather-radar layer */
     if (!flight_ui_rain_enabled(sim->ui)) fail("weather raster did not enable");
+    flight_ui_render(sim->ui, &sim->view);
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
     lv_obj_t *map = lv_obj_get_child(root, 0);
     lv_obj_t *rain = lv_obj_get_child(map, 3);
