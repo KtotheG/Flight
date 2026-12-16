@@ -1254,7 +1254,17 @@ static void test_follow_offscreen(simulation *sim)
     flight_ui_render(sim->ui, &sim->view);
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
     lv_obj_t *map = lv_obj_get_child(root, 0);
-    lv_obj_t *rain = lv_obj_get_child(map, 3);
+    lv_obj_t *rain = NULL;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(map); ++i) {
+        lv_obj_t *child = lv_obj_get_child(map, (int32_t)i);
+        if (lv_obj_check_type(child, &lv_image_class) &&
+            lv_image_get_src(child) == &rain_dsc) {
+            rain = child;
+            break;
+        }
+    }
+    if (!rain) fail("weather raster fixture not attached");
+    lv_obj_update_layout(map);
     if (!lv_obj_is_visible(rain) || lv_obj_get_x(rain) != 0 || lv_obj_get_y(rain) != 0)
         fail("weather raster initial home alignment");
     sim->view.selected_id = "abcdef";
