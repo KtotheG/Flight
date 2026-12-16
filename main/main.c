@@ -927,10 +927,9 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
                 .category = a->category[0] ? a->category : NULL,
                 .emergency = emergency,
             };
-            /* The followed plane keeps its panel (and follow) after it leaves the home view;
-             * the follow view pans with it. Other selections still close when out of view. */
-            const bool followed = follow_hex[0] && !strcmp(a->hex, follow_hex);
-            if (!strcmp(selected, a->hex) && (followed || flight_ui_in_view(east, north, photo)))
+            /* The UI owns visibility in the current animated viewport, not home.
+             * Supply detail for the selected candidate even when follow was just cleared. */
+            if (!strcmp(selected, a->hex))
                 flight_aircraft_detail(detail, sizeof detail, &shown, a, now, stale,
                                        shown_range != range_tenths_nm);
         }
