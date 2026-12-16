@@ -1234,8 +1234,28 @@ static void test_restyle(simulation *sim, const char *shots)
  * resurrect an old label in a reused marker slot, and missing target resets home. */
 static void test_follow_offscreen(simulation *sim)
 {
+    /* A full-screen weather raster must share the basemap's follow-camera
+     * translation and return to its home alignment when follow ends. */
+    static uint32_t rain_pixels[FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT];
+    static const lv_image_dsc_t rain_dsc = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+                   .w = FLIGHT_UI_WIDTH, .h = FLIGHT_UI_HEIGHT,
+                   .stride = FLIGHT_UI_WIDTH * (int)sizeof(uint32_t)},
+        .data = (const uint8_t *)rain_pixels,
+        .data_size = sizeof rain_pixels
+    };
     restyle_view(sim);
     flight_ui_restore(sim->ui, 250, false, 0);
+    sim->view.rain = &rain_dsc;
+    sim->view.rain_status = "RainViewer.com | Fixture raster";
+    flight_ui_render(sim->ui, &sim->view);
+    click(800, 552); /* enable the independent weather-radar layer */
+    if (!flight_ui_rain_enabled(sim->ui)) fail("weather raster did not enable");
+    lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
+    lv_obj_t *map = lv_obj_get_child(root, 0);
+    lv_obj_t *rain = lv_obj_get_child(map, 3);
+    if (!lv_obj_is_visible(rain) || lv_obj_get_x(rain) != 0 || lv_obj_get_y(rain) != 0)
+        fail("weather raster initial home alignment");
     sim->view.selected_id = "abcdef";
     sim->view.detail = "follow fixture";
     sim->view.follow = "FOLLOWING SWA1423";
@@ -1251,7 +1271,11 @@ static void test_follow_offscreen(simulation *sim)
     flight_ui_get_view(sim->ui, &e, &n);
     if (fabsf(e - 1.4f) > 0.01f || fabsf(n - 0.2f) > 0.01f)
         fail("follow camera did not reach offscreen aircraft");
-    lv_obj_t *map = lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 0), 0);
+    int expected_dx, expected_dy;
+    flight_view_layer_shift(e, n, &expected_dx, &expected_dy);
+    if (lv_obj_get_x(rain) != expected_dx || lv_obj_get_y(rain) != expected_dy)
+        fail("weather raster diverged from follow-camera translation");
+    map = lv_obj_get_child(root, 0);
     bool fresh = false;
     for (uint32_t i = 0; i < lv_obj_get_child_count(map); ++i) {
         lv_obj_t *obj = lv_obj_get_child(map, (int32_t)i);
@@ -1266,6 +1290,10 @@ static void test_follow_offscreen(simulation *sim)
     for (unsigned i = 0; i < 48; ++i) pump();
     flight_ui_get_view(sim->ui, &e, &n);
     if (fabsf(e) > 0.01f || fabsf(n) > 0.01f) fail("missing followed aircraft did not restore home");
+    if (lv_obj_get_x(rain) != 0 || lv_obj_get_y(rain) != 0)
+        fail("weather raster did not return to home alignment");
+    sim->view.rain = NULL;
+    sim->view.rain_status = NULL;
 }
 
 /* ---- Follow view sequence (host simulator, simulated traffic) ----
