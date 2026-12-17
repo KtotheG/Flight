@@ -1246,6 +1246,10 @@ static void test_follow_offscreen(simulation *sim)
     };
     restyle_view(sim);
     flight_ui_restore(sim->ui, 250, false, 0);
+    /* The restyle follow-trail check ends follow, and the camera then eases
+     * back toward home over subsequent frames. Let it settle so the baseline
+     * below is the true home alignment, not a mid-return position. */
+    for (unsigned i = 0; i < 48; ++i) pump();
     sim->view.rain = &rain_dsc;
     sim->view.rain_status = "RainViewer.com | Fixture raster";
     flight_ui_render(sim->ui, &sim->view);
