@@ -76,6 +76,7 @@ typedef struct {
 typedef struct {
     char id[7];
     bool used, have_prev;
+    bool current; /* reported in the snapshot being rendered */
     float rep_east, rep_north;     /* latest reported position */
     float prev_east, prev_north;   /* previous distinct reported position */
     float from_east, from_north;   /* drawn position when the latest report arrived */
@@ -182,8 +183,8 @@ struct flight_ui {
     bool follow_locked;   /* camera has acquired the followed aircraft and tracks it exactly */
     char follow_id[7];
     unsigned motion_range;
-    bool follow_have_disp;
-    float follow_disp_east, follow_disp_north;
+    uint32_t acquire_ms;  /* when the current follow acquisition started */
+    float acquire_east, acquire_north; /* camera centre when it started */
 };
 
 static lv_obj_t *at(lv_obj_t *object, int x, int y, int w, int h)
@@ -1336,25 +1337,42 @@ static void trail_draw(lv_event_t *e)
     line.color = lv_color_hex(UI_CYAN);
     line.width = 3;
     line.round_start = line.round_end = 1;
-    for (size_t i = 1; i < ui->trail_count; ++i) {
+    /* The newest trail point is the latest report, but the followed aircraft is drawn
+     * at its gliding (delayed) position. End the trail at that drawn position: find
+     * where it lies on the trail and skip the part of the trail ahead of it. */
+    size_t last = ui->trail_count; /* segments i < last are drawn fully */
+    float cut_east = 0, cut_north = 0;
+    bool cut = false;
+    if (ui->following) {
+        for (size_t k = 0; k < FLIGHT_UI_TRACKS; ++k) {
+            const track_marker *m = &ui->track[k];
+            if (!m->present || strcmp(m->id, ui->follow_id)) continue;
+            float best = 1e9f;
+            for (size_t i = ui->trail_count - 1; i >= 1; --i) {
+                const float ax = ui->trail[i - 1][0], ay = ui->trail[i - 1][1];
+                const float dx = ui->trail[i][0] - ax, dy = ui->trail[i][1] - ay;
+                const float len2 = dx * dx + dy * dy;
+                float t = len2 > 0 ? ((m->east - ax) * dx + (m->north - ay) * dy) / len2 : 0;
+                if (t < 0) t = 0;
+                if (t > 1) t = 1;
+                const float d = hypotf(m->east - (ax + dx * t), m->north - (ay + dy * t));
+                /* Prefer the newest matching segment (latest visit to this spot). */
+                if (d < best - 1e-5f) { best = d; last = i; cut_east = ax + dx * t; cut_north = ay + dy * t; cut = true; }
+            }
+            break;
+        }
+    }
+    for (size_t i = 1; i < last; ++i) {
         line.p1 = (lv_point_precise_t){cx + ui->trail[i - 1][0] * k, cy - ui->trail[i - 1][1] * k};
         line.p2 = (lv_point_precise_t){cx + ui->trail[i][0] * k, cy - ui->trail[i][1] * k};
         line.opa = (lv_opa_t)(80 + 175 * i / ui->trail_count); /* older segments fade */
         lv_draw_line(layer, &line);
     }
-    /* Join the last reported trail point to the followed aircraft's drawn (gliding)
-     * position so the trail stays attached to the symbol between feed updates. */
-    if (ui->following) {
-        for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
-            const track_marker *m = &ui->track[i];
-            if (!m->present || strcmp(m->id, ui->follow_id)) continue;
-            line.p1 = (lv_point_precise_t){cx + ui->trail[ui->trail_count - 1][0] * k,
-                                           cy - ui->trail[ui->trail_count - 1][1] * k};
-            line.p2 = (lv_point_precise_t){cx + m->east * k, cy - m->north * k};
-            line.opa = 255;
-            lv_draw_line(layer, &line);
-            break;
-        }
+    if (cut && last >= 1 && last <= ui->trail_count) {
+        line.p1 = (lv_point_precise_t){cx + ui->trail[last - 1][0] * k, cy - ui->trail[last - 1][1] * k};
+        line.p2 = (lv_point_precise_t){cx + cut_east * k, cy - cut_north * k};
+        line.opa = 255;
+        lv_draw_line(layer, &line);
     }
 }
 
@@ -2128,7 +2146,7 @@ static void render_detail(flight_ui *ui, const flight_ui_view *view,
  * (selected) aircraft so it stays centred; when follow ends the centre eases back
  * to home. Every map layer is placed through flight_view_project()/
  * flight_view_layer_shift() with this centre. */
-enum { VIEW_ANIM_MS = 33, VIEW_SETTLE_PX = 1 };
+enum { VIEW_ANIM_MS = 33, VIEW_SETTLE_PX = 1, FOLLOW_ACQUIRE_MS = 900 };
 #define VIEW_EASE 0.16f
 
 
@@ -2185,15 +2203,37 @@ static void view_anim_cb(lv_timer_t *timer);
 static void view_anim_cb(lv_timer_t *timer)
 {
     flight_ui *ui = lv_timer_get_user_data(timer);
+    /* Glide every aircraft between data renders, following or not. */
+    bool gliding = false;
+    for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
+        track_marker *marker = &ui->track[i];
+        if (!marker->present) continue;
+        const float e = marker->east, n = marker->north;
+        motion_drawn(ui, marker->id, &marker->east, &marker->north);
+        if (e != marker->east || n != marker->north) gliding = true;
+    }
     if (ui->following) {
-        /* Glide every aircraft and, once acquired, ride exactly on the followed one. */
-        for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
-            track_marker *marker = &ui->track[i];
-            if (marker->present) motion_drawn(ui, marker->id, &marker->east, &marker->north);
-        }
         motion_drawn(ui, ui->follow_id, &ui->target_east, &ui->target_north);
+        if (!ui->follow_locked) {
+            /* Time-based acquisition from the centre at follow start to the gliding
+             * aircraft: it reaches a moving target exactly, unlike an ease. */
+            const uint32_t el = lv_tick_get() - ui->acquire_ms;
+            if (el >= FOLLOW_ACQUIRE_MS || view_settled(ui)) {
+                ui->follow_locked = true;
+            } else {
+                const float u = (float)el / (float)FOLLOW_ACQUIRE_MS;
+                const float s = u * u * (3.0f - 2.0f * u); /* smoothstep */
+                ui->view_east = ui->acquire_east + (ui->target_east - ui->acquire_east) * s;
+                ui->view_north = ui->acquire_north + (ui->target_north - ui->acquire_north) * s;
+                ui->shift_valid = false;
+                apply_view_shift(ui);
+                place_markers(ui);
+                lv_obj_invalidate(ui->trail_layer);
+                return;
+            }
+        }
         if (ui->follow_locked) {
-            if (ui->view_east == ui->target_east && ui->view_north == ui->target_north) return;
+            if (!gliding && ui->view_east == ui->target_east && ui->view_north == ui->target_north) return;
             ui->view_east = ui->target_east;
             ui->view_north = ui->target_north;
             ui->shift_valid = false;
@@ -2204,16 +2244,16 @@ static void view_anim_cb(lv_timer_t *timer)
         }
     }
     if (view_settled(ui)) {
-        if (ui->view_east == ui->target_east && ui->view_north == ui->target_north) return;
+        if (!gliding && ui->view_east == ui->target_east && ui->view_north == ui->target_north) return;
         ui->view_east = ui->target_east;
         ui->view_north = ui->target_north;
-        if (ui->following) ui->follow_locked = true;
     } else {
         ui->view_east += (ui->target_east - ui->view_east) * VIEW_EASE;
         ui->view_north += (ui->target_north - ui->view_north) * VIEW_EASE;
     }
     apply_view_shift(ui);
     place_markers(ui);
+    if (gliding) lv_obj_invalidate(ui->trail_layer);
 }
 
 /* Markers move with the view between data renders, and appear or disappear as the
@@ -2279,12 +2319,15 @@ static void motion_report(flight_ui *ui, const char *id, float east, float north
         track_motion *oldest = NULL;
         for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
             track_motion *c = &ui->motion[i];
-            if (!c->used || (uint32_t)(now - c->seen_ms) > MOTION_FORGET_MS) { oldest = c; break; }
+            if (!c->used) { oldest = c; break; }
+            if (c->current) continue; /* never evict an aircraft in the current snapshot */
             if (!oldest || (int32_t)(c->seen_ms - oldest->seen_ms) < 0) oldest = c;
         }
+        if (!oldest) return; /* table full of current aircraft: draw the report directly */
         m = oldest;
         memset(m, 0, sizeof *m);
         m->used = true;
+        m->current = true;
         memcpy(m->id, id, sizeof m->id);
         m->id[6] = 0;
         motion_snap(m, east, north, now);
@@ -2339,7 +2382,10 @@ static bool view_set_target(flight_ui *ui, const flight_ui_view *view)
                 ui->target_north = t->north;
                 motion_drawn(ui, t->id, &ui->target_east, &ui->target_north);
                 if (!ui->following || strcmp(ui->follow_id, t->id)) {
-                    ui->follow_locked = false; /* new follow or new target: acquire with the ease */
+                    ui->follow_locked = false; /* new follow or new target: acquire over FOLLOW_ACQUIRE_MS */
+                    ui->acquire_ms = lv_tick_get();
+                    ui->acquire_east = ui->view_east;
+                    ui->acquire_north = ui->view_north;
                     memcpy(ui->follow_id, t->id, sizeof ui->follow_id);
                     ui->follow_id[6] = 0;
                 }
@@ -2370,7 +2416,21 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     if (ui->motion_range != ui->range_index) {
         memset(ui->motion, 0, sizeof ui->motion);
         ui->motion_range = ui->range_index;
+        if (ui->following && ui->follow_locked == false) {
+            ui->acquire_ms = lv_tick_get();
+            ui->acquire_east = ui->view_east;
+            ui->acquire_north = ui->view_north;
+        }
         ui->follow_locked = false;
+    }
+    /* Pass 1: mark every aircraft in this snapshot so allocation never evicts one. */
+    for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) ui->motion[i].current = false;
+    for (size_t i = 0; view->tracks && i < LV_MIN(view->track_count, (size_t)FLIGHT_UI_TRACKS); ++i) {
+        const flight_ui_track *t = &view->tracks[i];
+        if (t->id && strlen(t->id) == 6) {
+            track_motion *m = motion_find(ui, t->id);
+            if (m) m->current = true;
+        }
     }
     for (size_t i = 0; view->tracks && i < LV_MIN(view->track_count, (size_t)FLIGHT_UI_TRACKS); ++i) {
         const flight_ui_track *t = &view->tracks[i];
