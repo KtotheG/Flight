@@ -24,6 +24,18 @@ static char ap_ssid[33];
 static atomic_bool dns_run;
 static TaskHandle_t dns_task_handle;
 static esp_netif_t *ap_netif;
+/* Home lookup progress from the app task, shown on the setup page (HTML-escaped there). */
+static portMUX_TYPE message_lock = portMUX_INITIALIZER_UNLOCKED;
+static char status_message[192];
+static bool status_error;
+
+void flight_setup_portal_set_message(const char *message, bool error)
+{
+    taskENTER_CRITICAL(&message_lock);
+    snprintf(status_message, sizeof status_message, "%s", message ? message : "");
+    status_error = error;
+    taskEXIT_CRITICAL(&message_lock);
+}
 
 static esp_err_t send_html(httpd_req_t *req, const char *status, const char *message, bool error, bool done)
 {
@@ -68,14 +80,21 @@ static esp_err_t get_page(httpd_req_t *req)
     if (!request_on_ap(req)) return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Setup is only available on the setup Wi-Fi");
     /* Every path, including OS connectivity probes, gets the setup page so the
        phone shows its captive-portal sheet. */
-    return send_html(req, "200 OK", NULL, false, false);
+    char message[sizeof status_message];
+    bool error;
+    taskENTER_CRITICAL(&message_lock);
+    memcpy(message, status_message, sizeof message);
+    error = status_error;
+    taskEXIT_CRITICAL(&message_lock);
+    return send_html(req, "200 OK", message, error, false);
 }
 
 static esp_err_t post_save(httpd_req_t *req)
 {
     if (!request_on_ap(req) || !same_origin(req))
         return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Setup is only available on the setup Wi-Fi");
-    char body[FLIGHT_PORTAL_BODY_MAX + 1];
+    /* Handlers run one at a time on the server task; keep the 1 KiB body off its stack. */
+    static char body[FLIGHT_PORTAL_BODY_MAX + 1];
     if (req->content_len == 0 || req->content_len > FLIGHT_PORTAL_BODY_MAX)
         return send_html(req, "400 Bad Request", "Please fill in every field.", true, false);
     size_t got = 0;

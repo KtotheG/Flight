@@ -15,10 +15,11 @@ static int hex_value(char c)
     return -1;
 }
 
-/* Decode [src, src+n) into out (capacity cap incl. NUL). False on overflow, bad escape or NUL. */
-static bool url_decode(const char *src, size_t n, char *out, size_t cap)
+bool flight_form_decode(const char *src, size_t n, char *out, size_t cap)
 {
     size_t used = 0;
+    if (!src || !out || !cap) return false;
+    out[0] = 0;
     for (size_t i = 0; i < n; ++i) {
         char c = src[i];
         if (c == '+') c = ' ';
@@ -29,6 +30,8 @@ static bool url_decode(const char *src, size_t n, char *out, size_t cap)
             c = (char)(hi << 4 | lo);
             i += 2;
             if (!c) return false;
+        } else if (!c) {
+            return false;
         }
         if (used + 1 >= cap) return false;
         out[used++] = c;
@@ -37,28 +40,12 @@ static bool url_decode(const char *src, size_t n, char *out, size_t cap)
     return true;
 }
 
-static bool parse_location(const char *text, double *lat, double *lon)
-{
-    char *end;
-    while (isspace((unsigned char)*text)) ++text;
-    *lat = strtod(text, &end);
-    if (end == text) return false;
-    text = end;
-    while (isspace((unsigned char)*text)) ++text;
-    if (*text == ',' || *text == ';') ++text;
-    while (isspace((unsigned char)*text)) ++text;
-    *lon = strtod(text, &end);
-    if (end == text) return false;
-    while (isspace((unsigned char)*end)) ++end;
-    return !*end && isfinite(*lat) && isfinite(*lon) && fabs(*lat) <= 90.0 && fabs(*lon) <= 180.0;
-}
-
 flight_portal_result flight_portal_parse(const char *body, size_t length, flight_portal_form *out)
 {
     if (!body || !out || length == 0 || length > FLIGHT_PORTAL_BODY_MAX || memchr(body, 0, length))
         return FLIGHT_PORTAL_BAD_FORM;
     memset(out, 0, sizeof *out);
-    char loc[96] = "";
+    char loc[FLIGHT_GEOCODE_QUERY_MAX * 2] = "";
     bool have_s = false, have_p = false, have_loc = false;
     for (size_t start = 0; start < length;) {
         const char *field = body + start;
@@ -69,13 +56,13 @@ flight_portal_result flight_portal_parse(const char *body, size_t length, flight
             size_t key = (size_t)(eq - field), vn = n - key - 1;
             const char *value = eq + 1;
             if (key == 1 && field[0] == 's') {
-                if (!url_decode(value, vn, out->ssid, sizeof out->ssid)) return FLIGHT_PORTAL_BAD_SSID;
+                if (!flight_form_decode(value, vn, out->ssid, sizeof out->ssid)) return FLIGHT_PORTAL_BAD_SSID;
                 have_s = true;
             } else if (key == 1 && field[0] == 'p') {
-                if (!url_decode(value, vn, out->password, sizeof out->password)) return FLIGHT_PORTAL_BAD_PASSWORD;
+                if (!flight_form_decode(value, vn, out->password, sizeof out->password)) return FLIGHT_PORTAL_BAD_PASSWORD;
                 have_p = true;
             } else if (key == 3 && !memcmp(field, "loc", 3)) {
-                if (!url_decode(value, vn, loc, sizeof loc)) return FLIGHT_PORTAL_BAD_LOCATION;
+                if (!flight_form_decode(value, vn, loc, sizeof loc)) return FLIGHT_PORTAL_BAD_LOCATION;
                 have_loc = true;
             }
         }
@@ -85,7 +72,11 @@ flight_portal_result flight_portal_parse(const char *body, size_t length, flight
     const size_t ssid = strlen(out->ssid), pass = strlen(out->password);
     if (ssid == 0 || ssid > 32) return FLIGHT_PORTAL_BAD_SSID;
     if (pass != 0 && (pass < 8 || pass > 63)) return FLIGHT_PORTAL_BAD_PASSWORD;
-    if (!parse_location(loc, &out->latitude, &out->longitude)) return FLIGHT_PORTAL_BAD_LOCATION;
+    switch (flight_location_classify(loc, &out->latitude, &out->longitude, out->query, sizeof out->query)) {
+    case FLIGHT_LOCATION_COORDS: break;
+    case FLIGHT_LOCATION_QUERY: out->latitude = out->longitude = 0; break;
+    default: return FLIGHT_PORTAL_BAD_LOCATION;
+    }
     return FLIGHT_PORTAL_OK;
 }
 
@@ -95,7 +86,9 @@ const char *flight_portal_result_text(flight_portal_result result)
     case FLIGHT_PORTAL_OK: return "Saved";
     case FLIGHT_PORTAL_BAD_SSID: return "Enter the Wi-Fi network name (1 to 32 characters).";
     case FLIGHT_PORTAL_BAD_PASSWORD: return "The Wi-Fi password must be empty (open network) or 8 to 63 characters.";
-    case FLIGHT_PORTAL_BAD_LOCATION: return "Enter your home as latitude, longitude, for example 32.2226, -110.9747.";
+    case FLIGHT_PORTAL_BAD_LOCATION:
+        return "Enter your home street address, city and state, ZIP code, or latitude, longitude "
+               "(for example 123 Main St, Tucson, AZ or 85701 or 32.2226, -110.9747).";
     default: return "Please fill in every field.";
     }
 }
@@ -157,9 +150,12 @@ size_t flight_portal_page(char *out, size_t capacity, const char *ap_name, const
             "<label for=s>Home Wi-Fi network name</label><input id=s name=s maxlength=32 required autocapitalize=off>"
             "<label for=p>Wi-Fi password</label><input id=p name=p type=password maxlength=63 autocomplete=off>"
             "<p class=hint>Leave empty only for an open network.</p>"
-            "<label for=loc>Home location (latitude, longitude)</label>"
-            "<input id=loc name=loc required inputmode=decimal placeholder='32.2226, -110.9747'>"
-            "<p class=hint>In your map app, press and hold your home, then copy the coordinates.</p>"
+            "<label for=loc>Home location (address, ZIP, or lat, lon)</label>"
+            "<input id=loc name=loc required maxlength=95 autocomplete=street-address "
+            "placeholder='123 Main St, Tucson, AZ'>"
+            "<p class=hint>Street address, city and state, or ZIP code (for example 85701). "
+            "Coordinates such as 32.2226, -110.9747 also work. The address is looked up once the "
+            "display is on your Wi-Fi.</p>"
             "<button>Save and restart</button></form></div>"
             "<p class=hint>Connected to setup network ");
     put_escaped(&s, ap_name ? ap_name : "Airspace-Setup");
