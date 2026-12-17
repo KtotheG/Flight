@@ -260,7 +260,7 @@ void sectional_layer_update(flight_ui *ui, const flight_map *map, uint32_t gener
 {
     static bool busy, running;
     static bool failed;
-    static flight_map failed_map;
+    static flight_map failed_home; /* backoff applies to every anchor of this home */
     static TickType_t retry_at;
     sectional_result result;
     if (!ui) return;
@@ -308,9 +308,11 @@ void sectional_layer_update(flight_ui *ui, const flight_map *map, uint32_t gener
             failed = false;
         } else {
             free(result.pixels);
-            if (!result.ok && have_wanted && same_map(&result.map, &wanted)) {
+            /* Any anchor of the current home: a moving follow anchor must not
+             * bypass the timeout/service-error backoff. */
+            if (!result.ok && map && same_map(&result.home, map)) {
                 failed = true;
-                failed_map = result.map;
+                failed_home = result.home;
                 retry_at = xTaskGetTickCount() + pdMS_TO_TICKS(RETRY_MS);
             }
         }
@@ -338,21 +340,28 @@ void sectional_layer_update(flight_ui *ui, const flight_map *map, uint32_t gener
         flight_ui_set_sectional(ui, NULL, 0, 0);
 
     /* Fetch the wanted viewport unless a slot already holds it and is fresh;
-     * refresh an expired chart in the background while the old one stays visible. */
+     * refresh an expired chart in the background while the old one stays visible.
+     * Then make sure the home chart exists too (Sectional may have been enabled
+     * while following far away), so the return home is always covered. */
     if (!enabled || !have_wanted || !online || busy) return;
-    const sectional_slot *holder = NULL;
-    for (unsigned i = 0; i < SLOTS; ++i)
-        if (slot_usable(&slots[i], map) && same_map(&slots[i].map, &wanted)) holder = &slots[i];
-    const bool expired = holder &&
-                         (TickType_t)(xTaskGetTickCount() - holder->at) >= pdMS_TO_TICKS(REFRESH_MS);
-    if (holder && !expired) return;
-    if (failed && same_map(&failed_map, &wanted) &&
+    if (failed && same_map(&failed_home, map) &&
         (int32_t)(xTaskGetTickCount() - retry_at) < 0)
         return;
+    const flight_map *targets[2] = {&wanted, map};
+    const flight_map *fetch = NULL;
+    for (unsigned t = 0; t < 2 && !fetch; ++t) {
+        const sectional_slot *holder = NULL;
+        for (unsigned i = 0; i < SLOTS; ++i)
+            if (slot_usable(&slots[i], map) && same_map(&slots[i].map, targets[t])) holder = &slots[i];
+        const bool expired = holder &&
+                             (TickType_t)(xTaskGetTickCount() - holder->at) >= pdMS_TO_TICKS(REFRESH_MS);
+        if (!holder || expired) fetch = targets[t];
+    }
+    if (!fetch) return;
     if (!requests) requests = xQueueCreate(1, sizeof(sectional_job));
     if (!results) results = xQueueCreate(1, sizeof(sectional_result));
     if (!running && requests && results)
         running = xTaskCreate(sectional_worker, "sectional", 12288, NULL, 2, NULL) == pdPASS;
-    sectional_job job = {.home = *map, .map = wanted, .generation = generation};
+    sectional_job job = {.home = *map, .map = *fetch, .generation = generation};
     busy = running && xQueueSend(requests, &job, 0) == pdTRUE;
 }

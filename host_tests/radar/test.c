@@ -246,8 +246,11 @@ int main(void)
     assert(!get(&map, 300) && calls == 2);
     assert(!get(&map, 0) && calls == 2);
     assert(!get(&map, 1) && calls == 3);
+    flight_map in_progress;
+    assert(flight_radar_building(&in_progress) && in_progress.radius_tenths_nm == map.radius_tenths_nm);
     assert(!flight_radar_publish(&map, &observed));
     complete(&map);
+    assert(!flight_radar_building(NULL)); /* ready: no longer part-way */
     assert(!flight_radar_publish(&other, &observed));
     const uint8_t *first = flight_radar_publish(&map, &observed);
     assert(first && observed == stamp && !flight_radar_failed());

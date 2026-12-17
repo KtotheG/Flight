@@ -70,6 +70,12 @@ static void anchor_tests(void)
     assert(flight_layer_anchor_update(false, 0.75f, -0.3f, 0.2f, false, &a_e, &a_n) && a_e == 0 && a_n == 0);
     a_e = 1;
     assert(flight_layer_anchor_update(true, 0.05f, 0, 0.2f, false, &a_e, &a_n) && a_e == 0); /* back near home */
+    /* Settled near home (inside the threshold): the exact recentre must not snap
+     * back to (0, 0), or the uncovered strip would never clear. */
+    a_e = a_n = 0;
+    assert(!flight_layer_anchor_update(true, 0.1f, 0, 0.2f, false, &a_e, &a_n) && a_e == 0);
+    assert(flight_layer_anchor_update(true, 0.1f, 0, 0.2f, true, &a_e, &a_n) && fabsf(a_e - 0.1f) < 1e-6f);
+    assert(flight_view_anchor_gap(0.1f, 0, a_e, a_n) == 0);
     a_e = NAN;
     flight_layer_anchor_update(true, INFINITY, 0, 0.2f, false, &a_e, &a_n);
     assert(a_e == 0 && a_n == 0);

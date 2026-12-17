@@ -436,6 +436,61 @@ static void test_layer_follow(void)
     assert(ui_sectional == home_img && ui_anchor_east == 0);
     serve_any = false;
     drain(&m, gen, false);
+
+    /* Sectional enabled while following far away with no home chart: after the
+     * away chart lands the home chart is fetched too, so stopping follow later
+     * (even offline) shows a complete home chart with no fetch. */
+    follow(&m, gen, false);
+    if (occupied[0]) { run_job(); follow(&m, gen, false); }
+    ui_layers = 0; /* Sectional off: no chart held at all */
+    slot_release(&slots[SLOT_HOME]);
+    slot_release(&slots[SLOT_AWAY]);
+    drain(&m, gen, false);
+    assert(!occupied[0] && !retired[0] && !retired[1]);
+    serve_any = true;
+    view_east = 2.2f;
+    view_north = 0.3f;
+    follow(&m, gen, true);
+    assert(!occupied[0]);
+    ui_layers = FLIGHT_WX_LAYER_SECTIONAL; /* turned on while following far away */
+    follow(&m, gen, true);
+    assert(occupied[0]);
+    run_job();
+    follow(&m, gen, true); /* away chart shown, home chart requested next */
+    assert(slots[SLOT_AWAY].pixels && !slots[SLOT_HOME].pixels && occupied[0]);
+    memcpy(&job, storage[0], sizeof job);
+    assert(same_map(&job.map, &m));
+    run_job();
+    follow(&m, gen, true);
+    assert(slots[SLOT_HOME].pixels && ui_anchor_east > 2.19f);
+    before = calls;
+    view_east = view_north = 0;
+    sectional_layer_update(UI, &m, gen, false, false); /* offline */
+    assert(ui_anchor_east == 0 && ui_sectional != NULL && !occupied[0] && calls == before);
+    drain(&m, gen, false);
+
+    /* Backoff holds for every anchor of the same home while the aircraft moves. */
+    forced_status = 503;
+    view_east = 1.0f;
+    follow(&m, gen, true);
+    assert(occupied[0]);
+    run_job();
+    follow(&m, gen, true); /* failure recorded */
+    before = calls;
+    for (int k = 1; k <= 5; ++k) {
+        view_east = 1.0f + 0.5f * (float)k; /* new anchor every pass */
+        follow(&m, gen, true);
+        assert(!occupied[0] && calls == before);
+    }
+    ticks += RETRY_MS + 1;
+    forced_status = 0;
+    follow(&m, gen, true);
+    assert(occupied[0]);
+    run_job();
+    follow(&m, gen, true);
+    view_east = 0;
+    serve_any = false;
+    drain(&m, gen, false);
     puts("sectional follow recentring passed");
 }
 

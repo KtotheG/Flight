@@ -64,3 +64,9 @@ pixels between recentres.
   live FAA VFR Sectional tiles (zoom 9, fetched 2026-12-17). Rain and wind are synthetic, and
   the airports come from a live METAR fixture.
 - Panel inner pixels in that video changed in 0 of 300 follow frames.
+
+## Greptile review of 6d2178ed (3/5): fixes
+- P1 radar restarts: `flight_radar_building()` reports a part-downloaded composite. The rain layer keeps requesting that viewport until it publishes or fails, then moves to the latest anchor. This is tested in radar/test.c.
+- P1 home chart missing: after the wanted (away) chart is held, the sectional also fetches the home chart if no slot holds it. This is tested with Sectional turned on while following far away, then stopping follow offline.
+- P2 near-home exact recentre: exact recentres no longer snap back to (0, 0), so a settled near-home view clears to a 0 px gap. This is tested.
+- P2 backoff across anchors: the sectional failure backoff now applies to every anchor of the same home. This is tested with 5 anchor changes inside the 120 s wait.

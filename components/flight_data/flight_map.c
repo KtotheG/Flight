@@ -217,8 +217,9 @@ bool flight_layer_anchor_update(bool following, float view_east, float view_nort
             /* Whole screen pixels: the fetch key stays stable for a settled view. */
             east = roundf(view_east * VIEW_HALF_PX) / VIEW_HALF_PX;
             north = roundf(view_north * VIEW_HALF_PX) / VIEW_HALF_PX;
-            /* Back within the threshold of home: reuse the home composite. */
-            if (fabsf(east) <= threshold && fabsf(north) <= threshold) east = north = 0;
+            /* Back within the threshold of home: reuse the home composite. An exact
+             * recentre keeps the precise anchor so a settled near-home view clears. */
+            if (!exact && fabsf(east) <= threshold && fabsf(north) <= threshold) east = north = 0;
         }
     }
     bool changed = east != *anchor_east || north != *anchor_north;

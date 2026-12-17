@@ -10,7 +10,8 @@
 typedef struct {
     flight_map map; /* home viewport, or the follow anchor's (flight_map_offset) */
     uint32_t generation;
-    bool ready, failed;
+    bool ready, failed, building;
+    flight_map building_map; /* viewport part-way through its downloads */
 } rain_job;
 
 static QueueHandle_t requests, results;
@@ -25,6 +26,7 @@ static void rain_worker(void *context)
         if (xQueueReceive(requests, &job, portMAX_DELAY) != pdTRUE) continue;
         job.ready = flight_radar_refresh(&job.map, time(NULL));
         job.failed = flight_radar_failed();
+        job.building = flight_radar_building(&job.building_map);
         xQueueSend(results, &job, portMAX_DELAY);
     }
 }
@@ -39,6 +41,9 @@ void rain_layer_update(flight_ui_view *view, const flight_ui *ui, bool enabled,
     static float published_east, published_north, anchor_east, anchor_north;
     static unsigned active;
     static lv_image_dsc_t images[2];
+    static bool building;
+    static flight_map building_map;
+    static uint32_t building_generation;
     static char caption[160];
     /* Follow mode: fetch around the view centre (home otherwise). The published
      * frame stays on screen at its own anchor until the recentred one is ready;
@@ -63,6 +68,9 @@ void rain_layer_update(flight_ui_view *view, const flight_ui *ui, bool enabled,
     rain_job job;
     if (busy && xQueueReceive(results, &job, 0) == pdTRUE) {
         busy = false;
+        building = job.building;
+        building_map = job.building_map;
+        building_generation = job.generation;
         float east = 0, north = 0;
         if (map && generation == job.generation && map->radius_tenths_nm == job.map.radius_tenths_nm &&
             flight_map_anchor_of(map, &job.map, &east, &north)) {
@@ -115,7 +123,13 @@ void rain_layer_update(flight_ui_view *view, const flight_ui *ui, bool enabled,
         if (!results) results = xQueueCreate(1, sizeof job);
         if (!running && requests && results)
             running = xTaskCreate(rain_worker, "rain", 12288, NULL, 2, NULL) == pdPASS;
-        job = (rain_job){.map = have_wanted ? wanted : *map, .generation = generation};
+        /* Finish a part-downloaded composite for its own anchor before moving on:
+         * flight_radar discards it if the requested viewport changes. */
+        float be, bn;
+        const bool finish = building && building_generation == generation &&
+                            flight_map_anchor_of(map, &building_map, &be, &bn);
+        job = (rain_job){.map = finish ? building_map : have_wanted ? wanted : *map,
+                         .generation = generation};
         busy = running && xQueueSend(requests, &job, 0) == pdTRUE;
         next_us = mono + (busy ? 1000000 : 60000000);
         if (!busy) failed = true;
