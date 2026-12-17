@@ -70,3 +70,9 @@ sed -n '/^static void restore_stations(/,/^}/p' main/main.c > "$refresh_dir/rest
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \
     -fno-sanitize-recover=all -Imain host_tests/data/test_freshness_timing.c -o "$out4"
 "$out4"
+
+# Follow view: shared geo-to-screen projection used by every map layer while following.
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -Icomponents/flight_data/include \
+    components/flight_data/flight_map.c host_tests/data/test_follow_view.c -lm -o "$out4"
+"$out4"

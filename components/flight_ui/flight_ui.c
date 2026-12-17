@@ -7,6 +7,8 @@
 #include <string.h>
 #include "flight_color.h"
 #include "flight_symbol.h"
+#include "flight_map.h"
+#include <stdlib.h>
 
 /* Restyle palette: dark navy chrome, thin cyan accent lines. */
 #define UI_NAVY 0x0a1628
@@ -60,6 +62,9 @@ typedef struct {
     bool pressed;
     uint8_t symbol;
     bool emergency;
+    float east, north; /* home-relative, re-placed while the follow view pans */
+    bool present;      /* slot holds a drawable track (ignoring the viewport) */
+    bool shown;
 } track_marker;
 
 struct flight_ui {
@@ -137,6 +142,12 @@ struct flight_ui {
     lv_obj_t *find, *find_text, *follow_chip, *trail_layer, *setup_card;
     float trail[FLIGHT_UI_TRAIL_POINTS][2];
     size_t trail_count;
+    /* Follow view: current and target view centre, home-relative radius units. */
+    float view_east, view_north, target_east, target_north;
+    int shift_x, shift_y;
+    bool shift_valid;
+    lv_timer_t *view_timer;
+    bool view_photo;
 };
 
 static lv_obj_t *at(lv_obj_t *object, int x, int y, int w, int h)
@@ -209,7 +220,8 @@ static void draw_sweep(lv_event_t *event)
     lv_layer_t *layer = lv_event_get_layer(event);
     lv_area_t area;
     lv_obj_get_coords(ui->sweep, &area);
-    lv_point_precise_t center = {area.x1 + FLIGHT_UI_WIDTH / 2, area.y1 + FLIGHT_UI_HEIGHT / 2};
+    lv_point_precise_t center = {area.x1 + FLIGHT_UI_WIDTH / 2 + ui->shift_x,
+                                 area.y1 + FLIGHT_UI_HEIGHT / 2 + ui->shift_y};
     lv_point_precise_t tips[SWEEP_TRAIL_SEGMENTS + 1];
     for (unsigned i = 0; i <= SWEEP_TRAIL_SEGMENTS; ++i) {
         tips[i] = (lv_point_precise_t){center.x + ui->sweep_tips[i].x, center.y + ui->sweep_tips[i].y};
@@ -246,8 +258,8 @@ static void update_sweep(lv_timer_t *timer)
     int angle = 360 * ui->sweep_phase_ms / SWEEP_REVOLUTION_MS;
     lv_area_t area;
     lv_obj_get_coords(ui->sweep, &area);
-    int center_x = area.x1 + FLIGHT_UI_WIDTH / 2;
-    int center_y = area.y1 + FLIGHT_UI_HEIGHT / 2;
+    int center_x = area.x1 + FLIGHT_UI_WIDTH / 2 + ui->shift_x;
+    int center_y = area.y1 + FLIGHT_UI_HEIGHT / 2 + ui->shift_y;
     lv_area_t dirty = {center_x, center_y, center_x, center_y};
 
     /* Redraw only the swept region, including the previous frame. */
@@ -278,24 +290,29 @@ enum { BASEMAP_TICK_STEP = 5, BASEMAP_MAJOR_STEP = 30 };
 static void basemap_draw(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
-    if (!ui->basemap) return;
+    /* Also drawn under a shifted photo while following, so the strip the imagery
+     * slides away from shows the scale-true grid instead of a blank panel. */
+    const bool shifted = ui->shift_x || ui->shift_y;
+    if (!ui->basemap && !shifted) return;
     lv_layer_t *layer = lv_event_get_layer(event);
-    const int cx = FLIGHT_UI_WIDTH / 2, cy = FLIGHT_UI_HEIGHT / 2, step = FLIGHT_UI_HEIGHT / 6;
+    const int cx = FLIGHT_UI_WIDTH / 2 + ui->shift_x, cy = FLIGHT_UI_HEIGHT / 2 + ui->shift_y,
+              step = FLIGHT_UI_HEIGHT / 6;
+    const int span_x = FLIGHT_UI_WIDTH / step + 2, span_y = FLIGHT_UI_HEIGHT / step + 2;
     const lv_color_t ink = lv_color_hex(ui->theme ? 0xd9c3a5 : 0x9fc7d6);
     lv_draw_line_dsc_t line;
     lv_draw_line_dsc_init(&line);
     line.color = ink;
     line.width = 1;
-    line.opa = 34;
-    for (int k = -5; k <= 5; ++k) {
+    line.opa = shifted && !ui->basemap ? 80 : 34;
+    for (int k = -span_x; k <= span_x; ++k) {
         line.p1.x = line.p2.x = cx + k * step;
         line.p1.y = 0; line.p2.y = FLIGHT_UI_HEIGHT;
         lv_draw_line(layer, &line);
-        if (k >= -3 && k <= 3) {
-            line.p1.x = 0; line.p2.x = FLIGHT_UI_WIDTH;
-            line.p1.y = line.p2.y = cy + k * step;
-            lv_draw_line(layer, &line);
-        }
+    }
+    for (int k = -span_y; k <= span_y; ++k) {
+        line.p1.x = 0; line.p2.x = FLIGHT_UI_WIDTH;
+        line.p1.y = line.p2.y = cy + k * step;
+        lv_draw_line(layer, &line);
     }
     line.opa = 70;
     line.p1.x = cx; line.p2.x = cx; line.p1.y = 0; line.p2.y = FLIGHT_UI_HEIGHT;
@@ -1266,7 +1283,8 @@ static void trail_draw(lv_event_t *e)
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_area_t a;
     lv_obj_get_coords(lv_event_get_target(e), &a);
-    const float cx = a.x1 + FLIGHT_UI_WIDTH / 2.0f, cy = a.y1 + FLIGHT_UI_HEIGHT / 2.0f, k = FLIGHT_UI_HEIGHT / 2.0f;
+    const float cx = a.x1 + FLIGHT_UI_WIDTH / 2.0f + ui->shift_x, cy = a.y1 + FLIGHT_UI_HEIGHT / 2.0f + ui->shift_y,
+                k = FLIGHT_UI_HEIGHT / 2.0f;
     lv_draw_line_dsc_t line;
     lv_draw_line_dsc_init(&line);
     line.color = lv_color_hex(UI_CYAN);
@@ -1446,6 +1464,8 @@ static void update_range_text(flight_ui *ui)
     }
 }
 
+static void view_anim_cb(lv_timer_t *timer);
+
 flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void *context)
 {
     static const char *tab_map[] = {"METAR", "TAF", "ATIS", "ASOS", "AWOS", ""};
@@ -1472,6 +1492,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_remove_flag(ui->darkness, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_move_foreground(ui->lights);
     ui->rain = lv_image_create(ui->map);
+    lv_obj_align(ui->rain, LV_ALIGN_CENTER, 0, 0);
     lv_obj_remove_flag(ui->rain, LV_OBJ_FLAG_CLICKABLE);
     visible(ui->rain, false);
     for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i) {
@@ -1525,6 +1546,9 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_set_style_bg_opa(ui->sweep, LV_OPA_TRANSP, 0);
     lv_obj_remove_flag(ui->sweep, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui->sweep, draw_sweep, LV_EVENT_DRAW_MAIN, ui);
+    {
+        ui->view_timer = lv_timer_create(view_anim_cb, 33, ui);
+    }
     lv_obj_t *header = panel(ui->root, 8, 33, 604, 30);
     ui->header = header;
     chrome(header, LV_OPA_90);
@@ -1727,9 +1751,9 @@ static void render_detail(flight_ui *ui, const flight_ui_view *view,
         /* Match the actual marker rectangle, including the callsign below the
          * symbol. Preserve a small horizontal return margin to avoid jitter. */
         const int x = (FLIGHT_UI_WIDTH - MARKER_WIDTH) / 2 +
-                      (int)(selected->east * FLIGHT_UI_HEIGHT / 2);
+                      (int)(selected->east * FLIGHT_UI_HEIGHT / 2) + ui->shift_x;
         const int y = FLIGHT_UI_HEIGHT / 2 - MARKER_ANCHOR_Y -
-                      (int)(selected->north * FLIGHT_UI_HEIGHT / 2);
+                      (int)(selected->north * FLIGHT_UI_HEIGHT / 2) + ui->shift_y;
         const bool rows = y + MARKER_HEIGHT > 112 && y < 528;
         const bool columns = x + MARKER_WIDTH > 620 && x < 1008;
         bool left = rows && (columns ||
@@ -1759,6 +1783,111 @@ static void render_detail(flight_ui *ui, const flight_ui_view *view,
     visible(ui->detail_panel, selected);
 }
 
+
+/* ---- Follow view -------------------------------------------------------------
+ * While the follow chip is shown, the view centre eases toward the followed
+ * (selected) aircraft so it stays centred; when follow ends the centre eases back
+ * to home. Every map layer is placed through flight_view_project()/
+ * flight_view_layer_shift() with this centre. */
+enum { VIEW_ANIM_MS = 33, VIEW_SETTLE_PX = 1 };
+#define VIEW_EASE 0.16f
+
+
+static void apply_view_shift(flight_ui *ui)
+{
+    int dx, dy;
+    flight_view_layer_shift(ui->view_east, ui->view_north, &dx, &dy);
+    if (ui->shift_valid && dx == ui->shift_x && dy == ui->shift_y) return;
+    ui->shift_x = dx;
+    ui->shift_y = dy;
+    ui->shift_valid = true;
+    lv_obj_align(ui->photo, LV_ALIGN_CENTER, dx, dy);
+    lv_obj_align(ui->lights, LV_ALIGN_CENTER, dx, dy);
+    lv_obj_align(ui->rain, LV_ALIGN_CENTER, dx, dy);
+    lv_obj_set_pos(ui->darkness, dx, dy);
+    for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i) {
+        int diameter = FLIGHT_UI_HEIGHT * (int)(i + 1) / 3;
+        lv_obj_set_pos(ui->rings[i], (FLIGHT_UI_WIDTH - diameter) / 2 + dx,
+                       (FLIGHT_UI_HEIGHT - diameter) / 2 + dy);
+    }
+    static const int compass_xy[4][2] = {{506, 34}, {790, 290}, {506, 552}, {222, 290}};
+    for (unsigned i = 0; i < 4; ++i)
+        lv_obj_set_pos(ui->compass[i], compass_xy[i][0] + dx, compass_xy[i][1] + dy);
+    for (unsigned i = 0; i < 3; ++i) {
+        const int r = FLIGHT_UI_HEIGHT * (int)(i + 1) / 6;
+        lv_obj_set_pos(ui->ring_labels[i], FLIGHT_UI_WIDTH / 2 + r * 707 / 1000 + 4 + dx,
+                       FLIGHT_UI_HEIGHT / 2 - r * 707 / 1000 - 18 + dy);
+    }
+    lv_obj_invalidate(ui->map);
+    lv_obj_invalidate(ui->trail_layer);
+    lv_obj_invalidate(ui->sweep);
+}
+
+static void place_markers(flight_ui *ui);
+
+static bool view_settled(const flight_ui *ui)
+{
+    int cx, cy, tx, ty;
+    flight_view_layer_shift(ui->view_east, ui->view_north, &cx, &cy);
+    flight_view_layer_shift(ui->target_east, ui->target_north, &tx, &ty);
+    return abs(cx - tx) < VIEW_SETTLE_PX && abs(cy - ty) < VIEW_SETTLE_PX;
+}
+
+static void view_anim_cb(lv_timer_t *timer);
+static void view_anim_cb(lv_timer_t *timer)
+{
+    flight_ui *ui = lv_timer_get_user_data(timer);
+    if (view_settled(ui)) {
+        if (ui->view_east == ui->target_east && ui->view_north == ui->target_north) return;
+        ui->view_east = ui->target_east;
+        ui->view_north = ui->target_north;
+    } else {
+        ui->view_east += (ui->target_east - ui->view_east) * VIEW_EASE;
+        ui->view_north += (ui->target_north - ui->view_north) * VIEW_EASE;
+    }
+    apply_view_shift(ui);
+    place_markers(ui);
+}
+
+/* Markers move with the view between data renders, and appear or disappear as the
+ * panned viewport uncovers or leaves them. */
+static void place_markers(flight_ui *ui)
+{
+    for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
+        track_marker *marker = &ui->track[i];
+        if (!marker->button || !marker->present) continue;
+        const bool in = flight_ui_in_view(marker->east - ui->view_east, marker->north - ui->view_north, ui->view_photo);
+        if (!in) {
+            if (marker->shown) { marker->shown = false; visible(marker->button, false); }
+            continue;
+        }
+        lv_obj_set_pos(marker->button,
+                       (FLIGHT_UI_WIDTH - MARKER_WIDTH) / 2 + (int)(marker->east * FLIGHT_UI_HEIGHT / 2) + ui->shift_x,
+                       FLIGHT_UI_HEIGHT / 2 - MARKER_ANCHOR_Y - (int)(marker->north * FLIGHT_UI_HEIGHT / 2) + ui->shift_y);
+        if (!marker->shown) { marker->shown = true; visible(marker->button, true); }
+    }
+}
+
+static bool view_set_target(flight_ui *ui, const flight_ui_view *view)
+{
+    if (view->follow && *view->follow && view->selected_id && *view->selected_id &&
+        view->detail && *view->detail && view->tracks) {
+        for (size_t i = 0; i < LV_MIN(view->track_count, (size_t)FLIGHT_UI_TRACKS); ++i) {
+            const flight_ui_track *t = &view->tracks[i];
+            if (t->id && !strcmp(t->id, view->selected_id) &&
+                isfinite(t->east) && isfinite(t->north) &&
+                fabsf(t->east) <= 16 && fabsf(t->north) <= 16) {
+                ui->target_east = t->east;
+                ui->target_north = t->north;
+                return true;
+            }
+        }
+    }
+    /* Selection ended, vanished or was invalid: return to home. */
+    ui->target_east = ui->target_north = 0;
+    return false;
+}
+
 bool flight_ui_in_view(float east, float north, bool photo)
 {
     return isfinite(east) && isfinite(north) &&
@@ -1768,6 +1897,8 @@ bool flight_ui_in_view(float east, float north, bool photo)
 
 bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
 {
+    const bool follow = view_set_target(ui, view);
+    apply_view_shift(ui);
     lv_label_set_text(ui->status, view->status ? view->status : "Offline");
     lv_label_set_text(ui->location, view->location ? view->location : "Home location required");
     lv_label_set_text(ui->traffic, view->traffic ? view->traffic : "Traffic unavailable");
@@ -1782,7 +1913,6 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         lv_obj_set_style_border_color(ui->banner, lv_color_hex(view->alert_emergency ? 0xffffff : UI_CYAN), 0);
     }
     visible(ui->banner, banner);
-    const bool follow = view->follow && view->follow[0];
     if (follow && strcmp(lv_label_get_text(ui->follow_chip), view->follow))
         lv_label_set_text(ui->follow_chip, view->follow);
     visible(ui->follow_chip, follow);
@@ -1828,9 +1958,18 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     for (size_t i = 0; i < FLIGHT_UI_TRACKS; ++i) {
         track_marker *marker = &ui->track[i];
         const flight_ui_track *track = view->tracks && i < view->track_count ? &view->tracks[i] : NULL;
-        if (!track || !track->id || strlen(track->id) != 6 ||
-            !flight_ui_in_view(track->east, track->north, showing_photo)) {
+        const bool valid = track && track->id && strlen(track->id) == 6 &&
+                           isfinite(track->east) && isfinite(track->north);
+        const bool in = valid && flight_ui_in_view(track->east - ui->view_east,
+                                                  track->north - ui->view_north, showing_photo);
+        const bool moving = follow || !view_settled(ui);
+        /* Populate every candidate's identity and label before the animation may reveal it.
+         * At rest keep legacy clipping; never resurrect an offscreen stale slot. */
+        marker->present = valid && (in || moving);
+        if (valid) { marker->east = track->east; marker->north = track->north; }
+        if (!marker->present) {
             marker->pressed = false;
+            marker->shown = false;
             if (marker->button) {
                 lv_obj_remove_state(marker->button, LV_STATE_CHECKED);
                 visible(marker->button, false);
@@ -1875,16 +2014,22 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         }
         bool selected_track = view->selected_id && view->detail && *view->detail &&
                               !strcmp(view->selected_id, track->id);
-        if (selected_track) selected = track;
+        if (selected_track && (in || follow)) selected = track;
         if (selected_track != lv_obj_has_state(marker->button, LV_STATE_CHECKED)) {
             if (selected_track) lv_obj_add_state(marker->button, LV_STATE_CHECKED);
             else lv_obj_remove_state(marker->button, LV_STATE_CHECKED);
             lv_obj_invalidate(marker->button);
         }
-        lv_obj_set_pos(marker->button, (FLIGHT_UI_WIDTH - MARKER_WIDTH) / 2 + (int)(track->east * FLIGHT_UI_HEIGHT / 2),
-                       FLIGHT_UI_HEIGHT / 2 - MARKER_ANCHOR_Y - (int)(track->north * FLIGHT_UI_HEIGHT / 2));
-        visible(marker->button, true);
+        lv_obj_set_pos(marker->button, (FLIGHT_UI_WIDTH - MARKER_WIDTH) / 2 + (int)(track->east * FLIGHT_UI_HEIGHT / 2) + ui->shift_x,
+                       FLIGHT_UI_HEIGHT / 2 - MARKER_ANCHOR_Y - (int)(track->north * FLIGHT_UI_HEIGHT / 2) + ui->shift_y);
+        marker->shown = in;
+        if (!in) marker->pressed = false;
+        visible(marker->button, in);
     }
+    ui->view_photo = showing_photo;
+    ui->shift_valid = false; /* image sources above may have re-centred a layer */
+    apply_view_shift(ui);
+    place_markers(ui);
     render_detail(ui, view, selected);
     return selected != NULL;
 }
@@ -1951,6 +2096,7 @@ void flight_ui_destroy(flight_ui *ui)
 {
     if (!ui) return;
     if (ui->sweep_timer) lv_timer_delete(ui->sweep_timer);
+    if (ui->view_timer) lv_timer_delete(ui->view_timer);
     /* Detach and free the composite while the photo object is still alive. */
     release_night(ui);
     lv_obj_delete(ui->root);
@@ -1962,4 +2108,10 @@ void flight_ui_destroy(flight_ui *ui)
 unsigned flight_ui_test_night_builds(const flight_ui *ui)
 {
     return ui ? ui->night_builds : 0;
+}
+
+void flight_ui_get_view(const flight_ui *ui, float *east, float *north)
+{
+    if (east) *east = ui ? ui->view_east : 0;
+    if (north) *north = ui ? ui->view_north : 0;
 }

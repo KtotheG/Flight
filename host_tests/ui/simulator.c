@@ -3,6 +3,7 @@
 #include "src/drivers/sdl/lv_sdl_mouse.h"
 #include "src/drivers/sdl/lv_sdl_window.h"
 #include <SDL.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1228,6 +1229,126 @@ static void test_restyle(simulation *sim, const char *shots)
          "range preset, alert toggles, emergency banner, bottom status bar, altitude filter, find, follow trail, setup card");
 }
 
+
+/* Regression: start following an offscreen aircraft; the animation must not
+ * resurrect an old label in a reused marker slot, and missing target resets home. */
+static void test_follow_offscreen(simulation *sim)
+{
+    restyle_view(sim);
+    flight_ui_restore(sim->ui, 250, false, 0);
+    sim->view.selected_id = "abcdef";
+    sim->view.detail = "follow fixture";
+    sim->view.follow = "FOLLOWING SWA1423";
+    restyle_tracks[0].east = 1.4f;
+    restyle_tracks[0].north = 0.2f;
+    restyle_tracks[1].id = "123abc";
+    restyle_tracks[1].label = "NEWTRACK";
+    restyle_tracks[1].east = 1.5f;
+    restyle_tracks[1].north = 0.2f;
+    if (!flight_ui_render(sim->ui, &sim->view)) fail("offscreen follow selection lost");
+    for (unsigned i = 0; i < 48; ++i) pump();
+    float e, n;
+    flight_ui_get_view(sim->ui, &e, &n);
+    if (fabsf(e - 1.4f) > 0.01f || fabsf(n - 0.2f) > 0.01f)
+        fail("follow camera did not reach offscreen aircraft");
+    lv_obj_t *map = lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 0), 0);
+    bool fresh = false;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(map); ++i) {
+        lv_obj_t *obj = lv_obj_get_child(map, (int32_t)i);
+        if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN) || !lv_obj_check_type(obj, &lv_button_class)) continue;
+        lv_obj_t *label = lv_obj_get_child(obj, 0);
+        if (label && lv_obj_check_type(label, &lv_label_class) &&
+            !strcmp(lv_label_get_text(label), "NEWTRACK")) fresh = true;
+    }
+    if (!fresh) fail("panned-in aircraft has stale or missing identity");
+    sim->view.track_count = 0;
+    flight_ui_render(sim->ui, &sim->view);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    flight_ui_get_view(sim->ui, &e, &n);
+    if (fabsf(e) > 0.01f || fabsf(n) > 0.01f) fail("missing followed aircraft did not restore home");
+}
+
+/* ---- Follow view sequence (host simulator, simulated traffic) ----
+ * FLIGHT_SIM_FOLLOW_DIR=<dir> [FLIGHT_SIM_FOLLOW_PHOTO=1] [FLIGHT_SIM_AERIAL=...] [FLIGHT_SIM_LIGHTS=...]
+ * Writes frame-%04d.bmp. Timeline (30 fps):
+ *   0-2 s home view; 2 s follow SWA1423; plane flies east-north-east past the outer ring
+ *   and on to ~3x the starting radius while the map pans with it; ~13 s the plane leaves
+ *   the feed, follow ends and the view eases back home. */
+static void follow_sequence(simulation *sim, const char *dir)
+{
+    const int fps = 30, total = 18 * fps;
+    const bool photo = getenv("FLIGHT_SIM_FOLLOW_PHOTO") != NULL;
+    static flight_ui_track tracks[10];
+    static float trail[FLIGHT_UI_TRAIL_POINTS][2];
+    size_t trail_n = 0;
+    restyle_view(sim);
+    memcpy(tracks, sim->view.tracks, sizeof tracks);
+    sim->view.tracks = tracks;
+    flight_ui_restore(sim->ui, 250, photo, photo ? 1 : 0);
+    if (photo) {
+        sim->view.photo = getenv("FLIGHT_SIM_AERIAL");
+        sim->view.lights = getenv("FLIGHT_SIM_LIGHTS");
+        sim->view.map_status = FLIGHT_PHOTO_CREDIT " | NASA VIIRS";
+        sim->view.darkness = 0;
+    }
+    const float e0 = -0.35f, n0 = -0.25f, e1 = 2.75f, n1 = 0.55f;
+    const int follow_start = 2 * fps, follow_end = 13 * fps;
+    char path[512];
+    for (int f = 0; f < total; ++f) {
+        const bool following = f >= follow_start && f < follow_end;
+        /* Position updates once per second, like the feed; motion between is not invented. */
+        const int step = f / fps;
+        float t = (step * fps - follow_start) / (float)(follow_end - follow_start);
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
+        const float pe = e0 + (e1 - e0) * t;
+        const float pn = n0 + (n1 - n0) * t + 0.12f * sinf(t * 6.0f);
+        tracks[0].east = pe;
+        tracks[0].north = pn;
+        tracks[0].ground_track_deg = 78;
+        if (following && (f % fps == 0 || trail_n == 0)) {
+            if (f == follow_start) trail_n = 0;
+            if (trail_n < FLIGHT_UI_TRAIL_POINTS) {
+                trail[trail_n][0] = pe;
+                trail[trail_n][1] = pn;
+                trail_n++;
+            }
+        }
+        if (f == follow_start) {
+            sim->view.selected_id = "abcdef";
+            sim->view.detail = "SWA1423   |   Boeing 737-800 (B738)   |   31,000 ft\nPosition 1 s old\n"
+                               "Ground speed   441 kt\nTrack   078 deg\nSquawk   4521";
+        }
+        if (f == follow_end) {
+            /* Plane left the feed: selection and follow end. */
+            sim->view.selected_id = NULL;
+            sim->view.detail = NULL;
+            memmove(&tracks[0], &tracks[1], sizeof tracks[0] * 9);
+            sim->view.track_count = 9;
+        }
+        sim->view.follow = following ? "FOLLOWING  SWA1423" : NULL;
+        sim->view.trail = following && trail_n ? &trail[0][0] : NULL;
+        sim->view.trail_points = following ? trail_n : 0;
+        flight_ui_render(sim->ui, &sim->view);
+        for (int k = 0; k < 3; ++k) {
+            lv_tick_inc(1000 / fps / 3 + (k == 0));
+            lv_timer_handler();
+        }
+        lv_refr_now(NULL);
+        snprintf(path, sizeof path, "%s/frame-%04d.bmp", dir, f);
+        capture(path);
+        if (f % fps == 0) {
+            float ve, vn;
+            flight_ui_get_view(sim->ui, &ve, &vn);
+            printf("t=%2ds follow=%d plane=(%.2f, %.2f) view=(%.3f, %.3f)\n", f / fps, following, pe, pn, ve, vn);
+        }
+    }
+    float ve, vn;
+    flight_ui_get_view(sim->ui, &ve, &vn);
+    if (fabsf(ve) > 0.01f || fabsf(vn) > 0.01f) fail("view did not return home after follow ended");
+    puts("Follow view sequence done; view returned home");
+}
+
 int main(int argc, char **argv)
 {
     lv_init();
@@ -1264,9 +1385,17 @@ int main(int argc, char **argv)
         lv_deinit();
         return EXIT_SUCCESS;
     }
+    const char *follow_dir = getenv("FLIGHT_SIM_FOLLOW_DIR");
+    if (!testing && follow_dir) {
+        follow_sequence(&sim, follow_dir);
+        flight_ui_destroy(sim.ui);
+        lv_deinit();
+        return EXIT_SUCCESS;
+    }
     if (testing) {
         test(&sim);
         test_restyle(&sim, NULL);
+        test_follow_offscreen(&sim);
         flight_ui_destroy(sim.ui);
         lv_deinit();
         return EXIT_SUCCESS;

@@ -105,5 +105,10 @@ void flight_ui_set_alerts(flight_ui *ui, unsigned alerts);
 /* FLIGHT_ALT_* index; shown in the legend and the bottom bar. */
 void flight_ui_set_alt_filter(flight_ui *ui, unsigned filter);
 void flight_ui_destroy(flight_ui *ui);
+/* Follow view (2026-12-15): current view centre, home-relative radius units, (0,0) at home.
+   Layers drawn outside flight_ui (weather overlays) must place points with
+   flight_view_project(..., east, north) from flight_map.h using this centre, and shift
+   full-screen raster layers with flight_view_layer_shift(). */
+void flight_ui_get_view(const flight_ui *ui, float *east, float *north);
 
 #endif

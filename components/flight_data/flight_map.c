@@ -101,3 +101,51 @@ bool flight_map_key(const flight_map *map, flight_map_layer layer, char *out, si
                      layer == FLIGHT_AERIAL ? "jpg" : "png");
     return n >= 0 && (size_t)n < size;
 }
+
+/* ---- Follow view ---------------------------------------------------------- */
+
+#define VIEW_HALF_PX (FLIGHT_MAP_HEIGHT / 2.0f)
+
+void flight_view_project(float east, float north, float view_east, float view_north,
+                         float *x, float *y)
+{
+    if (x) *x = FLIGHT_MAP_WIDTH / 2.0f + (east - view_east) * VIEW_HALF_PX;
+    if (y) *y = FLIGHT_MAP_HEIGHT / 2.0f - (north - view_north) * VIEW_HALF_PX;
+}
+
+void flight_view_unproject(float x, float y, float view_east, float view_north,
+                           float *east, float *north)
+{
+    if (east) *east = view_east + (x - FLIGHT_MAP_WIDTH / 2.0f) / VIEW_HALF_PX;
+    if (north) *north = view_north - (y - FLIGHT_MAP_HEIGHT / 2.0f) / VIEW_HALF_PX;
+}
+
+void flight_view_layer_shift(float view_east, float view_north, int *dx, int *dy)
+{
+    if (!isfinite(view_east)) view_east = 0;
+    if (!isfinite(view_north)) view_north = 0;
+    if (dx) *dx = (int)lroundf(-view_east * VIEW_HALF_PX);
+    if (dy) *dy = (int)lroundf(view_north * VIEW_HALF_PX);
+}
+
+void flight_view_clamp(float *east, float *north, float limit_radii,
+                       unsigned radius_tenths_nm, unsigned fetch_nm)
+{
+    if (!east || !north) return;
+    if (!isfinite(*east) || !isfinite(*north)) { *east = *north = 0; return; }
+    float limit = isfinite(limit_radii) && limit_radii > 0 ? limit_radii : 0;
+    if (radius_tenths_nm) {
+        /* Keep home inside the fetched traffic disc: centre distance + screen corner <= fetch. */
+        float radius_nm = radius_tenths_nm / 10.0f;
+        float aspect = (float)FLIGHT_MAP_WIDTH / FLIGHT_MAP_HEIGHT;
+        float corner = sqrtf(aspect * aspect + 1.0f);
+        float by_fetch = fetch_nm > 0 ? (float)fetch_nm / radius_nm - corner : 0;
+        if (by_fetch < limit) limit = by_fetch;
+    }
+    if (limit < 0) limit = 0;
+    float d = sqrtf(*east * *east + *north * *north);
+    if (d > limit) {
+        *east *= limit / d;
+        *north *= limit / d;
+    }
+}
