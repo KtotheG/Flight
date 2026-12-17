@@ -261,6 +261,7 @@ void sectional_layer_update(flight_ui *ui, const flight_map *map, uint32_t gener
     static bool busy, running;
     static bool failed;
     static flight_map failed_home; /* backoff applies to every anchor of this home */
+    static bool home_turn; /* after an away fetch the home chart gets the next turn */
     static TickType_t retry_at;
     sectional_result result;
     if (!ui) return;
@@ -347,7 +348,9 @@ void sectional_layer_update(flight_ui *ui, const flight_map *map, uint32_t gener
     if (failed && same_map(&failed_home, map) &&
         (int32_t)(xTaskGetTickCount() - retry_at) < 0)
         return;
-    const flight_map *targets[2] = {&wanted, map};
+    /* Take turns: a moving aircraft keeps the away anchor stale, which must not
+     * starve a missing home chart. */
+    const flight_map *targets[2] = {home_turn ? map : &wanted, home_turn ? &wanted : map};
     const flight_map *fetch = NULL;
     for (unsigned t = 0; t < 2 && !fetch; ++t) {
         const sectional_slot *holder = NULL;
@@ -358,6 +361,7 @@ void sectional_layer_update(flight_ui *ui, const flight_map *map, uint32_t gener
         if (!holder || expired) fetch = targets[t];
     }
     if (!fetch) return;
+    home_turn = !same_map(fetch, map);
     if (!requests) requests = xQueueCreate(1, sizeof(sectional_job));
     if (!results) results = xQueueCreate(1, sizeof(sectional_result));
     if (!running && requests && results)

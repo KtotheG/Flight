@@ -428,12 +428,20 @@ static void test_layer_follow(void)
     view_east = 0.9f;
     follow(&m50, gen, true);
     assert(ui_sectional == NULL);
-    if (occupied[0]) run_job();
-    follow(&m50, gen, true);
+    for (int k = 0; k < 2 && occupied[0]; ++k) { /* home and away charts take turns */
+        run_job();
+        follow(&m50, gen, true);
+    }
     assert(ui_sectional != NULL && ui_anchor_east > 0.89f);
     view_east = 0;
-    follow(&m, gen, false); /* back to 25 NM at home: its pinned chart returns at once */
-    assert(ui_sectional == home_img && ui_anchor_east == 0);
+    /* The 50 NM home chart took the home slot: back at 25 NM the chart of the
+     * other range is never shown and the 25 NM home chart is fetched again. */
+    follow(&m, gen, false);
+    assert(ui_sectional == NULL && occupied[0]);
+    run_job();
+    follow(&m, gen, false);
+    assert(ui_sectional != NULL && ui_anchor_east == 0 && same_map(&slots[SLOT_HOME].map, &m));
+    home_img = ui_sectional;
     serve_any = false;
     drain(&m, gen, false);
 
@@ -456,13 +464,20 @@ static void test_layer_follow(void)
     follow(&m, gen, true);
     assert(occupied[0]);
     run_job();
-    follow(&m, gen, true); /* away chart shown, home chart requested next */
+    view_east = 2.6f; /* the aircraft keeps moving: the away anchor is stale again */
+    follow(&m, gen, true); /* away chart shown; the missing home chart gets this turn */
     assert(slots[SLOT_AWAY].pixels && !slots[SLOT_HOME].pixels && occupied[0]);
     memcpy(&job, storage[0], sizeof job);
     assert(same_map(&job.map, &m));
     run_job();
     follow(&m, gen, true);
     assert(slots[SLOT_HOME].pixels && ui_anchor_east > 2.19f);
+    assert(occupied[0]); /* then the moved away anchor */
+    memcpy(&job, storage[0], sizeof job);
+    assert(!same_map(&job.map, &m));
+    run_job();
+    follow(&m, gen, true);
+    assert(ui_anchor_east > 2.59f && slots[SLOT_HOME].pixels);
     before = calls;
     view_east = view_north = 0;
     sectional_layer_update(UI, &m, gen, false, false); /* offline */
