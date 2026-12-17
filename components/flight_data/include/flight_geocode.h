@@ -54,6 +54,16 @@ flight_geocode_status flight_geocode_parse_open_meteo(const char *body, size_t l
 typedef int (*flight_geocode_fetch)(const char *url, const char *user_agent, char **body, size_t *length,
                                     void *context);
 
+typedef enum { FLIGHT_GEOCODE_NOMINATIM, FLIGHT_GEOCODE_OPEN_METEO } flight_geocode_provider;
+
+/* One request to one provider (so a caller can draw between attempts). query must classify
+ * as FLIGHT_LOCATION_QUERY; anything else returns BAD_RESPONSE without a request. */
+flight_geocode_status flight_geocode_ask(flight_geocode_provider provider, const char *query,
+                                         flight_geocode_fetch fetch, void *context, flight_geocode_place *out);
+/* Outcome after both providers missed: NOT_FOUND only when both answered cleanly with no
+ * match, otherwise UNAVAILABLE (retry). */
+flight_geocode_status flight_geocode_combine(flight_geocode_status nominatim, flight_geocode_status open_meteo);
+
 /* Nominatim first, Open-Meteo when Nominatim fails or finds nothing. FOUND fills out.
  * NOT_FOUND only when both providers answered cleanly without a match; any transport,
  * status or parse failure without a match is UNAVAILABLE so the caller retries. */

@@ -114,11 +114,23 @@ static esp_err_t post_home(httpd_req_t *request, const char *value, size_t lengt
     else
         return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
                                    "Enter a street address, city and state, ZIP code, or latitude, longitude.");
-    if (!enqueue(FLIGHT_PHONE_HOME, 0, text))
-        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Busy. Please try again.");
-    char status[sizeof home_status];
+    /* Publish "pending" before the app task can see the command, so its result always lands last. */
+    char status[sizeof home_status], previous[sizeof home_status];
+    bool previous_error, previous_pending;
     snprintf(status, sizeof status, "%s %s", kind == FLIGHT_LOCATION_QUERY ? "Looking up" : "Saving home", text);
-    flight_phone_set_home_status(status, false, true);
+    taskENTER_CRITICAL(&status_lock);
+    memcpy(previous, home_status, sizeof previous);
+    previous_error = home_error;
+    previous_pending = home_pending;
+    memcpy(home_status, status, sizeof home_status);
+    home_error = false;
+    home_pending = true;
+    taskEXIT_CRITICAL(&status_lock);
+    if (!enqueue(FLIGHT_PHONE_HOME, 0, text)) {
+        /* Nothing was queued, so nothing else can have replaced the status. */
+        flight_phone_set_home_status(previous, previous_error, previous_pending);
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Busy. Please try again.");
+    }
     httpd_resp_set_status(request, "303 See Other");
     httpd_resp_set_hdr(request, "Location", path);
     return httpd_resp_send(request, NULL, 0);

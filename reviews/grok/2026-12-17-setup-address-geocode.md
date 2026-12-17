@@ -34,7 +34,7 @@ CJSON_DIR=<cJSON v1.7.19> bash host_tests/phone/run_tests.sh   # rc=0, -Wall -We
 python3 host_tests/network/test_lost_ip.py                     # rc=0 (production network.c with the User-Agent change)
 bash host_tests/data/run_tests.sh                              # rc=0
 bash host_tests/core/run_tests.sh                              # rc=0, 100% of 4 ctest suites
-idf.py (ESP-IDF v5.4.5, esp32p4, sdkconfig.defaults) build    # OK, 0 warnings; app 0x17c670 bytes, 81% partition free
+idf.py (ESP-IDF v5.4.5, esp32p4, sdkconfig.defaults) build    # OK, 0 warnings; app 0x17c850 bytes, 81% partition free
 ```
 New host test `host_tests/phone/test_geocode.c`: classification (negative coords, whitespace, street numbers vs coords, ZIP/ZIP+4,
 UTF-8, unsafe bytes, 95/96-byte bounds), RFC 3986 encoding and overflow, exact provider URLs, Nominatim/Open-Meteo parsing (valid,
@@ -48,3 +48,11 @@ Live check (box -> real services, same parser): `85701` -> Nominatim 32.222081, 
 ## Limits
 - Not run on the physical Waveshare 7B (not delivered yet). On-device *Set home location* dialog stays numeric (coordinates).
 - Nominatim free-form search picks its best match; a bare ZIP outside the US may need a country (e.g. `75001 France`).
+
+## Greptile round 1 (head ad08fcb) -> fixed in the next commit
+- P1 stale address could undo newer coordinates after restart: every explicit coordinate save (portal, phone, on-device
+  dialog) now erases \`home_query\` in NVS *before* writing the home, and refuses the save if the erase fails.
+- P2 lookup stalled the UI: providers are asked on separate loop passes (one 7 s HTTPS request per pass, like other fetches).
+- P2 retry deadline: measured from after the failed request.
+- P2 phone status race: "pending" is published before the command is queued and restored if the queue is busy.
+- Setup text is now composed only on the app task (start_wifi just publishes AP name/password and setup_active).

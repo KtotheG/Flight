@@ -304,6 +304,29 @@ static void test_resolve(void)
     assert(run(&s, NULL, &p) == FLIGHT_GEOCODE_BAD_RESPONSE && s.calls == 0);
     assert(flight_geocode_resolve("Tucson", NULL, &s, &p) == FLIGHT_GEOCODE_BAD_RESPONSE);
     assert(flight_geocode_resolve("Tucson", fake_fetch, &s, NULL) == FLIGHT_GEOCODE_BAD_RESPONSE);
+    /* Single-provider steps used by the firmware loop (one HTTPS request per pass). */
+    s.nominatim = (reply){200, "[]"};
+    s.meteo = (reply){200, found_m};
+    s.calls = 0;
+    assert(flight_geocode_ask(FLIGHT_GEOCODE_NOMINATIM, "Tucson", fake_fetch, &s, &p) == FLIGHT_GEOCODE_NOT_FOUND &&
+           s.calls == 1 && strstr(s.last_url, "nominatim.openstreetmap.org"));
+    assert(flight_geocode_ask(FLIGHT_GEOCODE_OPEN_METEO, "Tucson", fake_fetch, &s, &p) == FLIGHT_GEOCODE_FOUND &&
+           s.calls == 2 && strstr(s.last_url, "geocoding-api.open-meteo.com") && p.latitude == 32.25);
+    assert(flight_geocode_ask((flight_geocode_provider)7, "Tucson", fake_fetch, &s, &p) == FLIGHT_GEOCODE_BAD_RESPONSE &&
+           s.calls == 2 && p.latitude == 0);
+    assert(flight_geocode_ask(FLIGHT_GEOCODE_NOMINATIM, "1, 2", fake_fetch, &s, &p) == FLIGHT_GEOCODE_BAD_RESPONSE &&
+           s.calls == 2);
+    assert(flight_geocode_ask(FLIGHT_GEOCODE_NOMINATIM, "Tucson", NULL, &s, &p) == FLIGHT_GEOCODE_BAD_RESPONSE);
+    assert(flight_geocode_ask(FLIGHT_GEOCODE_NOMINATIM, "Tucson", fake_fetch, &s, NULL) == FLIGHT_GEOCODE_BAD_RESPONSE);
+    const flight_geocode_status all[] = {FLIGHT_GEOCODE_FOUND, FLIGHT_GEOCODE_NOT_FOUND, FLIGHT_GEOCODE_BAD_RESPONSE,
+                                         FLIGHT_GEOCODE_UNAVAILABLE};
+    for (size_t i = 0; i < 4; ++i)
+        for (size_t j = 0; j < 4; ++j) {
+            flight_geocode_status c = flight_geocode_combine(all[i], all[j]);
+            if (i == 0 || j == 0) assert(c == FLIGHT_GEOCODE_FOUND);
+            else if (i == 1 && j == 1) assert(c == FLIGHT_GEOCODE_NOT_FOUND);
+            else assert(c == FLIGHT_GEOCODE_UNAVAILABLE);
+        }
     for (int i = FLIGHT_GEOCODE_FOUND; i <= FLIGHT_GEOCODE_UNAVAILABLE; ++i)
         assert(strcmp(flight_geocode_status_name((flight_geocode_status)i), "unknown") != 0);
 }

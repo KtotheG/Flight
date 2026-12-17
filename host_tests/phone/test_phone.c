@@ -206,8 +206,11 @@ static void test_home_location(void)
     assert(post(spaced, strlen(spaced)) == ESP_OK && status == 400 && calls == before + 5);
     /* Short controls keep their old size limit. */
     assert(post("s=ktusxxxxxxx", 13) == ESP_OK && status == 400 && calls == before + 5);
+    /* A busy queue restores the previous status instead of leaving a stale "pending". */
+    flight_phone_set_home_status("Home set to 1.00000, 2.00000.", false, false);
     queue_available = false;
     assert(post("h=85701", 7) == ESP_OK && status == 400 && calls == before + 6);
+    assert(strstr(page(), "role=status>Home set to 1.00000") && !strstr(page(), "http-equiv=refresh"));
     queue_available = true;
 
     /* Results from the app task, escaped, with refresh only while a lookup is pending. */

@@ -103,6 +103,9 @@ static char home_query[FLIGHT_GEOCODE_QUERY_MAX];
 static char home_status[192];
 static int64_t home_query_next;
 static unsigned home_query_failures;
+/* Providers are asked on separate loop passes so drawing and commands continue between them. */
+static flight_geocode_provider home_query_provider;
+static flight_geocode_status home_query_first;
 static int64_t restart_at_s;
 static flight_alert_state alert_state;
 static bool cache_ready;
@@ -349,8 +352,8 @@ static void save_settings(void)
         snprintf(notice, sizeof notice, "Settings could not be saved");
 }
 
-/* Setup screen: join instructions plus the latest home lookup status. App task, or
-   start_wifi before setup_active is published. */
+/* Setup screen: join instructions plus the latest home lookup status. App task only;
+   start_wifi publishes setup_ap/setup_pass before setting setup_active. */
 static void compose_setup_text(void)
 {
     snprintf(setup_text, sizeof setup_text,
@@ -389,6 +392,19 @@ static void set_home_query(const char *query)
     snprintf(home_query, sizeof home_query, "%s", query);
     home_query_next = 0;
     home_query_failures = 0;
+    home_query_provider = FLIGHT_GEOCODE_NOMINATIM;
+    home_query_first = FLIGHT_GEOCODE_UNAVAILABLE;
+}
+
+/* Durably drop a pending address BEFORE explicit coordinates are saved, so a stale address
+   can never be resolved after a restart and move home away from the newer coordinates. */
+static bool cancel_home_query(void)
+{
+    /* Erase even when nothing is pending in RAM: an earlier erase may have failed. Without open
+       settings no address could have been stored. */
+    if (settings_open && !store_home_query("")) return false;
+    set_home_query("");
+    return true;
 }
 
 /* Explicit, user-entered home through the core location store (drift guard and boot
@@ -426,7 +442,7 @@ static void finish_setup_if_ready(void)
 static int geocode_fetch(const char *url, const char *user_agent, char **body, size_t *length, void *context)
 {
     (void)context;
-    return flight_https_exchange_as(url, NULL, user_agent, 10000, body, length, NULL);
+    return flight_https_exchange_as(url, NULL, user_agent, 7000, body, length, NULL);
 }
 
 /* Resolve a pending address once online. Never touches the stored home unless a lookup
@@ -435,7 +451,15 @@ static bool refresh_home_query(int64_t monotonic)
 {
     if (!home_query[0] || monotonic < home_query_next) return false;
     flight_geocode_place place;
-    flight_geocode_status status = flight_geocode_resolve(home_query, geocode_fetch, NULL, &place);
+    /* One HTTPS request per pass: Nominatim, then (on a later pass) Open-Meteo. */
+    flight_geocode_status status = flight_geocode_ask(home_query_provider, home_query, geocode_fetch, NULL, &place);
+    if (status != FLIGHT_GEOCODE_FOUND && home_query_provider == FLIGHT_GEOCODE_NOMINATIM) {
+        home_query_first = status;
+        home_query_provider = FLIGHT_GEOCODE_OPEN_METEO;
+        return true;
+    }
+    if (status != FLIGHT_GEOCODE_FOUND) status = flight_geocode_combine(home_query_first, status);
+    home_query_provider = FLIGHT_GEOCODE_NOMINATIM;
     if (status == FLIGHT_GEOCODE_FOUND) {
         core_fix_result_t result = apply_home(place.latitude, place.longitude);
         if (home_saved(result)) {
@@ -443,16 +467,19 @@ static bool refresh_home_query(int64_t monotonic)
             set_home_status(false, false, "Home set to %s (%.5f, %.5f).", place.name[0] ? place.name : home_query,
                             place.latitude, place.longitude);
             snprintf(notice, sizeof notice, "Home address found");
-            home_query[0] = 0;
-            if (!store_home_query("")) ESP_LOGW("flight", "Could not clear the resolved home address");
+            /* Should the erase fail, the same address resolves again after a restart (no newer home
+               exists: explicit coordinates always cancel the address first). */
+            if (!cancel_home_query()) {
+                ESP_LOGW("flight", "Could not clear the resolved home address");
+                home_query[0] = 0;
+            }
             finish_setup_if_ready();
             return true;
         }
         if (result != CORE_FIX_STORE_ERROR && result != CORE_FIX_STALE) {
             set_home_status(true, false, "Could not use \"%s\" as home (%s). Enter another address or coordinates.",
                             home_query, core_fix_result_name(result));
-            home_query[0] = 0;
-            store_home_query("");
+            if (!cancel_home_query()) home_query[0] = 0;
             return true;
         }
         status = FLIGHT_GEOCODE_UNAVAILABLE; /* storage hiccup: keep the address and retry */
@@ -461,15 +488,15 @@ static bool refresh_home_query(int64_t monotonic)
         set_home_status(true, false, "Address not found: \"%s\". Check it, or enter a ZIP code or latitude, longitude.",
                         home_query);
         snprintf(notice, sizeof notice, "Home address not found");
-        home_query[0] = 0;
-        store_home_query("");
+        if (!cancel_home_query()) home_query[0] = 0;
         return true;
     }
     /* Network, provider or storage failure: keep the address and back off (15 s .. 10 min). */
     unsigned delay = 15u << (home_query_failures < 6 ? home_query_failures : 6);
     if (delay > 600) delay = 600;
     ++home_query_failures;
-    home_query_next = monotonic + delay;
+    /* From now, not from before the (possibly slow) failed requests. */
+    home_query_next = esp_timer_get_time() / 1000000 + delay;
     set_home_status(false, true, "Looking up \"%s\": address lookup unavailable, retrying in %u s.", home_query, delay);
     return true;
 }
@@ -482,12 +509,13 @@ static bool accept_home_text(const char *text)
     char query[FLIGHT_GEOCODE_QUERY_MAX];
     switch (flight_location_classify(text, &lat, &lon, query, sizeof query)) {
     case FLIGHT_LOCATION_COORDS: {
+        if (!cancel_home_query()) {
+            set_home_status(true, false, "Home not saved (storage). Please try again.");
+            snprintf(notice, sizeof notice, "Home not saved (storage)");
+            return false;
+        }
         core_fix_result_t result = apply_home(lat, lon);
         if (home_saved(result)) {
-            if (home_query[0]) {
-                home_query[0] = 0;
-                store_home_query("");
-            }
             set_home_status(false, false, "Home set to %.5f, %.5f.", lat, lon);
         } else {
             set_home_status(true, false, "Home not saved (%s).", core_fix_result_name(result));
@@ -524,14 +552,13 @@ static void handle_command(const command *cmd)
         if (cmd->query[0]) {
             /* No internet on the setup network: keep the address in NVS and look it up after the restart. */
             home_ok = accept_home_text(cmd->query);
+        } else if (!cancel_home_query()) {
+            result = CORE_FIX_STORE_ERROR; /* a stale address must not outlive these coordinates */
+            home_ok = false;
         } else {
             result = apply_home(cmd->lat, cmd->lon);
             /* UNCHANGED: this exact home is already stored, so it counts as saved (retry after a Wi-Fi failure). */
             home_ok = home_saved(result);
-            if (home_ok && home_query[0]) {
-                home_query[0] = 0;
-                store_home_query("");
-            }
         }
         const bool wifi_ok = home_ok && atomic_load(&wifi_ready) &&
                              flight_wifi_connect(cmd->text, cmd->second) == ESP_OK;
@@ -626,12 +653,14 @@ static void handle_command(const command *cmd)
         if (strcmp(selected, follow_hex)) follow_hex[0] = 0;
         break;
     case FLIGHT_UI_RELOCATE: {
-        core_fix_result_t result = apply_home(strtod(cmd->text, NULL), strtod(cmd->second, NULL));
         /* Explicit coordinates supersede any address still waiting for a lookup. */
-        if (home_saved(result) && home_query[0]) {
-            home_query[0] = 0;
-            store_home_query("");
-            set_home_status(false, false, "Home set from coordinates.");
+        const bool had_query = home_query[0] != 0;
+        core_fix_result_t result = cancel_home_query()
+                                       ? apply_home(strtod(cmd->text, NULL), strtod(cmd->second, NULL))
+                                       : CORE_FIX_STORE_ERROR;
+        if (had_query) {
+            if (home_saved(result)) set_home_status(false, false, "Home set from coordinates.");
+            else set_home_status(true, false, "Home not saved (%s).", core_fix_result_name(result));
         }
         snprintf(notice, sizeof notice, "Home: %s", core_fix_result_name(result));
         break;
@@ -1267,12 +1296,9 @@ static void start_wifi(void *arg)
     if (err != ESP_OK) ESP_LOGW("flight", "Wi-Fi startup failed: %s", esp_err_to_name(err));
     /* First boot: no stored Wi-Fi or no home yet. Offer phone setup over a SoftAP. */
     if (err == ESP_OK && (!flight_wifi_saved() || !home.have_home)) {
-        if (flight_setup_portal_start(setup_submit, setup_ap, sizeof setup_ap, setup_pass, sizeof setup_pass)) {
-            compose_setup_text();
-            /* home_status was written at boot, before this task existed (pending address). */
-            if (home_status[0]) flight_setup_portal_set_message(home_status, false);
+        /* The app task composes the setup text (with any lookup status) once it sees setup_active. */
+        if (flight_setup_portal_start(setup_submit, setup_ap, sizeof setup_ap, setup_pass, sizeof setup_pass))
             atomic_store(&setup_active, true);
-        }
     }
     vTaskDelete(NULL);
 }
@@ -1415,6 +1441,11 @@ void app_main(void)
         if (wait_for_display(&cmd))
             handle_command(&cmd);
         if (restart_at_s && esp_timer_get_time() / 1000000 >= restart_at_s) esp_restart();
+        if (atomic_load(&setup_active) && !setup_text[0]) {
+            compose_setup_text();
+            /* A pending address loaded at boot: show its status on the setup page too. */
+            if (home_status[0]) flight_setup_portal_set_message(home_status, false);
+        }
         uint32_t generation = 0;
         flight_map map;
         core_geo_t saved;

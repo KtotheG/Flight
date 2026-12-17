@@ -321,6 +321,32 @@ static flight_geocode_status ask(bool (*make_url)(const char *, char *, size_t),
     return result;
 }
 
+flight_geocode_status flight_geocode_ask(flight_geocode_provider provider, const char *query,
+                                         flight_geocode_fetch fetch, void *context, flight_geocode_place *out)
+{
+    char clean[FLIGHT_GEOCODE_QUERY_MAX];
+    double lat, lon;
+    if (!out) return FLIGHT_GEOCODE_BAD_RESPONSE;
+    memset(out, 0, sizeof *out);
+    if (!fetch || flight_location_classify(query, &lat, &lon, clean, sizeof clean) != FLIGHT_LOCATION_QUERY)
+        return FLIGHT_GEOCODE_BAD_RESPONSE;
+    flight_geocode_status status =
+        provider == FLIGHT_GEOCODE_NOMINATIM
+            ? ask(flight_geocode_nominatim_url, flight_geocode_parse_nominatim, clean, fetch, context, out)
+        : provider == FLIGHT_GEOCODE_OPEN_METEO
+            ? ask(flight_geocode_open_meteo_url, flight_geocode_parse_open_meteo, clean, fetch, context, out)
+            : FLIGHT_GEOCODE_BAD_RESPONSE;
+    if (status != FLIGHT_GEOCODE_FOUND) memset(out, 0, sizeof *out);
+    return status;
+}
+
+flight_geocode_status flight_geocode_combine(flight_geocode_status nominatim, flight_geocode_status open_meteo)
+{
+    if (nominatim == FLIGHT_GEOCODE_FOUND || open_meteo == FLIGHT_GEOCODE_FOUND) return FLIGHT_GEOCODE_FOUND;
+    return nominatim == FLIGHT_GEOCODE_NOT_FOUND && open_meteo == FLIGHT_GEOCODE_NOT_FOUND ? FLIGHT_GEOCODE_NOT_FOUND
+                                                                                         : FLIGHT_GEOCODE_UNAVAILABLE;
+}
+
 flight_geocode_status flight_geocode_resolve(const char *query, flight_geocode_fetch fetch, void *context,
                                              flight_geocode_place *out)
 {
@@ -330,15 +356,10 @@ flight_geocode_status flight_geocode_resolve(const char *query, flight_geocode_f
     memset(out, 0, sizeof *out);
     if (!fetch || flight_location_classify(query, &lat, &lon, clean, sizeof clean) != FLIGHT_LOCATION_QUERY)
         return FLIGHT_GEOCODE_BAD_RESPONSE;
-    flight_geocode_status first = ask(flight_geocode_nominatim_url, flight_geocode_parse_nominatim, clean, fetch,
-                                      context, out);
+    flight_geocode_status first = flight_geocode_ask(FLIGHT_GEOCODE_NOMINATIM, clean, fetch, context, out);
     if (first == FLIGHT_GEOCODE_FOUND) return first;
-    flight_geocode_status second = ask(flight_geocode_open_meteo_url, flight_geocode_parse_open_meteo, clean,
-                                       fetch, context, out);
-    if (second == FLIGHT_GEOCODE_FOUND) return second;
-    memset(out, 0, sizeof *out);
-    return first == FLIGHT_GEOCODE_NOT_FOUND && second == FLIGHT_GEOCODE_NOT_FOUND ? FLIGHT_GEOCODE_NOT_FOUND
-                                                                                  : FLIGHT_GEOCODE_UNAVAILABLE;
+    flight_geocode_status second = flight_geocode_ask(FLIGHT_GEOCODE_OPEN_METEO, clean, fetch, context, out);
+    return second == FLIGHT_GEOCODE_FOUND ? second : flight_geocode_combine(first, second);
 }
 
 const char *flight_geocode_status_name(flight_geocode_status status)
