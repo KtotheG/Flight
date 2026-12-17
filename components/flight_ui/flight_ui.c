@@ -148,6 +148,14 @@ struct flight_ui {
     bool shift_valid;
     lv_timer_t *view_timer;
     bool view_photo;
+    /* FC-23 extra weather layers + FC-25 sectional (2026-12-17). */
+    lv_obj_t *sectional, *wx_layer, *wx_status, *layers_panel, *layer_buttons[6];
+    unsigned wx_layers;
+    flight_ui_wx_cell wx_cells[FLIGHT_UI_WX_CELLS];
+    size_t wx_cell_count;
+    flight_ui_wx_airport wx_airports[FLIGHT_UI_WX_AIRPORTS];
+    size_t wx_airport_count;
+    const void *sectional_src;
 };
 
 static lv_obj_t *at(lv_obj_t *object, int x, int y, int w, int h)
@@ -775,6 +783,8 @@ static void show_controls(flight_ui *ui, bool show)
     visible(ui->toolbar, show);
     visible(ui->weather_panel, show && !ui->selected_id[0]);
     visible(ui->detail_panel, ui->selected_id[0]);
+    if (ui->layers_panel) visible(ui->layers_panel, show);
+
     if (!show) {
         visible(ui->keyboard, false);
         visible(ui->settings, false);
@@ -790,6 +800,12 @@ static void controls_clicked(lv_event_t *event)
     show_controls(ui, lv_obj_has_flag(ui->toolbar, LV_OBJ_FLAG_HIDDEN));
 }
 
+/* Hide the LAYERS card immediately when an overlay opens, before the next render. */
+static void hide_layers_for_overlay(flight_ui *ui)
+{
+    if (ui->layers_panel) visible(ui->layers_panel, false);
+}
+
 static void settings_clicked(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
@@ -798,6 +814,7 @@ static void settings_clicked(lv_event_t *event)
     if (ui->legend) visible(ui->legend, false);
     if (ui->find) visible(ui->find, false);
     visible(ui->settings, lv_obj_has_flag(ui->settings, LV_OBJ_FLAG_HIDDEN));
+    if (!lv_obj_has_flag(ui->settings, LV_OBJ_FLAG_HIDDEN)) hide_layers_for_overlay(ui);
 }
 
 static void ring_color_clicked(lv_event_t *event)
@@ -879,6 +896,7 @@ static void show_keyboard(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
     visible(ui->keyboard, true);
+    hide_layers_for_overlay(ui);
 }
 
 static void station_submit(lv_event_t *event)
@@ -1466,6 +1484,258 @@ static void update_range_text(flight_ui *ui)
 
 static void view_anim_cb(lv_timer_t *timer);
 
+
+/* ---- FC-23 extra weather layers and FC-25 sectional (2026-12-17) -------------- */
+#define WX_VECTOR_MASK (FLIGHT_WX_LAYER_WIND | FLIGHT_WX_LAYER_CLOUD | FLIGHT_WX_LAYER_PRECIP | \
+                        FLIGHT_WX_LAYER_TEMP | FLIGHT_WX_LAYER_CATEGORY)
+
+static void wx_text(lv_layer_t *layer, const char *text, float cx, float cy, lv_color_t color)
+{
+    lv_point_t size;
+    lv_text_get_size(&size, text, LV_FONT_DEFAULT, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    d.text = text;
+    d.font = LV_FONT_DEFAULT;
+    const int x = (int)lroundf(cx - size.x / 2.0f), y = (int)lroundf(cy - size.y / 2.0f);
+    /* Dark halo so labels stay readable over photo, night composite and sectional. */
+    d.color = lv_color_black();
+    static const int off[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+    for (unsigned i = 0; i < 4; ++i) {
+        lv_area_t a = {x + off[i][0], y + off[i][1], x + off[i][0] + size.x, y + off[i][1] + size.y};
+        lv_draw_label(layer, &d, &a);
+    }
+    d.color = color;
+    lv_area_t a = {x, y, x + size.x, y + size.y};
+    lv_draw_label(layer, &d, &a);
+}
+
+static void wx_dot(lv_layer_t *layer, float cx, float cy, int r, lv_color_t color, lv_opa_t opa)
+{
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.radius = LV_RADIUS_CIRCLE;
+    d.bg_color = color;
+    d.bg_opa = opa;
+    d.border_color = lv_color_black();
+    d.border_opa = LV_OPA_60;
+    d.border_width = 1;
+    lv_area_t a = {(int)lroundf(cx) - r, (int)lroundf(cy) - r, (int)lroundf(cx) + r, (int)lroundf(cy) + r};
+    lv_draw_rect(layer, &d, &a);
+}
+
+static bool wx_on_screen(float x, float y, float margin)
+{
+    return x >= -margin && x <= FLIGHT_UI_WIDTH + margin && y >= -margin && y <= FLIGHT_UI_HEIGHT + margin;
+}
+
+static void wx_layer_draw(lv_event_t *e)
+{
+    flight_ui *ui = lv_event_get_user_data(e);
+    const unsigned on = ui->wx_layers;
+    if (!(on & WX_VECTOR_MASK)) return;
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(lv_event_get_target(e), &a);
+    char text[16];
+    for (size_t i = 0; i < ui->wx_cell_count; ++i) {
+        const flight_ui_wx_cell *c = &ui->wx_cells[i];
+        float px, py;
+        /* Shared follow-view projection: same centre as the basemap, rings and markers. */
+        flight_view_project(c->east, c->north, ui->view_east, ui->view_north, &px, &py);
+        px += a.x1;
+        py += a.y1;
+        if (!wx_on_screen(px, py, 40)) continue;
+        if ((on & FLIGHT_WX_LAYER_CLOUD) && c->cloud_valid && c->cloud_pct >= 10) {
+            const int r = 16 + (int)(c->cloud_pct * 0.14f);
+            wx_dot(layer, px, py, r, lv_color_hex(0xdfe8ee), (lv_opa_t)(40 + c->cloud_pct * 1.1f));
+        }
+        if ((on & FLIGHT_WX_LAYER_PRECIP) && c->precip_valid && c->precip_mm >= 0.05f) {
+            const float mm = c->precip_mm > 10 ? 10 : c->precip_mm;
+            wx_dot(layer, px, py, 5 + (int)(mm * 1.2f), lv_color_hex(mm > 2.5f ? 0x3b82f6 : 0x38bdf8), 190);
+        }
+        if ((on & FLIGHT_WX_LAYER_WIND) && c->wind_valid) {
+            /* Arrow points where the wind blows TO (from-direction + 180). */
+            const float th = (c->wind_from_deg + 180.0f) * 0.017453292f;
+            const float ux = sinf(th), uy = -cosf(th);
+            const float len = 22.0f + (c->wind_kt > 40 ? 40 : c->wind_kt) * 0.4f;
+            const float x0 = px - ux * len / 2, y0 = py - uy * len / 2;
+            const float x1 = px + ux * len / 2, y1 = py + uy * len / 2;
+            lv_draw_line_dsc_t l;
+            lv_draw_line_dsc_init(&l);
+            l.color = lv_color_hex(0xfff3b0);
+            l.width = 2;
+            l.round_start = l.round_end = 1;
+            l.p1 = (lv_point_precise_t){x0, y0};
+            l.p2 = (lv_point_precise_t){x1, y1};
+            lv_draw_line(layer, &l);
+            const float hx = -uy, hy = ux;
+            l.p1 = (lv_point_precise_t){x1, y1};
+            l.p2 = (lv_point_precise_t){x1 - ux * 8 + hx * 5, y1 - uy * 8 + hy * 5};
+            lv_draw_line(layer, &l);
+            l.p2 = (lv_point_precise_t){x1 - ux * 8 - hx * 5, y1 - uy * 8 - hy * 5};
+            lv_draw_line(layer, &l);
+            if (c->wind_kt < 1.0f) wx_dot(layer, px, py, 4, lv_color_hex(0xfff3b0), LV_OPA_COVER);
+            snprintf(text, sizeof text, "%d", (int)lroundf(c->wind_kt));
+            /* Speed label beside the tail, perpendicular to the shaft, clear of the temperature. */
+            wx_text(layer, text, x0 - ux * 4 - uy * 11, y0 - uy * 4 + ux * 11, lv_color_hex(0xfff3b0));
+        }
+        if ((on & FLIGHT_WX_LAYER_TEMP) && c->temp_valid) {
+            const float t = c->temp_f;
+            lv_color_t col = t <= 32 ? lv_color_hex(0x93c5fd) : t >= 95 ? lv_color_hex(0xfca5a5)
+                                                                        : lv_color_white();
+            snprintf(text, sizeof text, "%d\xc2\xb0", (int)lroundf(t));
+            wx_text(layer, text, px, py + 22, col);
+        }
+    }
+    if (on & FLIGHT_WX_LAYER_CATEGORY) {
+        for (size_t i = 0; i < ui->wx_airport_count; ++i) {
+            const flight_ui_wx_airport *p = &ui->wx_airports[i];
+            float px, py;
+            flight_view_project(p->east, p->north, ui->view_east, ui->view_north, &px, &py);
+            px += a.x1;
+            py += a.y1;
+            if (!wx_on_screen(px, py, 30)) continue;
+            lv_color_t col;
+            switch (p->category) {
+            case 1: col = lv_color_hex(0x22c55e); break; /* VFR green */
+            case 2: col = lv_color_hex(0x3b82f6); break; /* MVFR blue */
+            case 3: col = lv_color_hex(0xef4444); break; /* IFR red */
+            case 4: col = lv_color_hex(0xd946ef); break; /* LIFR magenta */
+            default: col = lv_color_hex(0x9ca3af); break;
+            }
+            lv_draw_rect_dsc_t d;
+            lv_draw_rect_dsc_init(&d);
+            d.radius = LV_RADIUS_CIRCLE;
+            d.bg_opa = LV_OPA_TRANSP;
+            d.border_color = col;
+            d.border_width = 3;
+            lv_area_t box = {(int)lroundf(px) - 9, (int)lroundf(py) - 9, (int)lroundf(px) + 9,
+                             (int)lroundf(py) + 9};
+            lv_draw_rect(layer, &d, &box);
+            wx_dot(layer, px, py, 3, col, LV_OPA_COVER);
+            wx_text(layer, p->id, px, py - 19, col);
+        }
+    }
+}
+
+static const char *const layer_names[6] = {"Wind", "Cloud", "Precip", "Temp", "Airports", "Sectional"};
+
+static void wx_apply(flight_ui *ui)
+{
+    for (unsigned i = 0; i < 6; ++i) {
+        if (!ui->layer_buttons[i]) continue;
+        if (ui->wx_layers & (1u << i)) lv_obj_add_state(ui->layer_buttons[i], LV_STATE_CHECKED);
+        else lv_obj_remove_state(ui->layer_buttons[i], LV_STATE_CHECKED);
+    }
+    const bool sectional = (ui->wx_layers & FLIGHT_WX_LAYER_SECTIONAL) && ui->sectional_src;
+    if (ui->sectional) {
+        if (lv_image_get_src(ui->sectional) != (sectional ? ui->sectional_src : NULL))
+            lv_image_set_src(ui->sectional, sectional ? ui->sectional_src : NULL);
+        visible(ui->sectional, sectional);
+    }
+    if (ui->wx_layer) {
+        visible(ui->wx_layer, ui->wx_layers & WX_VECTOR_MASK);
+        lv_obj_invalidate(ui->wx_layer);
+    }
+    if (ui->wx_status)
+        visible(ui->wx_status, (ui->wx_layers & (WX_VECTOR_MASK | FLIGHT_WX_LAYER_SECTIONAL)) &&
+                                   lv_label_get_text(ui->wx_status)[0]);
+}
+
+static void layer_clicked(lv_event_t *e)
+{
+    flight_ui *ui = lv_event_get_user_data(e);
+    lv_obj_t *target = lv_event_get_target(e);
+    for (unsigned i = 0; i < 6; ++i)
+        if (ui->layer_buttons[i] == target) ui->wx_layers ^= 1u << i;
+    wx_apply(ui);
+}
+
+static void create_layers(flight_ui *ui)
+{
+    ui->wx_layer = lv_label_create(ui->map);
+    lv_label_set_text(ui->wx_layer, "");
+    at(ui->wx_layer, 0, 0, FLIGHT_UI_WIDTH, FLIGHT_UI_HEIGHT);
+    lv_obj_remove_flag(ui->wx_layer, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(ui->wx_layer, wx_layer_draw, LV_EVENT_DRAW_MAIN_END, ui);
+    visible(ui->wx_layer, false);
+
+    ui->wx_status = label(ui->root, 16, 108, 570, "");
+    lv_obj_set_style_bg_color(ui->wx_status, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(ui->wx_status, LV_OPA_80, 0);
+    lv_obj_set_style_text_color(ui->wx_status, lv_color_white(), 0);
+    lv_obj_set_style_pad_all(ui->wx_status, 3, 0);
+    visible(ui->wx_status, false);
+
+    /* Layer toggles live in the Controls view, on a navy/cyan card above the toolbar. */
+    /* Root child created before the chrome, so the chrome stays the last root children.
+       (A child of the toolbar would be clipped: LVGL overflow only extends by ext-draw size.) */
+    ui->layers_panel = panel(ui->root, 16, 482, 600, 44);
+    chrome(ui->layers_panel, LV_OPA_90);
+    lv_obj_t *title = label(ui->layers_panel, 10, 13, 70, "LAYERS");
+    lv_obj_set_style_text_color(title, lv_color_hex(UI_CYAN), 0);
+    lv_obj_set_style_text_letter_space(title, 1, 0);
+    for (unsigned i = 0; i < 6; ++i) {
+        lv_obj_t *b = button(ui->layers_panel, 76 + (int)i * 87, 5, 82, layer_names[i], layer_clicked, ui);
+        lv_obj_set_height(b, 34);
+        lv_obj_set_style_bg_color(b, lv_color_hex(0x0e7490), LV_STATE_CHECKED);
+        lv_obj_set_style_text_color(b, lv_color_hex(UI_TEXT), 0);
+        lv_obj_set_style_text_color(b, lv_color_white(), LV_STATE_CHECKED);
+        ui->layer_buttons[i] = b;
+    }
+    visible(ui->layers_panel, false);
+}
+
+void flight_ui_set_wx_grid(flight_ui *ui, const flight_ui_wx_cell *cells, size_t count)
+{
+    if (!ui) return;
+    if (!cells) count = 0;
+    if (count > FLIGHT_UI_WX_CELLS) count = FLIGHT_UI_WX_CELLS;
+    if (count) memcpy(ui->wx_cells, cells, count * sizeof *cells);
+    ui->wx_cell_count = count;
+    if (ui->wx_layer) lv_obj_invalidate(ui->wx_layer);
+}
+
+void flight_ui_set_wx_airports(flight_ui *ui, const flight_ui_wx_airport *airports, size_t count)
+{
+    if (!ui) return;
+    if (!airports) count = 0;
+    if (count > FLIGHT_UI_WX_AIRPORTS) count = FLIGHT_UI_WX_AIRPORTS;
+    for (size_t i = 0; i < count; ++i) {
+        ui->wx_airports[i] = airports[i];
+        ui->wx_airports[i].id[sizeof ui->wx_airports[i].id - 1] = 0;
+    }
+    ui->wx_airport_count = count;
+    if (ui->wx_layer) lv_obj_invalidate(ui->wx_layer);
+}
+
+void flight_ui_set_wx_status(flight_ui *ui, const char *status)
+{
+    if (!ui || !ui->wx_status) return;
+    lv_label_set_text(ui->wx_status, status ? status : "");
+    wx_apply(ui);
+}
+
+unsigned flight_ui_wx_layers(const flight_ui *ui)
+{
+    return ui ? ui->wx_layers : 0;
+}
+
+void flight_ui_set_wx_layers(flight_ui *ui, unsigned layers)
+{
+    if (!ui) return;
+    ui->wx_layers = layers & 0x3fu;
+    wx_apply(ui);
+}
+
+void flight_ui_set_sectional(flight_ui *ui, const void *image)
+{
+    if (!ui) return;
+    ui->sectional_src = image;
+    wx_apply(ui);
+}
+
 flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void *context)
 {
     static const char *tab_map[] = {"METAR", "TAF", "ATIS", "ASOS", "AWOS", ""};
@@ -1491,6 +1761,12 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_set_style_bg_color(ui->darkness, lv_color_black(), 0);
     lv_obj_remove_flag(ui->darkness, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_move_foreground(ui->lights);
+    /* FC-25 sectional sits below the rain raster so radar colours stay visible. */
+    ui->sectional = lv_image_create(ui->map);
+    lv_obj_align(ui->sectional, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_remove_flag(ui->sectional, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_image_opa(ui->sectional, 200, 0);
+    visible(ui->sectional, false);
     ui->rain = lv_image_create(ui->map);
     lv_obj_align(ui->rain, LV_ALIGN_CENTER, 0, 0);
     lv_obj_remove_flag(ui->rain, LV_OBJ_FLAG_CLICKABLE);
@@ -1689,6 +1965,7 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     button(settings_card, 20, 308, 140, "Use custom", picker_apply, ui);
     ui->custom_rgb = -1;
     lv_obj_set_style_text_color(ui->root, lv_color_hex(UI_TEXT), 0);
+    create_layers(ui); /* before the chrome so the chrome stays the last root children */
     create_chrome(ui);
     flight_ui_set_alt_filter(ui, FLIGHT_ALT_ALL);
     flight_ui_set_ring_color(ui, FLIGHT_RING_WHITE);
@@ -1821,6 +2098,8 @@ static void apply_view_shift(flight_ui *ui)
     lv_obj_invalidate(ui->map);
     lv_obj_invalidate(ui->trail_layer);
     lv_obj_invalidate(ui->sweep);
+    if (ui->sectional) lv_obj_align(ui->sectional, LV_ALIGN_CENTER, dx, dy);
+    if (ui->wx_layer) lv_obj_invalidate(ui->wx_layer);
 }
 
 static void place_markers(flight_ui *ui);
@@ -2031,6 +2310,14 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     apply_view_shift(ui);
     place_markers(ui);
     render_detail(ui, view, selected);
+    /* The LAYERS card sits above the settings page and station keyboard in z-order;
+     * hide it while either overlay is open so it cannot cover or intercept them. */
+    if (ui->layers_panel) {
+        const bool controls = !lv_obj_has_flag(ui->toolbar, LV_OBJ_FLAG_HIDDEN);
+        const bool overlay = !lv_obj_has_flag(ui->settings, LV_OBJ_FLAG_HIDDEN) ||
+                             !lv_obj_has_flag(ui->keyboard, LV_OBJ_FLAG_HIDDEN);
+        visible(ui->layers_panel, controls && !overlay);
+    }
     return selected != NULL;
 }
 

@@ -4,6 +4,7 @@
 #include "lvgl.h"
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define FLIGHT_UI_WIDTH 1024
 #define FLIGHT_UI_HEIGHT 600
@@ -105,6 +106,38 @@ void flight_ui_set_alerts(flight_ui *ui, unsigned alerts);
 /* FLIGHT_ALT_* index; shown in the legend and the bottom bar. */
 void flight_ui_set_alt_filter(flight_ui *ui, unsigned filter);
 void flight_ui_destroy(flight_ui *ui);
+/* FC-23 extra weather layers (2026-12-17). Samples are HOME-relative radius units,
+   like tracks, and are drawn through flight_view_project() with the current follow
+   view centre, so every layer pans with the map. Copied by the UI. */
+#define FLIGHT_UI_WX_CELLS 104
+#define FLIGHT_UI_WX_AIRPORTS 32
+typedef struct {
+    float east, north;
+    float temp_f, wind_kt, wind_from_deg, cloud_pct, precip_mm;
+    bool temp_valid, wind_valid, cloud_valid, precip_valid;
+} flight_ui_wx_cell;
+typedef struct {
+    char id[5];
+    float east, north;
+    uint8_t category; /* 0 unknown, 1 VFR, 2 MVFR, 3 IFR, 4 LIFR */
+} flight_ui_wx_airport;
+enum {
+    FLIGHT_WX_LAYER_WIND = 1u << 0, FLIGHT_WX_LAYER_CLOUD = 1u << 1,
+    FLIGHT_WX_LAYER_PRECIP = 1u << 2, FLIGHT_WX_LAYER_TEMP = 1u << 3,
+    FLIGHT_WX_LAYER_CATEGORY = 1u << 4, FLIGHT_WX_LAYER_SECTIONAL = 1u << 5
+};
+/* Replace the weather samples (counts are clamped to the maxima). NULL/0 clears. */
+void flight_ui_set_wx_grid(flight_ui *ui, const flight_ui_wx_cell *cells, size_t count);
+void flight_ui_set_wx_airports(flight_ui *ui, const flight_ui_wx_airport *airports, size_t count);
+/* Status line for the enabled extra layers (e.g. attribution / STALE), NULL hides it. */
+void flight_ui_set_wx_status(flight_ui *ui, const char *status);
+/* FLIGHT_WX_LAYER_* bits currently enabled by the Controls layer buttons. */
+unsigned flight_ui_wx_layers(const flight_ui *ui);
+void flight_ui_set_wx_layers(flight_ui *ui, unsigned layers);
+/* Full-screen, home-centred raster (FAA sectional composite), borrowed like view->rain.
+   Shifted by flight_view_layer_shift() so it pans with the follow camera. NULL hides. */
+void flight_ui_set_sectional(flight_ui *ui, const void *image);
+
 /* Follow view (2026-12-15): current view centre, home-relative radius units, (0,0) at home.
    Layers drawn outside flight_ui (weather overlays) must place points with
    flight_view_project(..., east, north) from flight_map.h using this centre, and shift

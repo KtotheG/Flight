@@ -19,6 +19,8 @@
 #include "flight_symbol.h"
 #include "flight_color.h"
 #include "rain_layer.h"
+#include "wx_layer.h"
+#include "sectional_layer.h"
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
@@ -1017,6 +1019,8 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
         else flight_ui_set_ring_color(ui, ring_color);
         rain_layer_update(&view, flight_ui_rain_enabled(ui), map, generation, now,
                           online && now >= CORE_SOLAR_MIN_SYNCED_UTC);
+        wx_layer_update(ui, map, generation, now, online && now >= CORE_SOLAR_MIN_SYNCED_UTC);
+        sectional_layer_update(ui, map, generation, online && now >= CORE_SOLAR_MIN_SYNCED_UTC);
         if (!flight_ui_render(ui, &view)) selected[0] = 0;
 #if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
         int64_t submitted_us = esp_timer_get_time();
