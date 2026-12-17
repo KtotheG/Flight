@@ -185,10 +185,12 @@ void wx_layer_update(flight_ui *ui, const flight_map *map, uint32_t generation, 
         }
         flight_ui_set_wx_airports(ui, airports, n);
         /* Stale when old, when the last refresh failed, or while offline. */
-        const bool grid_stale = grid_current && (grid_failed || !online ||
+        /* Only enabled sources contribute to the STALE warning. */
+        const bool grid_stale = (layers & WX_GRID_MASK) && grid_current && (grid_failed || !online ||
                                 (now > grid.fetched && now - grid.fetched > STALE_S));
-        const bool metar_stale = stations_current && (metar_failed || !online ||
-                                 (now > stations.fetched && now - stations.fetched > STALE_S));
+        const bool metar_stale = (layers & FLIGHT_WX_LAYER_CATEGORY) && stations_current &&
+                                 (metar_failed || !online ||
+                                  (now > stations.fetched && now - stations.fetched > STALE_S));
         snprintf(status, sizeof status, "%s%s%s%s",
                  (layers & WX_GRID_MASK) ? (grid_current ? "Open-Meteo.com" : "Open-Meteo loading/unavailable") : "",
                  (layers & WX_GRID_MASK) && (layers & FLIGHT_WX_LAYER_CATEGORY) ? " | " : "",

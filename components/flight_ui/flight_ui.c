@@ -800,6 +800,12 @@ static void controls_clicked(lv_event_t *event)
     show_controls(ui, lv_obj_has_flag(ui->toolbar, LV_OBJ_FLAG_HIDDEN));
 }
 
+/* Hide the LAYERS card immediately when an overlay opens, before the next render. */
+static void hide_layers_for_overlay(flight_ui *ui)
+{
+    if (ui->layers_panel) visible(ui->layers_panel, false);
+}
+
 static void settings_clicked(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
@@ -808,6 +814,7 @@ static void settings_clicked(lv_event_t *event)
     if (ui->legend) visible(ui->legend, false);
     if (ui->find) visible(ui->find, false);
     visible(ui->settings, lv_obj_has_flag(ui->settings, LV_OBJ_FLAG_HIDDEN));
+    if (!lv_obj_has_flag(ui->settings, LV_OBJ_FLAG_HIDDEN)) hide_layers_for_overlay(ui);
 }
 
 static void ring_color_clicked(lv_event_t *event)
@@ -889,6 +896,7 @@ static void show_keyboard(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
     visible(ui->keyboard, true);
+    hide_layers_for_overlay(ui);
 }
 
 static void station_submit(lv_event_t *event)
