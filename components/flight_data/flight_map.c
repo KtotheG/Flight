@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #define RAD 0.017453292519943295
 #define WORLD_RADIUS 6378137.0
@@ -148,4 +149,100 @@ void flight_view_clamp(float *east, float *north, float limit_radii,
         *east *= limit / d;
         *north *= limit / d;
     }
+}
+
+bool flight_map_anchor_of(const flight_map *home, const flight_map *layer,
+                          float *anchor_east, float *anchor_north)
+{
+    if (!home || !layer || !anchor_east || !anchor_north || !(home->half_height > 0) ||
+        !isfinite(home->center_y) || !isfinite(layer->center_y) ||
+        layer->radius_tenths_nm != home->radius_tenths_nm ||
+        fabs(layer->half_height - home->half_height) > 1e-6 * home->half_height)
+        return false;
+    double delta = remainder((layer->longitude_e6 - home->longitude_e6) / 1e6, 360);
+    double east = WORLD_RADIUS * RAD * delta / home->half_height;
+    double north = (layer->center_y - home->center_y) / home->half_height;
+    if (!isfinite(east) || !isfinite(north)) return false;
+    *anchor_east = (float)east;
+    *anchor_north = (float)north;
+    return true;
+}
+
+bool flight_map_offset(const flight_map *home, float east, float north, flight_map *out,
+                       float *anchor_east, float *anchor_north)
+{
+    if (!home || !out || !anchor_east || !anchor_north || !(home->half_height > 0) ||
+        !isfinite(home->center_y) || !isfinite(east) || !isfinite(north) ||
+        fabsf(east) > 16 || fabsf(north) > 16)
+        return false;
+    if (east == 0 && north == 0) {
+        *out = *home;
+        *anchor_east = *anchor_north = 0;
+        return true;
+    }
+    double center_y = home->center_y + north * home->half_height;
+    if (fabs(center_y) + home->half_height > MERCATOR_LIMIT) return false;
+    double latitude = atan(sinh(center_y / WORLD_RADIUS)) / RAD;
+    double longitude = remainder(home->longitude_e6 / 1e6 +
+                                 east * home->half_height / (WORLD_RADIUS * RAD), 360);
+    long lat_e6 = lround(latitude * 1e6), lon_e6 = lround(longitude * 1e6);
+    if (lat_e6 < -85051128 || lat_e6 > 85051128) return false;
+    if (lon_e6 > 180000000) lon_e6 -= 360000000;
+    if (lon_e6 < -180000000) lon_e6 += 360000000;
+    flight_map map = *home; /* same radius and, deliberately, the same home scale */
+    map.latitude_e6 = (int32_t)lat_e6;
+    map.longitude_e6 = (int32_t)lon_e6;
+    map.center_x = WORLD_RADIUS * RAD * (lon_e6 / 1e6);
+    map.center_y = center_y;
+    if (fabs(map.center_x) + ASPECT * map.half_height > MERCATOR_LIMIT) return false;
+    if (!flight_map_anchor_of(home, &map, anchor_east, anchor_north)) return false;
+    *out = map;
+    return true;
+}
+
+bool flight_layer_anchor_update(bool following, float view_east, float view_north,
+                                float threshold, bool exact, float *anchor_east,
+                                float *anchor_north)
+{
+    if (!anchor_east || !anchor_north) return false;
+    float east = *anchor_east, north = *anchor_north;
+    if (!isfinite(east) || !isfinite(north)) east = north = 0;
+    if (!following || !isfinite(view_east) || !isfinite(view_north)) {
+        east = north = 0;
+    } else {
+        if (!isfinite(threshold) || threshold < 0) threshold = 0;
+        const float pixel = 0.5f / VIEW_HALF_PX;
+        if (fabsf(view_east - east) > threshold || fabsf(view_north - north) > threshold ||
+            (exact && (fabsf(view_east - east) >= pixel || fabsf(view_north - north) >= pixel))) {
+            /* Whole screen pixels: the fetch key stays stable for a settled view. */
+            east = roundf(view_east * VIEW_HALF_PX) / VIEW_HALF_PX;
+            north = roundf(view_north * VIEW_HALF_PX) / VIEW_HALF_PX;
+            /* Back within the threshold of home: reuse the home composite. */
+            if (fabsf(east) <= threshold && fabsf(north) <= threshold) east = north = 0;
+        }
+    }
+    bool changed = east != *anchor_east || north != *anchor_north;
+    *anchor_east = east;
+    *anchor_north = north;
+    return changed;
+}
+
+void flight_view_anchored_shift(float view_east, float view_north, float anchor_east,
+                                float anchor_north, int *dx, int *dy)
+{
+    int vx, vy, ax, ay;
+    flight_view_layer_shift(view_east, view_north, &vx, &vy);
+    flight_view_layer_shift(anchor_east, anchor_north, &ax, &ay);
+    if (dx) *dx = vx - ax;
+    if (dy) *dy = vy - ay;
+}
+
+unsigned flight_view_anchor_gap(float view_east, float view_north, float anchor_east,
+                                float anchor_north)
+{
+    int dx, dy;
+    flight_view_anchored_shift(view_east, view_north, anchor_east, anchor_north, &dx, &dy);
+    unsigned gx = (unsigned)abs(dx), gy = (unsigned)abs(dy);
+    if (gx >= FLIGHT_MAP_WIDTH || gy >= FLIGHT_MAP_HEIGHT) return FLIGHT_MAP_WIDTH * FLIGHT_MAP_HEIGHT;
+    return gx * FLIGHT_MAP_HEIGHT + gy * FLIGHT_MAP_WIDTH - gx * gy;
 }

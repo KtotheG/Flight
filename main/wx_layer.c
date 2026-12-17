@@ -19,9 +19,13 @@
 #define RETRY_S 120
 #define STALE_S 3600
 #define URL_SIZE 2560 /* 104-point Open-Meteo URL is about 2.1 KB */
+/* Follow-mode recentre of the 104-point grid at most every 2 minutes, keeping
+ * Open-Meteo use well inside its free per-hour budget; the grid's one-screen
+ * margin keeps the view covered meanwhile. */
+#define RECENTER_S 120
 
 typedef struct {
-    flight_map map;
+    flight_map map; /* home viewport, or the follow anchor's (flight_map_offset) */
     uint32_t generation;
     bool grid, metar;
 } wx_job;
@@ -105,8 +109,30 @@ static uint8_t ui_category(flight_wx_category c)
     }
 }
 
+/* Samples are parsed relative to the fetched viewport; store them home-relative. */
+static void shift_samples(flight_wx_grid *grid, flight_wx_stations *stations, float east, float north)
+{
+    for (size_t i = 0; grid && i < grid->cell_count; ++i) {
+        grid->cells[i].east += east;
+        grid->cells[i].north += north;
+    }
+    for (size_t i = 0; stations && i < stations->count; ++i) {
+        stations->airports[i].east += east;
+        stations->airports[i].north += north;
+    }
+}
+
+/* Same home and range as the current viewport: the samples can be placed. */
+static bool usable(bool have, const flight_map *fetched, uint32_t fetched_generation,
+                   const flight_map *map, uint32_t generation)
+{
+    float east, north;
+    return have && map && fetched_generation == generation &&
+           flight_map_anchor_of(map, fetched, &east, &north);
+}
+
 void wx_layer_update(flight_ui *ui, const flight_map *map, uint32_t generation, int64_t now,
-                     bool online)
+                     bool online, bool following)
 {
     static bool busy, running;
     static flight_wx_grid grid;
@@ -117,13 +143,30 @@ void wx_layer_update(flight_ui *ui, const flight_map *map, uint32_t generation, 
     static uint32_t grid_generation, station_generation;
     static bool grid_failed, metar_failed;
     static char status[160];
+    static float anchor_east, anchor_north;
+    static int64_t grid_recenter_at, metar_recenter_at;
     wx_result result;
     const unsigned layers = flight_ui_wx_layers(ui);
     const int64_t mono = esp_timer_get_time() / 1000000;
+    float view_east = 0, view_north = 0;
+    flight_ui_get_view_target(ui, &view_east, &view_north); /* where the view settles */
+    /* The one-screen sample margin covers the drift; no exact recentres. */
+    flight_layer_anchor_update(following && map, view_east, view_north, FLIGHT_WX_RECENTER_RADII,
+                               false, &anchor_east, &anchor_north);
+    flight_map wanted;
+    float wanted_east, wanted_north;
+    bool have_wanted = map && flight_map_offset(map, anchor_east, anchor_north, &wanted,
+                                                &wanted_east, &wanted_north);
+    if (map && !have_wanted) {
+        anchor_east = anchor_north = 0;
+        have_wanted = flight_map_offset(map, 0, 0, &wanted, &wanted_east, &wanted_north);
+    }
 
     if (busy && xQueueReceive(results, &result, 0) == pdTRUE) {
         busy = false;
-        if (map && result.generation == generation && same_map(&result.map, map)) {
+        float east = 0, north = 0;
+        if (map && result.generation == generation && flight_map_anchor_of(map, &result.map, &east, &north)) {
+            shift_samples(&result.grid, &result.stations, east, north);
             if (result.grid_requested && result.grid_ok) {
                 grid = result.grid;
                 grid_map = result.map;
@@ -149,20 +192,28 @@ void wx_layer_update(flight_ui *ui, const flight_map *map, uint32_t generation, 
         }
     }
 
-    const bool grid_current = have_grid && map && grid_generation == generation && same_map(&grid_map, map);
-    const bool stations_current = have_stations && map && station_generation == generation &&
-                                  same_map(&station_map, map);
-    if (map && online && !busy && (layers & WX_VECTOR_MASK)) {
-        const bool want_grid = (layers & WX_GRID_MASK) && (!grid_current || mono >= grid_next) &&
-                               mono >= grid_fail_until;
-        const bool want_metar = (layers & FLIGHT_WX_LAYER_CATEGORY) &&
-                                (!stations_current || mono >= metar_next) && mono >= metar_fail_until;
+    /* "current": placeable (same home and range, any anchor). "here": fetched for
+     * the wanted anchor. A placeable grid for another anchor stays on screen and
+     * is recentred at most every RECENTER_S. */
+    const bool grid_current = usable(have_grid, &grid_map, grid_generation, map, generation);
+    const bool stations_current = usable(have_stations, &station_map, station_generation, map, generation);
+    const bool grid_here = grid_current && have_wanted && same_map(&grid_map, &wanted);
+    const bool stations_here = stations_current && have_wanted && same_map(&station_map, &wanted);
+    if (map && have_wanted && online && !busy && (layers & WX_VECTOR_MASK)) {
+        const bool want_grid = (layers & WX_GRID_MASK) && mono >= grid_fail_until &&
+                               (!grid_current || mono >= grid_next ||
+                                (!grid_here && mono >= grid_recenter_at));
+        const bool want_metar = (layers & FLIGHT_WX_LAYER_CATEGORY) && mono >= metar_fail_until &&
+                                (!stations_current || mono >= metar_next ||
+                                 (!stations_here && mono >= metar_recenter_at));
         if (want_grid || want_metar) {
+            if (want_grid) grid_recenter_at = mono + RECENTER_S;
+            if (want_metar) metar_recenter_at = mono + RECENTER_S;
             if (!requests) requests = xQueueCreate(1, sizeof(wx_job));
             if (!results) results = xQueueCreate(1, sizeof(wx_result));
             if (!running && requests && results)
                 running = xTaskCreate(wx_worker, "wx_layers", 12288, NULL, 2, NULL) == pdPASS;
-            wx_job job = {.map = *map, .generation = generation, .grid = want_grid, .metar = want_metar};
+            wx_job job = {.map = wanted, .generation = generation, .grid = want_grid, .metar = want_metar};
             busy = running && xQueueSend(requests, &job, 0) == pdTRUE;
         }
     }

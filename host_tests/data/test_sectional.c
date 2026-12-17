@@ -15,7 +15,7 @@
 static TickType_t ticks;
 static bool locked, oom;
 static int calls, forced_status;
-static bool serve_truncated, serve_garbage;
+static bool serve_truncated, serve_garbage, serve_any;
 static unsigned ui_layers;
 static const void *ui_sectional = (const void *)1;
 
@@ -29,7 +29,25 @@ void *heap_caps_malloc(size_t size, unsigned flags)
     return oom ? NULL : malloc(size);
 }
 unsigned flight_ui_wx_layers(const flight_ui *ui) { (void)ui; return ui_layers; }
-void flight_ui_set_sectional(flight_ui *ui, const void *image) { (void)ui; ui_sectional = image; }
+static float ui_anchor_east, ui_anchor_north, view_east, view_north;
+void flight_ui_set_sectional(flight_ui *ui, const void *image, float east, float north)
+{
+    (void)ui;
+    ui_sectional = image;
+    ui_anchor_east = east;
+    ui_anchor_north = north;
+}
+void flight_ui_get_view(const flight_ui *ui, float *east, float *north)
+{
+    (void)ui;
+    *east = view_east;
+    *north = view_north;
+}
+/* The tests move a settled camera: target == view. */
+void flight_ui_get_view_target(const flight_ui *ui, float *east, float *north)
+{
+    flight_ui_get_view(ui, east, north);
+}
 
 static unsigned char storage[2][sizeof(sectional_result)];
 static unsigned item_size[2];
@@ -100,6 +118,8 @@ int flight_https_exchange(const char *url, const char *payload, int timeout,
     snprintf(path, sizeof path, FIXTURE_DIR "/z%u_%u_%u.tile", z, x, y);
     size_t n = 0;
     uint8_t *b = read_file(path, &n);
+    /* Follow tests pan beyond the Tucson fixtures: serve a real chart tile. */
+    if (!b && serve_any) b = read_file(FIXTURE_DIR "/z9_98_207.tile", &n);
     if (!b) return 404;
     if (serve_garbage) memcpy(b, "GIF89a!!", 8);
     if (serve_truncated) n /= 2;
@@ -115,7 +135,7 @@ static void run_job(void)
     assert(occupied[0]);
     memcpy(&job, storage[0], sizeof job);
     occupied[0] = false;
-    sectional_result result = {.map = job.map, .generation = job.generation};
+    sectional_result result = {.home = job.home, .map = job.map, .generation = job.generation};
     result.pixels = sectional_build(&job.map);
     result.ok = result.pixels != NULL;
     assert(!occupied[1]);
@@ -265,7 +285,158 @@ static flight_ui *const UI = (flight_ui *)&ui_layers;
 
 static void update(const flight_map *m, uint32_t gen, bool online)
 {
-    sectional_layer_update(UI, m, gen, online);
+    sectional_layer_update(UI, m, gen, online, false);
+}
+
+static void follow(const flight_map *m, uint32_t gen, bool following)
+{
+    sectional_layer_update(UI, m, gen, true, following);
+}
+
+/* Pass enough locked passes for every retired composite to be released. */
+static void drain(const flight_map *m, uint32_t gen, bool following)
+{
+    follow(m, gen, following);
+    follow(m, gen, following);
+}
+
+/* FC-26: follow-mode recentring. The home chart is pinned, an anchored chart is
+ * built around the follow view, the previous chart stays on screen at its own
+ * anchor until the new one lands, and returning home is instant. Memory stays
+ * bounded at two composites, every replaced buffer is released (ASan). */
+static void test_anchor_alignment(void)
+{
+    /* A chart planned for a follow anchor is the home plan translated by exactly
+     * the anchor's pixels: same zoom, same tiles, tile origins offset by anchor*300. */
+    flight_map m = home(250), moved;
+    flight_sectional_layout a, b;
+    assert(flight_sectional_plan(&m, &a));
+    const float offsets[][2] = {{0.2f, 0}, {0.9f, 0.1f}, {-1.3f, 0.7f}, {2.75f, 0.52f}};
+    for (unsigned k = 0; k < sizeof offsets / sizeof *offsets; ++k) {
+        float ae, an;
+        assert(flight_map_offset(&m, offsets[k][0], offsets[k][1], &moved, &ae, &an));
+        assert(flight_sectional_plan(&moved, &b) && b.zoom == a.zoom && fabs(b.side - a.side) < 1e-9);
+        unsigned shared = 0;
+        for (unsigned i = 0; i < a.count; ++i) {
+            for (unsigned j = 0; j < b.count; ++j) {
+                if (a.tiles[i].x != b.tiles[j].x || a.tiles[i].y != b.tiles[j].y) continue;
+                ++shared;
+                assert(fabs((b.tiles[j].left + ae * 300) - a.tiles[i].left) < 0.05);
+                assert(fabs((b.tiles[j].top - an * 300) - a.tiles[i].top) < 0.05);
+            }
+        }
+        assert(shared > 0);
+    }
+    puts("sectional anchored plan alignment passed");
+}
+
+static void test_layer_follow(void)
+{
+    flight_map m = home(250);
+    const uint32_t gen = 9;
+    ui_layers = FLIGHT_WX_LAYER_SECTIONAL;
+    ticks += RETRY_MS + 1;
+    view_east = view_north = 0;
+    follow(&m, gen, false);
+    if (occupied[0]) { run_job(); follow(&m, gen, false); }
+    const void *home_img = ui_sectional;
+    assert(home_img && ui_anchor_east == 0 && ui_anchor_north == 0);
+    assert(slots[SLOT_HOME].pixels && !slots[SLOT_AWAY].pixels);
+
+    /* Pan 0.9 radius east while following: home chart stays up, shifted, and a
+     * chart anchored at the view is requested. */
+    serve_any = true;
+    view_east = 0.9f;
+    view_north = 0.1f;
+    follow(&m, gen, true);
+    assert(ui_sectional == home_img && occupied[0]);
+    sectional_job job;
+    memcpy(&job, storage[0], sizeof job);
+    float ae, an;
+    assert(same_map(&job.home, &m) && flight_map_anchor_of(&m, &job.map, &ae, &an));
+    assert(fabsf(ae - 0.9f) * 300 < 0.6f && fabsf(an - 0.1f) * 300 < 0.6f);
+    run_job();
+    follow(&m, gen, true);
+    const void *away_img = ui_sectional;
+    assert(away_img && away_img != home_img && ui_anchor_east == ae && ui_anchor_north == an);
+    assert(flight_view_anchor_gap(view_east, view_north, ui_anchor_east, ui_anchor_north) == 0);
+    assert(slots[SLOT_HOME].pixels && slots[SLOT_AWAY].pixels); /* home pinned */
+    const lv_image_dsc_t *img = away_img;
+    size_t holes = 0;
+    for (size_t i = 0; i < 1024 * 600; ++i) holes += img->data[4 * i + 3] == 0;
+    assert(holes == 0); /* the anchored chart fills the whole screen */
+
+    /* Drift inside the threshold: no refetch. */
+    int before = calls;
+    view_east = 0.9f + FLIGHT_LAYER_RECENTER_RADII * 0.9f;
+    follow(&m, gen, true);
+    assert(!occupied[0] && calls == before && ui_sectional == away_img);
+
+    /* Past the threshold: the current chart stays (no blank frame) until the
+     * recentred one replaces it in place; the old buffer is freed after a pass. */
+    view_east = 1.5f;
+    follow(&m, gen, true);
+    assert(occupied[0] && ui_sectional == away_img && ui_anchor_east == ae);
+    const uint8_t *old_pixels = slots[SLOT_AWAY].pixels;
+    run_job();
+    follow(&m, gen, true);
+    assert(ui_sectional != away_img && ui_sectional != home_img && ui_anchor_east > 1.49f);
+    assert(slots[SLOT_AWAY].pixels != old_pixels && retired[0] == old_pixels);
+    drain(&m, gen, true);
+    assert(!retired[0] && !retired[1]);
+
+    /* A result for an older anchor still lands and is shown at its own anchor. */
+    view_east = 2.0f;
+    follow(&m, gen, true);
+    assert(occupied[0]);
+    view_east = 2.6f; /* moved again before the result arrived */
+    run_job();
+    follow(&m, gen, true);
+    assert(ui_anchor_east > 1.99f && ui_anchor_east < 2.01f);
+    assert(occupied[0]); /* and the newer anchor is requested right away */
+    run_job();
+    follow(&m, gen, true);
+    assert(ui_anchor_east > 2.59f && ui_anchor_east < 2.61f);
+
+    /* Exact recentre once the view has been off-anchor (by whole pixels) for
+     * FLIGHT_LAYER_EXACT_S: a settled view ends fully covered. */
+    view_east = 2.6f + 10 / 300.0f;
+    follow(&m, gen, true);
+    assert(!occupied[0]);
+    ticks += FLIGHT_LAYER_EXACT_S * 1000 + 1;
+    follow(&m, gen, true);
+    assert(occupied[0]);
+    run_job();
+    follow(&m, gen, true);
+    assert(flight_view_anchor_gap(view_east, view_north, ui_anchor_east, ui_anchor_north) == 0);
+
+    /* Follow ends: the view eases home; the pinned home chart returns with no
+     * fetch, and once home the follow slot is released. */
+    before = calls;
+    view_east = 0.05f;
+    view_north = 0;
+    follow(&m, gen, false);
+    assert(ui_sectional == home_img && ui_anchor_east == 0 && !occupied[0] && calls == before);
+    view_east = 0;
+    follow(&m, gen, false);
+    assert(!slots[SLOT_AWAY].pixels && ui_sectional == home_img);
+    drain(&m, gen, false);
+    assert(!retired[0] && !retired[1] && calls == before);
+
+    /* Range change while following: anchored chart of another range is never shown. */
+    flight_map m50 = home(500);
+    view_east = 0.9f;
+    follow(&m50, gen, true);
+    assert(ui_sectional == NULL);
+    if (occupied[0]) run_job();
+    follow(&m50, gen, true);
+    assert(ui_sectional != NULL && ui_anchor_east > 0.89f);
+    view_east = 0;
+    follow(&m, gen, false); /* back to 25 NM at home: its pinned chart returns at once */
+    assert(ui_sectional == home_img && ui_anchor_east == 0);
+    serve_any = false;
+    drain(&m, gen, false);
+    puts("sectional follow recentring passed");
 }
 
 static void test_layer(void)
@@ -352,6 +523,8 @@ int main(void)
     test_paint_failures();
     test_decode();
     test_layer();
+    test_anchor_alignment();
+    test_layer_follow();
     puts("FC-25 sectional tests passed");
     return 0;
 }
