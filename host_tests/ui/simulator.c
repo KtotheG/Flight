@@ -1910,6 +1910,127 @@ static void follow_polish_sequence(simulation *sim, const char *dir)
     free(rain_buf[1]);
 }
 
+
+/* Regression (PR #81 video: "it jumps"): feed positions arrive once per second, and the
+ * old camera eased toward each new position, lurching at the start of every second and
+ * nearly stopping before the next. In steady follow the camera must pan at a nearly
+ * constant per-frame speed, every layer must translate by exactly the camera shift
+ * (basemap/photo, night lights, sectional, rain), and the followed marker must stay
+ * pinned at the screen centre. */
+static lv_obj_t *find_marker_label(const char *prefix)
+{
+    lv_obj_t *map = lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 0), 0);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(map); ++i) {
+        lv_obj_t *child = lv_obj_get_child(map, (int32_t)i);
+        if (!lv_obj_check_type(child, &lv_button_class) || lv_obj_has_flag(child, LV_OBJ_FLAG_HIDDEN)) continue;
+        lv_obj_t *label = lv_obj_get_child(child, 0);
+        if (label && lv_obj_check_type(label, &lv_label_class) && !strncmp(lv_label_get_text(label), prefix, strlen(prefix)))
+            return child;
+    }
+    return NULL;
+}
+
+static void test_follow_smooth_pan(simulation *sim)
+{
+    enum { FPS = 30, SECONDS = 12, START = 3 };
+    static uint32_t pixels[FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT];
+    static const lv_image_dsc_t rain_dsc = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+                   .w = FLIGHT_UI_WIDTH, .h = FLIGHT_UI_HEIGHT, .stride = FLIGHT_UI_WIDTH * 4},
+        .data = (const uint8_t *)pixels, .data_size = sizeof pixels};
+    static const lv_image_dsc_t sec_dsc = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+                   .w = FLIGHT_UI_WIDTH, .h = FLIGHT_UI_HEIGHT, .stride = FLIGHT_UI_WIDTH * 4},
+        .data = (const uint8_t *)pixels, .data_size = sizeof pixels};
+    static flight_ui_track tracks[10];
+    restyle_view(sim);
+    flight_ui_restore(sim->ui, 250, false, 0);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    memcpy(tracks, sim->view.tracks, sizeof tracks);
+    sim->view.tracks = tracks;
+    if (!flight_ui_rain_enabled(sim->ui)) click(800, 552);
+    sim->view.rain = &rain_dsc;
+    sim->view.rain_status = "RainViewer.com | Fixture raster";
+    sim->view.rain_anchor_east = 0.3f;
+    sim->view.rain_anchor_north = -0.1f;
+    flight_ui_set_wx_layers(sim->ui, FLIGHT_WX_LAYER_SECTIONAL);
+    flight_ui_set_sectional(sim->ui, &sec_dsc, 0.2f, 0.05f);
+    sim->view.selected_id = "abcdef";
+    sim->view.detail = "follow fixture";
+    sim->view.follow = "FOLLOWING SWA1423";
+    lv_obj_t *map = lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 0), 0);
+    lv_obj_t *photo = NULL, *lights = NULL;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(map); ++i) {
+        lv_obj_t *c = lv_obj_get_child(map, (int32_t)i);
+        if (!lv_obj_check_type(c, &lv_image_class)) continue;
+        if (!photo) photo = c; else if (!lights) lights = c;
+    }
+    int step[SECONDS * FPS];
+    int prev_sx = 0, prev_sy = 0, checked = 0, worst_centre = 0;
+    for (int f = 0; f < SECONDS * FPS; ++f) {
+        const int sec = f / FPS; /* one-second feed steps */
+        const float t = (float)sec / (float)SECONDS;
+        tracks[0].east = -0.35f + 3.1f * t;
+        tracks[0].north = -0.25f + 0.8f * t + 0.12f * sinf(t * 6.0f);
+        follow_frame(sim);
+        float ve, vn;
+        int sx, sy, ax, ay, dx, dy;
+        flight_ui_get_view(sim->ui, &ve, &vn);
+        flight_view_layer_shift(ve, vn, &sx, &sy);
+        lv_obj_update_layout(map);
+        if (f >= START * FPS) {
+            step[checked++] = abs(sx - prev_sx) + abs(sy - prev_sy);
+            /* Every layer moves by the same whole-pixel camera shift. */
+            flight_view_layer_shift(0.3f, -0.1f, &ax, &ay);
+            lv_obj_t *rain = find_map_image(&rain_dsc), *sec = find_map_image(&sec_dsc);
+            flight_view_layer_shift(0.2f, 0.05f, &dx, &dy);
+            if (!rain || !sec || lv_obj_get_x_aligned(rain) != sx - ax || lv_obj_get_y_aligned(rain) != sy - ay ||
+                lv_obj_get_x_aligned(sec) != sx - dx || lv_obj_get_y_aligned(sec) != sy - dy)
+                fail("rain/sectional raster did not pan in lockstep with the follow camera");
+            if (photo && (lv_obj_get_x_aligned(photo) != sx || lv_obj_get_y_aligned(photo) != sy))
+                fail("basemap did not pan in lockstep with the follow camera");
+            if (lights && (lv_obj_get_x_aligned(lights) != sx || lv_obj_get_y_aligned(lights) != sy))
+                fail("night lights did not pan in lockstep with the follow camera");
+            lv_obj_t *mk = find_marker_label("SWA1423");
+            if (!mk) fail("followed marker missing");
+            lv_area_t a;
+            lv_obj_get_coords(mk, &a);
+            const int mx = abs((a.x1 + a.x2) / 2 - FLIGHT_UI_WIDTH / 2);
+            if (mx > worst_centre) worst_centre = mx;
+        }
+        prev_sx = sx;
+        prev_sy = sy;
+    }
+    /* Per-frame speed vs the average. Lurching shows as steps several times the
+     * average right after each feed update and ~0 later in the second. */
+    double sum = 0;
+    for (int i = 0; i < checked; ++i) sum += step[i];
+    const double avg = sum / checked;
+    int spikes = 0, stalls = 0, max_step = 0;
+    for (int i = 0; i < checked; ++i) {
+        if (step[i] > max_step) max_step = step[i];
+        if (step[i] > 2.0 * avg + 1) ++spikes;
+        if (step[i] == 0) ++stalls;
+    }
+    printf("Follow smooth pan: avg step %.2f px, max %d px, spikes %d, stalled frames %d/%d, marker centre offset <= %d px\n",
+           avg, max_step, spikes, stalls, checked, worst_centre);
+    if (avg < 0.5) fail("follow camera barely moved");
+    if (spikes) fail("follow camera lurched (1 Hz stop-and-go steps)");
+    if (stalls > checked / 4) fail("follow camera stalled between feed updates");
+    if (worst_centre > 3) fail("followed marker did not stay centred while panning");
+    sim->view.selected_id = NULL;
+    sim->view.detail = NULL;
+    sim->view.follow = NULL;
+    sim->view.rain = NULL;
+    sim->view.rain_status = NULL;
+    sim->view.rain_anchor_east = sim->view.rain_anchor_north = 0;
+    flight_ui_set_sectional(sim->ui, NULL, 0, 0);
+    flight_ui_set_wx_layers(sim->ui, 0);
+    if (flight_ui_rain_enabled(sim->ui)) click(800, 552);
+    for (int f = 0; f < 90; ++f) follow_frame(sim);
+    restyle_view(sim);
+}
+
 int main(int argc, char **argv)
 {
     lv_init();
@@ -1955,6 +2076,13 @@ int main(int argc, char **argv)
     }
     const char *polish_dir = getenv("FLIGHT_SIM_POLISH_DIR");
     if (!testing && polish_dir) {
+        /* The SDL driver drives LVGL from the wall clock, so lv_tick_inc() in the
+         * sequence is ignored and 33 ms animation timers fired only every other
+         * captured frame (every second frame identical: 15 fps judder in the video).
+         * Drive LVGL from the simulated 30 fps clock instead. */
+        deterministic_clock = true;
+        test_tick = lv_tick_get();
+        lv_tick_set_cb(test_clock);
         follow_polish_sequence(&sim, polish_dir);
         flight_ui_destroy(sim.ui);
         lv_deinit();
@@ -1973,6 +2101,7 @@ int main(int argc, char **argv)
         test_follow_offscreen(&sim);
         test_follow_panel_steady(&sim);
         test_follow_anchored_layers(&sim);
+        test_follow_smooth_pan(&sim);
         flight_ui_destroy(sim.ui);
         lv_deinit();
         return EXIT_SUCCESS;
