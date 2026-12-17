@@ -6,11 +6,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define FLIGHT_PORTAL_BODY_MAX 512
+#include "flight_geocode.h"
+
+/* s + p + a 95-byte address, each fully percent-encoded, fit with room to spare. */
+#define FLIGHT_PORTAL_BODY_MAX 1024
 
 typedef struct {
     char ssid[33];     /* 1..32 bytes */
     char password[64]; /* empty (open network) or 8..63 */
+    /* Empty when loc was "lat, lon" (latitude/longitude valid). Otherwise the cleaned
+     * street address, city/state or ZIP to geocode once Wi-Fi is up (latitude/longitude 0). */
+    char query[FLIGHT_GEOCODE_QUERY_MAX];
     double latitude, longitude;
 } flight_portal_form;
 
@@ -19,8 +25,12 @@ typedef enum {
     FLIGHT_PORTAL_BAD_PASSWORD, FLIGHT_PORTAL_BAD_LOCATION
 } flight_portal_result;
 
+/* Decode one application/x-www-form-urlencoded value [src, src+n) into out (capacity
+ * incl. NUL). False on overflow, a bad escape or an encoded NUL. */
+bool flight_form_decode(const char *src, size_t n, char *out, size_t capacity);
+
 /* Parse an application/x-www-form-urlencoded body with fields s (SSID),
- * p (password) and loc ("lat, lon" as copied from a map app). */
+ * p (password) and loc ("lat, lon" from a map app, or a street address, city/state or ZIP). */
 flight_portal_result flight_portal_parse(const char *body, size_t length, flight_portal_form *out);
 const char *flight_portal_result_text(flight_portal_result result);
 

@@ -13,4 +13,7 @@ typedef bool (*flight_setup_submit)(const flight_portal_form *form);
 bool flight_setup_portal_start(flight_setup_submit submit, char *ap_name, size_t ap_capacity,
                                char *password, size_t password_capacity);
 void flight_setup_portal_stop(void);
+/* Status line for the setup page (for example a pending or failed home address lookup).
+ * Any task; NULL or "" clears it. */
+void flight_setup_portal_set_message(const char *message, bool error);
 #endif

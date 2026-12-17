@@ -21,6 +21,10 @@ typedef struct {
    timeout_ms <= 0 uses the historical 7 s per-operation timeout. info may be NULL. */
 int flight_https_exchange(const char *url, const char *payload, int timeout_ms,
                           char **out, size_t *length, flight_http_result *info);
+/* flight_https_exchange with an explicit User-Agent (NULL keeps the default), for providers
+   whose usage policy asks clients to identify themselves (Nominatim). */
+int flight_https_exchange_as(const char *url, const char *payload, const char *user_agent, int timeout_ms,
+                        char **out, size_t *length, flight_http_result *info);
 /* Returns HTTP status or zero on a transport, size or allocation error. */
 int flight_https_text(const char *url, const char *payload, char **out, size_t *length);
 bool flight_https_image(const char *url, const char *path, bool png);

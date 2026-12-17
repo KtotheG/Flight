@@ -281,7 +281,8 @@ static esp_err_t on_http_event(esp_http_client_event_t *event)
 }
 
 static esp_http_client_handle_t open_client(const char *url, const char *payload, int timeout_ms,
-                                           int *status, bool *timed_out, flight_http_headers *headers)
+                                           const char *user_agent, int *status, bool *timed_out,
+                                           flight_http_headers *headers)
 {
     *status = 0;
     if (timed_out) *timed_out = false;
@@ -289,7 +290,7 @@ static esp_http_client_handle_t open_client(const char *url, const char *payload
     esp_http_client_config_t config = {
         .url = url, .crt_bundle_attach = esp_crt_bundle_attach,
         .timeout_ms = timeout_ms, .disable_auto_redirect = true,
-        .user_agent = "AirspacePersonal/0.4",
+        .user_agent = user_agent ? user_agent : "AirspacePersonal/0.4",
         .event_handler = on_http_event, .user_data = headers
     };
     esp_http_client_handle_t client = esp_http_client_init(&config);
@@ -316,6 +317,12 @@ static esp_http_client_handle_t open_client(const char *url, const char *payload
 int flight_https_exchange(const char *url, const char *payload, int timeout_ms,
                           char **out, size_t *length, flight_http_result *info)
 {
+    return flight_https_exchange_as(url, payload, NULL, timeout_ms, out, length, info);
+}
+
+int flight_https_exchange_as(const char *url, const char *payload, const char *user_agent, int timeout_ms,
+                        char **out, size_t *length, flight_http_result *info)
+{
     flight_http_result local = {.retry_after_s = -1};
     flight_http_headers headers;
     int status = 0;
@@ -327,7 +334,7 @@ int flight_https_exchange(const char *url, const char *payload, int timeout_ms,
     *out = NULL;
     *length = 0;
     flight_http_headers_init(&headers);
-    esp_http_client_handle_t client = open_client(url, payload, timeout_ms, &status, &timed_out, &headers);
+    esp_http_client_handle_t client = open_client(url, payload, timeout_ms, user_agent, &status, &timed_out, &headers);
     info->timed_out = timed_out;
     info->retry_after_s = headers.retry_after_s;
     if (!client) return 0;
@@ -362,7 +369,7 @@ bool flight_https_image(const char *url, const char *path, bool png)
     int length = snprintf(temp, sizeof temp, "%s.tmp", path);
     if (length < 0 || (size_t)length >= sizeof temp) return false;
     int status;
-    esp_http_client_handle_t client = open_client(url, NULL, 7000, &status, NULL, NULL);
+    esp_http_client_handle_t client = open_client(url, NULL, 7000, NULL, &status, NULL, NULL);
     if (!client) return false;
     bool ok = false;
     FILE *file = status == 200 ? fopen(temp, "wb") : NULL;
