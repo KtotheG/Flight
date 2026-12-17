@@ -76,3 +76,10 @@ sed -n '/^static void restore_stations(/,/^}/p' main/main.c > "$refresh_dir/rest
     -fno-sanitize-recover=all -Icomponents/flight_data/include \
     components/flight_data/flight_map.c host_tests/data/test_follow_view.c -lm -o "$out4"
 "$out4"
+
+# FC-23 extra weather layers: Open-Meteo grid and aviationweather.gov METAR category parsing.
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -Icomponents/flight_data/include -I"$CJSON_DIR" \
+    components/flight_data/flight_wxlayer.c components/flight_data/flight_map.c "$CJSON_DIR/cJSON.c" \
+    host_tests/data/test_wxlayer.c -lm -o "$out4"
+"$out4"

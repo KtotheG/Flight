@@ -38,6 +38,7 @@ static unsigned uxQueueMessagesWaiting(int queue) { assert(queue == commands); r
 static bool bsp_display_lock(unsigned timeout) { assert(timeout == 100); return lock_available; }
 static void bsp_display_unlock(void) { ++unlocks; }
 #define rain_layer_update(...) ((void)0)
+#define wx_layer_update(...) ((void)0)
 #define flight_ui_restore(...) ((void)0)
 #define flight_ui_set_ring_color(...) ((void)0)
 /* D16 custom accent branch in the production render block. */

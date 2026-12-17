@@ -390,7 +390,7 @@ static void test(simulation *sim)
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
     expect_controls(root, false);
     lv_obj_t *map = lv_obj_get_child(root, 0);
-    lv_obj_t *outer_ring = lv_obj_get_child(map, 6);
+    lv_obj_t *outer_ring = lv_obj_get_child(map, 7);
     lv_obj_t *west_marker = lv_obj_get_child(map, -1);
     lv_area_t ring_before, ring_after, marker_before, marker_after;
     lv_obj_get_coords(outer_ring, &ring_before);
@@ -428,7 +428,7 @@ static void test(simulation *sim)
     pump();
     /* Keep the timestamp between map credit and the movable inspector. */
     /* The restyle appends four chrome children (top bar, bottom bar, banner, legend). */
-    lv_obj_t *caption = lv_obj_get_child(root, -10);
+    lv_obj_t *caption = lv_obj_get_child(root, -12);
     lv_area_t bounds, credit;
     lv_obj_get_coords(caption, &bounds);
     lv_obj_get_coords(lv_obj_get_child(root, 2), &credit);
@@ -826,7 +826,7 @@ static void test(simulation *sim)
         /* A plane tap shows only the details panel; controls stay hidden. */
         expect_controls(root, false);
     }
-    for (int i = 4; i <= 6; ++i) {
+    for (int i = 5; i <= 7; ++i) { /* +1: FC-25 sectional sits after the rain layer */
         if (lv_obj_has_flag(lv_obj_get_child(map, i), LV_OBJ_FLAG_HIDDEN)) {
             fputs("Range rings must remain visible with the satellite imagery\n", stderr);
             exit(EXIT_FAILURE);
@@ -1127,17 +1127,17 @@ static void test_restyle(simulation *sim, const char *shots)
     if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN)) fail("legend did not reopen");
     click(960, 15);
     if (!lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN)) fail("settings opened behind the legend");
-    if (lv_obj_has_flag(lv_obj_get_child(root, -7), LV_OBJ_FLAG_HIDDEN)) fail("settings did not open");
+    if (lv_obj_has_flag(lv_obj_get_child(root, -9), LV_OBJ_FLAG_HIDDEN)) fail("settings did not open");
     click(820, 15);
-    if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(lv_obj_get_child(root, -7), LV_OBJ_FLAG_HIDDEN))
+    if (lv_obj_has_flag(legend, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(lv_obj_get_child(root, -9), LV_OBJ_FLAG_HIDDEN))
         fail("legend must close settings");
     /* FIND (above settings) closes settings; settings closes FIND. */
     click(960, 15);
     click(487, 15);
-    if (lv_obj_has_flag(find, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(lv_obj_get_child(root, -7), LV_OBJ_FLAG_HIDDEN))
+    if (lv_obj_has_flag(find, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(lv_obj_get_child(root, -9), LV_OBJ_FLAG_HIDDEN))
         fail("FIND must close settings");
     click(960, 15);
-    if (!lv_obj_has_flag(find, LV_OBJ_FLAG_HIDDEN) || lv_obj_has_flag(lv_obj_get_child(root, -7), LV_OBJ_FLAG_HIDDEN))
+    if (!lv_obj_has_flag(find, LV_OBJ_FLAG_HIDDEN) || lv_obj_has_flag(lv_obj_get_child(root, -9), LV_OBJ_FLAG_HIDDEN))
         fail("settings must close FIND");
     click(960, 15);
     /* Alert toggles. */
@@ -1394,6 +1394,88 @@ static void follow_sequence(simulation *sim, const char *dir)
     puts("Follow view sequence done; view returned home");
 }
 
+
+/* FC-23/FC-25 layer evidence (host simulator). FLIGHT_SIM_LAYERS_DIR=<dir>.
+ * Grid and airport samples are LIVE Open-Meteo / aviationweather.gov responses for
+ * Tucson fetched 2026-12-17 ~01:25 MST (wx_live_fixture.inc). Cloud and precipitation
+ * were 0-2 % / 0 mm live, so a clearly labelled synthetic cloud/precip pattern is
+ * added for those two layers only. Sectional, when FLIGHT_SIM_SECTIONAL=<image>,
+ * is a home-centred composite of live FAA VFR sectional tiles. Traffic is simulated. */
+#include "wx_live_fixture.inc"
+static void layers_sequence(simulation *sim, const char *dir)
+{
+    char path[512];
+    restyle_view(sim);
+    flight_ui_restore(sim->ui, 250, false, 0);
+    static flight_ui_wx_cell cells[FLIGHT_UI_WX_CELLS];
+    memcpy(cells, live_cells, sizeof live_cells);
+    flight_ui_set_wx_grid(sim->ui, live_cells, sizeof live_cells / sizeof live_cells[0]);
+    flight_ui_set_wx_airports(sim->ui, live_airports, sizeof live_airports / sizeof live_airports[0]);
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    click(950, 552); /* open Controls: shows the LAYERS card */
+    pump();
+    {
+        lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
+        lv_obj_t *tb = lv_obj_get_child(root, 3);
+        fprintf(stderr, "toolbar hidden=%d children=%u\n", lv_obj_has_flag(tb, LV_OBJ_FLAG_HIDDEN), (unsigned)lv_obj_get_child_count(tb));
+        for (uint32_t i = 0; i < lv_obj_get_child_count(tb); ++i) {
+            lv_obj_t *c = lv_obj_get_child(tb, (int32_t)i);
+            lv_area_t ar; lv_obj_get_coords(c, &ar);
+            fprintf(stderr, "  tb child %u [%d,%d %dx%d] hidden=%d\n", i, ar.x1, ar.y1, (int)lv_area_get_width(&ar), (int)lv_area_get_height(&ar), lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN));
+        }
+    }
+    snprintf(path, sizeof path, "%s/layers-0-controls.bmp", dir);
+    capture(path);
+    flight_ui_set_wx_status(sim->ui, "Open-Meteo.com | aviationweather.gov | live samples 01:25 MST");
+    for (unsigned i = 0; i < 2; ++i) { click(16 + 76 + (int)i * 87 + 41, 482 + 22); pump(); }
+    snprintf(path, sizeof path, "%s/layers-1-wind-cloudlive.bmp", dir);
+    capture(path);
+    for (unsigned i = 0; i < 2; ++i) { click(16 + 76 + (int)i * 87 + 41, 482 + 22); pump(); }
+    for (size_t i = 0; i < sizeof cells / sizeof cells[0]; ++i) {
+        cells[i].cloud_pct = (float)((i * 37) % 100);
+        cells[i].precip_mm = (i % 3 == 0) ? 0.4f * (float)(i % 7) : 0.0f;
+    }
+    flight_ui_set_wx_grid(sim->ui, cells, sizeof cells / sizeof cells[0]);
+    flight_ui_set_wx_status(sim->ui, "Wind/Temp/Airports: live | Cloud/Precip: SYNTHETIC demo pattern");
+    flight_ui_set_wx_layers(sim->ui, FLIGHT_WX_LAYER_WIND | FLIGHT_WX_LAYER_CLOUD | FLIGHT_WX_LAYER_PRECIP |
+                                        FLIGHT_WX_LAYER_TEMP | FLIGHT_WX_LAYER_CATEGORY);
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    snprintf(path, sizeof path, "%s/layers-2-all-controls-open.bmp", dir);
+    capture(path);
+    click(950, 552); /* close Controls */
+    pump();
+    snprintf(path, sizeof path, "%s/layers-3-all-home.bmp", dir);
+    capture(path);
+    const char *sec = getenv("FLIGHT_SIM_SECTIONAL");
+    if (sec) {
+        flight_ui_set_sectional(sim->ui, sec);
+        flight_ui_set_wx_layers(sim->ui, FLIGHT_WX_LAYER_SECTIONAL | FLIGHT_WX_LAYER_CATEGORY);
+        pump();
+        snprintf(path, sizeof path, "%s/layers-4-sectional-home.bmp", dir);
+        capture(path);
+    }
+    sim->view.selected_id = "abcdef";
+    sim->view.detail = "follow fixture";
+    sim->view.follow = "FOLLOWING SWA1423";
+    restyle_tracks[0].east = 1.2f;
+    restyle_tracks[0].north = 0.5f;
+    flight_ui_render(sim->ui, &sim->view);
+    for (unsigned i = 0; i < 90; ++i) pump();
+    float e, n;
+    flight_ui_get_view(sim->ui, &e, &n);
+    printf("follow view %.3f %.3f\n", e, n);
+    snprintf(path, sizeof path, "%s/layers-5-follow.bmp", dir);
+    capture(path);
+    flight_ui_set_wx_layers(sim->ui, FLIGHT_WX_LAYER_WIND | FLIGHT_WX_LAYER_TEMP | FLIGHT_WX_LAYER_CATEGORY |
+                                        (sec ? FLIGHT_WX_LAYER_SECTIONAL : 0));
+    flight_ui_render(sim->ui, &sim->view);
+    pump();
+    snprintf(path, sizeof path, "%s/layers-6-follow-wind-temp-airports.bmp", dir);
+    capture(path);
+}
+
 int main(int argc, char **argv)
 {
     lv_init();
@@ -1433,6 +1515,13 @@ int main(int argc, char **argv)
     const char *follow_dir = getenv("FLIGHT_SIM_FOLLOW_DIR");
     if (!testing && follow_dir) {
         follow_sequence(&sim, follow_dir);
+        flight_ui_destroy(sim.ui);
+        lv_deinit();
+        return EXIT_SUCCESS;
+    }
+    const char *layers_dir = getenv("FLIGHT_SIM_LAYERS_DIR");
+    if (!testing && layers_dir) {
+        layers_sequence(&sim, layers_dir);
         flight_ui_destroy(sim.ui);
         lv_deinit();
         return EXIT_SUCCESS;
