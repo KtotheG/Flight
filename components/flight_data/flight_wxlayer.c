@@ -32,6 +32,20 @@ bool flight_map_unproject(const flight_map *map, double east, double north, doub
     return true;
 }
 
+/* Like flight_map_unproject, but a margin beyond the Mercator latitude limit is
+ * clipped to that limit instead of rejecting the whole request. */
+static bool unproject_clipped(const flight_map *map, double east, double north, double *lat, double *lon)
+{
+    if (flight_map_unproject(map, east, north, lat, lon)) return true;
+    if (!map_ok(map) || !isfinite(east) || !isfinite(north)) return false;
+    double la = atan(sinh((map->center_y + north * map->half_height) / WORLD_RADIUS)) / RAD;
+    double lo = remainder(map->longitude_e6 / 1e6 + east * map->half_height / (WORLD_RADIUS * RAD), 360.0);
+    if (!isfinite(la) || !isfinite(lo)) return false;
+    *lat = fmax(-85.051128, fmin(85.051128, la));
+    *lon = lo;
+    return true;
+}
+
 bool flight_wx_grid_points(const flight_map *map, double *lat, double *lon, size_t capacity,
                            size_t *count)
 {
@@ -42,7 +56,7 @@ bool flight_wx_grid_points(const flight_map *map, double *lat, double *lon, size
         double north = MARGIN_N - 2.0 * MARGIN_N * row / (FLIGHT_WX_GRID_ROWS - 1);
         for (int col = 0; col < FLIGHT_WX_GRID_COLS; ++col) {
             double east = -MARGIN_E + 2.0 * MARGIN_E * col / (FLIGHT_WX_GRID_COLS - 1);
-            if (!flight_map_unproject(map, east, north, &lat[n], &lon[n])) return false;
+            if (!unproject_clipped(map, east, north, &lat[n], &lon[n])) return false;
             ++n;
         }
     }
@@ -146,9 +160,9 @@ static bool coverage_box(const flight_map *map, double *south, double *west, dou
                          double *east)
 {
     double la, lo;
-    if (!flight_map_unproject(map, -MARGIN_E, -MARGIN_N, &la, &lo)) return false;
+    if (!unproject_clipped(map, -MARGIN_E, -MARGIN_N, &la, &lo)) return false;
     *south = la;
-    if (!flight_map_unproject(map, -MARGIN_E, MARGIN_N, &la, &lo)) return false;
+    if (!unproject_clipped(map, -MARGIN_E, MARGIN_N, &la, &lo)) return false;
     *north = la;
     *west = lo;
     if (!flight_map_unproject(map, MARGIN_E, 0, &la, &lo)) return false;
@@ -188,7 +202,7 @@ bool flight_wx_parse_metar(const flight_map *map, const char *body, size_t lengt
 {
     if (!out || !map_ok(map)) return false;
     /* aviationweather returns 204 with an empty body when nothing matches. */
-    if (body && !length) {
+    if (!length) {
         *out = (flight_wx_stations){.fetched = now};
         return true;
     }
@@ -214,6 +228,8 @@ bool flight_wx_parse_metar(const flight_map *map, const char *body, size_t lengt
         const cJSON *obs = field(item, "obsTime");
         if (cJSON_IsNumber(obs) && obs->valuedouble > 0 && obs->valuedouble < 1e11)
             a.observed = (int64_t)obs->valuedouble;
+        /* Drop reports older than two hours: an old observation is not current weather. */
+        if (a.observed > 0 && now > a.observed && now - a.observed > 7200) continue;
         /* Keep the newest report per station; replace an older duplicate. */
         size_t slot = tmp.count;
         for (size_t i = 0; i < tmp.count; ++i)

@@ -130,6 +130,30 @@ int main(int argc, char **argv)
     CHECK(g.cell_count == FLIGHT_WX_GRID_POINTS && g.fetched == 77);
     CHECK(g.cells[3].temp_f == 53 && g.cells[3].wind_kt == 3 && g.cells[3].wind_from_deg == 0);
     CHECK(g.cells[3].cloud_pct == 12 && g.cells[3].precip_valid);
+    /* Greptile review follow-ups: HTTP 204 arrives as (NULL, 0); polar margins clip. */
+    s.count = 5;
+    CHECK(flight_wx_parse_metar(&m, NULL, 0, 1, &s) && s.count == 0);
+    {
+        flight_map polar;
+        char url[4096];
+        CHECK(flight_map_init(&polar, 84000000, 0, 250));
+        CHECK(flight_wx_grid_url(&polar, url, sizeof url));
+        CHECK(flight_wx_metar_url(&polar, url, sizeof url));
+        CHECK(flight_map_init(&polar, -84000000, 0, 250));
+        CHECK(flight_wx_grid_url(&polar, url, sizeof url));
+        CHECK(flight_wx_metar_url(&polar, url, sizeof url));
+    }
+    /* Reports older than two hours are dropped; newer ones are kept. */
+    {
+        const int64_t now = 1800000000;
+        char body[256];
+        snprintf(body, sizeof body, "[{\"icaoId\":\"KTUS\",\"lat\":32.1161,\"lon\":-110.941,\"fltCat\":\"VFR\",\"obsTime\":%lld}]" ,
+                 (long long)(now - 3 * 3600));
+        CHECK(flight_wx_parse_metar(&m, body, strlen(body), now, &s) && s.count == 0);
+        snprintf(body, sizeof body, "[{\"icaoId\":\"KTUS\",\"lat\":32.1161,\"lon\":-110.941,\"fltCat\":\"VFR\",\"obsTime\":%lld}]",
+                 (long long)(now - 1800));
+        CHECK(flight_wx_parse_metar(&m, body, strlen(body), now, &s) && s.count == 1);
+    }
     if (failures) return 1;
     puts("flight_wxlayer: all checks passed");
     return 0;

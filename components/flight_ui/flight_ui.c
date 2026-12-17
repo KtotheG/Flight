@@ -1753,16 +1753,16 @@ flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void 
     lv_obj_set_style_bg_color(ui->darkness, lv_color_black(), 0);
     lv_obj_remove_flag(ui->darkness, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_move_foreground(ui->lights);
-    ui->rain = lv_image_create(ui->map);
-    lv_obj_align(ui->rain, LV_ALIGN_CENTER, 0, 0);
-    lv_obj_remove_flag(ui->rain, LV_OBJ_FLAG_CLICKABLE);
-    visible(ui->rain, false);
-    /* FC-25 sectional sits directly below the rain raster; created after the rain layer. */
+    /* FC-25 sectional sits below the rain raster so radar colours stay visible. */
     ui->sectional = lv_image_create(ui->map);
     lv_obj_align(ui->sectional, LV_ALIGN_CENTER, 0, 0);
     lv_obj_remove_flag(ui->sectional, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_image_opa(ui->sectional, 200, 0);
     visible(ui->sectional, false);
+    ui->rain = lv_image_create(ui->map);
+    lv_obj_align(ui->rain, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_remove_flag(ui->rain, LV_OBJ_FLAG_CLICKABLE);
+    visible(ui->rain, false);
     for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i) {
         int diameter = FLIGHT_UI_HEIGHT * (i + 1) / 3;
         ui->rings[i] = panel(ui->map, (FLIGHT_UI_WIDTH - diameter) / 2,
@@ -2302,6 +2302,14 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     apply_view_shift(ui);
     place_markers(ui);
     render_detail(ui, view, selected);
+    /* The LAYERS card sits above the settings page and station keyboard in z-order;
+     * hide it while either overlay is open so it cannot cover or intercept them. */
+    if (ui->layers_panel) {
+        const bool controls = !lv_obj_has_flag(ui->toolbar, LV_OBJ_FLAG_HIDDEN);
+        const bool overlay = !lv_obj_has_flag(ui->settings, LV_OBJ_FLAG_HIDDEN) ||
+                             !lv_obj_has_flag(ui->keyboard, LV_OBJ_FLAG_HIDDEN);
+        visible(ui->layers_panel, controls && !overlay);
+    }
     return selected != NULL;
 }
 

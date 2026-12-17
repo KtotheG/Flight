@@ -49,7 +49,7 @@ static void dispatch(flight_ui_action action, unsigned value, const char *text, 
     if (action == FLIGHT_UI_RANGE) {
         lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
         lv_obj_t *map = lv_obj_get_child(root, 0);
-        if (!lv_obj_has_flag(lv_obj_get_child(map, 3), LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
+        if (!lv_obj_has_flag(lv_obj_get_child(map, 4), LV_OBJ_FLAG_HIDDEN)) exit(EXIT_FAILURE);
         sim->view.rain = NULL;
         sim->view.rain_status = NULL;
         project_fixture(sim, value);
@@ -411,7 +411,7 @@ static void test(simulation *sim)
                    .w = FLIGHT_UI_WIDTH, .h = FLIGHT_UI_HEIGHT, .stride = FLIGHT_UI_WIDTH * 4},
         .data_size = sizeof rain_pixels, .data = (const uint8_t *)rain_pixels
     };
-    lv_obj_t *layer = lv_obj_get_child(map, 3);
+    lv_obj_t *layer = lv_obj_get_child(map, 4);
     click(800, 570);
     if (!flight_ui_rain_enabled(sim->ui) || sim->events ||
         strcmp(lv_label_get_text(rain_label), "Weather radar\nOn (45%)"))

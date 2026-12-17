@@ -115,6 +115,7 @@ void wx_layer_update(flight_ui *ui, const flight_map *map, uint32_t generation, 
     static bool have_grid, have_stations;
     static int64_t grid_next, metar_next, grid_fail_until, metar_fail_until;
     static uint32_t grid_generation, station_generation;
+    static bool grid_failed, metar_failed;
     static char status[160];
     wx_result result;
     const unsigned layers = flight_ui_wx_layers(ui);
@@ -128,8 +129,10 @@ void wx_layer_update(flight_ui *ui, const flight_map *map, uint32_t generation, 
                 grid_map = result.map;
                 grid_generation = generation;
                 have_grid = true;
+                grid_failed = false;
                 grid_next = mono + GRID_REFRESH_S;
             } else if (result.grid_requested) {
+                grid_failed = true;
                 grid_fail_until = mono + RETRY_S;
             }
             if (result.metar_requested && result.metar_ok) {
@@ -137,8 +140,10 @@ void wx_layer_update(flight_ui *ui, const flight_map *map, uint32_t generation, 
                 station_map = result.map;
                 station_generation = generation;
                 have_stations = true;
+                metar_failed = false;
                 metar_next = mono + METAR_REFRESH_S;
             } else if (result.metar_requested) {
+                metar_failed = true;
                 metar_fail_until = mono + RETRY_S;
             }
         }
@@ -179,9 +184,11 @@ void wx_layer_update(flight_ui *ui, const flight_map *map, uint32_t generation, 
             }
         }
         flight_ui_set_wx_airports(ui, airports, n);
-        const bool grid_stale = grid_current && now > grid.fetched && now - grid.fetched > STALE_S;
-        const bool metar_stale = stations_current && now > stations.fetched &&
-                                 now - stations.fetched > STALE_S;
+        /* Stale when old, when the last refresh failed, or while offline. */
+        const bool grid_stale = grid_current && (grid_failed || !online ||
+                                (now > grid.fetched && now - grid.fetched > STALE_S));
+        const bool metar_stale = stations_current && (metar_failed || !online ||
+                                 (now > stations.fetched && now - stations.fetched > STALE_S));
         snprintf(status, sizeof status, "%s%s%s%s",
                  (layers & WX_GRID_MASK) ? (grid_current ? "Open-Meteo.com" : "Open-Meteo loading/unavailable") : "",
                  (layers & WX_GRID_MASK) && (layers & FLIGHT_WX_LAYER_CATEGORY) ? " | " : "",

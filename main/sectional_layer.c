@@ -14,6 +14,7 @@
 #include <string.h>
 
 #define RETRY_MS 120000
+#define REFRESH_MS (24 * 3600 * 1000) /* FAA charts change on a 56-day cycle */
 #define TILE_BYTES_MAX (256U * 1024U)
 #define TILE_RGBA (4U * 256U * 256U)
 #define CANVAS FLIGHT_SECTIONAL_CANVAS_BYTES
@@ -191,7 +192,7 @@ void sectional_layer_update(flight_ui *ui, const flight_map *map, uint32_t gener
     static bool have_shown;
     static bool failed;
     static flight_map failed_map;
-    static TickType_t retry_at;
+    static TickType_t retry_at, shown_at;
     sectional_result result;
     if (!ui) return;
     const bool enabled = (flight_ui_wx_layers(ui) & FLIGHT_WX_LAYER_SECTIONAL) != 0;
@@ -206,6 +207,7 @@ void sectional_layer_update(flight_ui *ui, const flight_map *map, uint32_t gener
             shown = result.pixels;
             shown_map = result.map;
             have_shown = true;
+            shown_at = xTaskGetTickCount();
             failed = false;
             if (retired) {
                 lv_image_cache_drop(&image);
@@ -237,7 +239,9 @@ void sectional_layer_update(flight_ui *ui, const flight_map *map, uint32_t gener
     const bool current = have_shown && map && same_map(&shown_map, map);
     flight_ui_set_sectional(ui, enabled && current ? &image : NULL);
 
-    if (!enabled || !map || !online || busy || current) return;
+    /* Refresh an expired chart in the background while the previous one stays visible. */
+    const bool expired = current && (TickType_t)(xTaskGetTickCount() - shown_at) >= pdMS_TO_TICKS(REFRESH_MS);
+    if (!enabled || !map || !online || busy || (current && !expired)) return;
     if (failed && same_map(&failed_map, map) &&
         (int32_t)(xTaskGetTickCount() - retry_at) < 0)
         return;
