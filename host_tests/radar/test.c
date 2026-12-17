@@ -89,6 +89,29 @@ static void pixel_checks(void)
             check(&plan);
         }
     }
+    /* FC-26: a rain raster planned around a follow anchor is the home plan
+     * translated by exactly the anchor's pixels, so it aligns with the map. */
+    {
+        flight_map home_map, moved;
+        flight_radar_plan a, b;
+        assert(flight_map_init(&home_map, 32222600, -110974700, 250));
+        assert(flight_radar_plan_tiles(&home_map, 0, 7, 8, &a));
+        const float offsets[][2] = {{0.2f, 0}, {0.9f, 0.1f}, {-1.3f, 0.7f}, {2.75f, 0.52f}};
+        for (unsigned k = 0; k < sizeof offsets / sizeof *offsets; ++k) {
+            float ae, an;
+            unsigned shared = 0;
+            assert(flight_map_offset(&home_map, offsets[k][0], offsets[k][1], &moved, &ae, &an));
+            assert(flight_radar_plan_tiles(&moved, 0, 7, 8, &b) && b.zoom == a.zoom);
+            for (unsigned i = 0; i < a.count; ++i)
+                for (unsigned j = 0; j < b.count; ++j)
+                    if (a.tiles[i].x == b.tiles[j].x && a.tiles[i].y == b.tiles[j].y) {
+                        ++shared;
+                        assert(fabs(b.tiles[j].left + ae * 300 - a.tiles[i].left) < 0.05);
+                        assert(fabs(b.tiles[j].top - an * 300 - a.tiles[i].top) < 0.05);
+                    }
+            assert(shared > 0);
+        }
+    }
     assert(!flight_radar_paint(forward, &plan, plan.count, rgba));
     plan.tiles[0].left = NAN;
     assert(!flight_radar_paint(forward, &plan, 0, rgba));
@@ -223,8 +246,11 @@ int main(void)
     assert(!get(&map, 300) && calls == 2);
     assert(!get(&map, 0) && calls == 2);
     assert(!get(&map, 1) && calls == 3);
+    flight_map in_progress;
+    assert(flight_radar_building(&in_progress) && in_progress.radius_tenths_nm == map.radius_tenths_nm);
     assert(!flight_radar_publish(&map, &observed));
     complete(&map);
+    assert(!flight_radar_building(NULL)); /* ready: no longer part-way */
     assert(!flight_radar_publish(&other, &observed));
     const uint8_t *first = flight_radar_publish(&map, &observed);
     assert(first && observed == stamp && !flight_radar_failed());

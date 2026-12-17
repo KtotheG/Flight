@@ -50,4 +50,49 @@ void flight_view_layer_shift(float view_east, float view_north, int *dx, int *dy
  * home (fetch_nm) and the imagery stays on screen (limit_radii, in radius units). */
 void flight_view_clamp(float *east, float *north, float limit_radii,
                        unsigned radius_tenths_nm, unsigned fetch_nm);
+
+/* ---- Follow-mode layer anchors (2026-12-17) --------------------------------
+ * Fetched rasters (rain radar, FAA sectional) and sampled overlays (Open-Meteo,
+ * METAR) only cover the viewport they were fetched for. While following, each
+ * layer is re-fetched around an ANCHOR: a home-relative offset (radius units)
+ * that tracks the view centre. A layer fetched for an anchor uses the same
+ * Mercator scale as home (same half_height), so it is a pure translation of
+ * the home projection and lines up exactly with markers and the basemap.
+ * The previous composite stays on screen at its own anchor until the new one
+ * is ready, so recentering never flashes or blanks. */
+/* Viewport translated from home by (east, north) radius units, same scale as
+ * home. The exact anchor actually represented (after the micro-degree rounding
+ * of the centre) is written to the anchor outputs. (0, 0) copies home. */
+bool flight_map_offset(const flight_map *home, float east, float north, flight_map *out,
+                       float *anchor_east, float *anchor_north);
+/* Home-relative anchor of a viewport made by flight_map_offset(). False when the
+ * two maps do not share the home scale (different home or range). */
+bool flight_map_anchor_of(const flight_map *home, const flight_map *layer,
+                          float *anchor_east, float *anchor_north);
+/* Advance a layer anchor for the current view centre. Not following: snap to
+ * home (0, 0). Following: keep the anchor until the view drifts more than
+ * threshold radius units from it on either axis, then move it to the view
+ * centre quantized to whole screen pixels (stable fetch keys). With exact set
+ * (the caller's rate limit, e.g. 20 s since the last change) any whole-pixel
+ * difference recentres too, so a settled view ends with no uncovered strip.
+ * Returns true when the anchor changed. Non-finite input resets to home. */
+/* Recentre thresholds (radius units): fetched rasters cover exactly one screen,
+ * so recentre after 60 px; the Open-Meteo/METAR samples carry a one-screen margin
+ * (flight_wx_grid_points), so they recentre only after a full radius (300 px). */
+#define FLIGHT_LAYER_RECENTER_RADII 0.2f
+#define FLIGHT_WX_RECENTER_RADII 1.0f
+bool flight_layer_anchor_update(bool following, float view_east, float view_north,
+                                float threshold, bool exact, float *anchor_east,
+                                float *anchor_north);
+/* Seconds between "exact" recentres (see above). */
+#define FLIGHT_LAYER_EXACT_S 20
+/* Integer pixel translation of a composite fetched at (anchor_east, anchor_north)
+ * for the view centre: flight_view_layer_shift(view) minus that of the anchor, so
+ * the layer keeps a fixed whole-pixel offset from the home-centred basemap. */
+void flight_view_anchored_shift(float view_east, float view_north, float anchor_east,
+                                float anchor_north, int *dx, int *dy);
+/* Screen pixels of the 1024x600 view NOT covered by a 1024x600 composite fetched at
+ * that anchor (0 when the composite fills the screen). */
+unsigned flight_view_anchor_gap(float view_east, float view_north, float anchor_east,
+                                float anchor_north);
 #endif

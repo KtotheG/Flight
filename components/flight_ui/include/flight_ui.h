@@ -51,6 +51,9 @@ typedef struct {
     const void *photo;
     const void *lights;
     const void *rain;
+    /* Home-relative anchor (radius units) the rain raster was fetched around;
+       (0, 0) for the home viewport. See flight_map_offset(). */
+    float rain_anchor_east, rain_anchor_north;
     const char *rain_status;
     lv_opa_t darkness;
     lv_opa_t lights_opacity;
@@ -134,14 +137,20 @@ void flight_ui_set_wx_status(flight_ui *ui, const char *status);
 /* FLIGHT_WX_LAYER_* bits currently enabled by the Controls layer buttons. */
 unsigned flight_ui_wx_layers(const flight_ui *ui);
 void flight_ui_set_wx_layers(flight_ui *ui, unsigned layers);
-/* Full-screen, home-centred raster (FAA sectional composite), borrowed like view->rain.
-   Shifted by flight_view_layer_shift() so it pans with the follow camera. NULL hides. */
-void flight_ui_set_sectional(flight_ui *ui, const void *image);
+/* Full-screen raster (FAA sectional composite), borrowed like view->rain, fetched
+   around a home-relative anchor ((0, 0) = home viewport; see flight_map_offset()).
+   Placed with flight_view_anchored_shift() so it pans with the follow camera. NULL hides. */
+void flight_ui_set_sectional(flight_ui *ui, const void *image, float anchor_east,
+                             float anchor_north);
 
 /* Follow view (2026-12-15): current view centre, home-relative radius units, (0,0) at home.
    Layers drawn outside flight_ui (weather overlays) must place points with
    flight_view_project(..., east, north) from flight_map.h using this centre, and shift
    full-screen raster layers with flight_view_layer_shift(). */
 void flight_ui_get_view(const flight_ui *ui, float *east, float *north);
+/* Where the follow camera is easing to (the followed aircraft; home when not
+   following). Fetched layers anchor here so a recentred raster lands where the
+   view settles instead of where it was when the fetch started. */
+void flight_ui_get_view_target(const flight_ui *ui, float *east, float *north);
 
 #endif

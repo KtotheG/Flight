@@ -1017,10 +1017,13 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
         flight_ui_set_alt_filter(ui, alt_filter);
         if (ring_rgb & FLIGHT_COLOR_CUSTOM_FLAG) flight_ui_set_ring_rgb(ui, ring_rgb & FLIGHT_COLOR_RGB_MASK);
         else flight_ui_set_ring_color(ui, ring_color);
-        rain_layer_update(&view, flight_ui_rain_enabled(ui), map, generation, now,
+        /* Layers are fetched around the follow view while following (FC-26). */
+        rain_layer_update(&view, ui, flight_ui_rain_enabled(ui), map, generation, now,
                           online && now >= CORE_SOLAR_MIN_SYNCED_UTC);
-        wx_layer_update(ui, map, generation, now, online && now >= CORE_SOLAR_MIN_SYNCED_UTC);
-        sectional_layer_update(ui, map, generation, online && now >= CORE_SOLAR_MIN_SYNCED_UTC);
+        wx_layer_update(ui, map, generation, now, online && now >= CORE_SOLAR_MIN_SYNCED_UTC,
+                        view.follow && *view.follow);
+        sectional_layer_update(ui, map, generation, online && now >= CORE_SOLAR_MIN_SYNCED_UTC,
+                               view.follow && *view.follow);
         if (!flight_ui_render(ui, &view)) selected[0] = 0;
 #if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
         int64_t submitted_us = esp_timer_get_time();

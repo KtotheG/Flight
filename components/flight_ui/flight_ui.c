@@ -156,6 +156,8 @@ struct flight_ui {
     flight_ui_wx_airport wx_airports[FLIGHT_UI_WX_AIRPORTS];
     size_t wx_airport_count;
     const void *sectional_src;
+    /* Anchors of the borrowed rain and sectional rasters (home-relative radius units). */
+    float rain_anchor_east, rain_anchor_north, sectional_anchor_east, sectional_anchor_north;
 };
 
 static lv_obj_t *at(lv_obj_t *object, int x, int y, int w, int h)
@@ -1621,6 +1623,8 @@ static void wx_layer_draw(lv_event_t *e)
 
 static const char *const layer_names[6] = {"Wind", "Cloud", "Precip", "Temp", "Airports", "Sectional"};
 
+static void apply_view_shift(flight_ui *ui);
+
 static void wx_apply(flight_ui *ui)
 {
     for (unsigned i = 0; i < 6; ++i) {
@@ -1729,11 +1733,19 @@ void flight_ui_set_wx_layers(flight_ui *ui, unsigned layers)
     wx_apply(ui);
 }
 
-void flight_ui_set_sectional(flight_ui *ui, const void *image)
+void flight_ui_set_sectional(flight_ui *ui, const void *image, float anchor_east,
+                             float anchor_north)
 {
     if (!ui) return;
     ui->sectional_src = image;
+    if (!isfinite(anchor_east) || !isfinite(anchor_north)) anchor_east = anchor_north = 0;
+    if (anchor_east != ui->sectional_anchor_east || anchor_north != ui->sectional_anchor_north) {
+        ui->sectional_anchor_east = anchor_east;
+        ui->sectional_anchor_north = anchor_north;
+        ui->shift_valid = false;
+    }
     wx_apply(ui);
+    apply_view_shift(ui);
 }
 
 flight_ui *flight_ui_create(lv_obj_t *screen, flight_ui_dispatch dispatch, void *context)
@@ -2012,7 +2024,7 @@ static void update_source(lv_obj_t *image, const void *next, bool scale_to_map)
 }
 
 static void render_detail(flight_ui *ui, const flight_ui_view *view,
-                          const flight_ui_track *selected)
+                          const flight_ui_track *selected, bool follow)
 {
     if (selected) {
         bool changed = strcmp(ui->selected_id, selected->id) != 0;
@@ -2035,6 +2047,14 @@ static void render_detail(flight_ui *ui, const flight_ui_view *view,
         const bool columns = x + MARKER_WIDTH > 620 && x < 1008;
         bool left = rows && (columns ||
                     (!changed && ui->detail_left && x + MARKER_WIDTH > 604 && x < 1008));
+        /* Follow mode: the camera eases the followed marker back to the screen
+         * centre after every feed update, so its instantaneous x swings into the
+         * panel's column for a few frames each tick. Choosing the side from that
+         * transient flipped the panel left/right every second (PR #75 video).
+         * The followed marker settles at the centre, clear of either panel, so
+         * lock the side for the whole follow: keep the current side, and a newly
+         * followed selection takes the right-hand (default) side. */
+        if (follow) left = changed ? false : ui->detail_left;
         if (left != ui->detail_left && !lv_obj_has_state(ui->detail_close, LV_STATE_PRESSED)) {
             ui->detail_left = left;
             lv_obj_set_x(ui->detail_panel, left ? 16 : 620);
@@ -2080,7 +2100,10 @@ static void apply_view_shift(flight_ui *ui)
     ui->shift_valid = true;
     lv_obj_align(ui->photo, LV_ALIGN_CENTER, dx, dy);
     lv_obj_align(ui->lights, LV_ALIGN_CENTER, dx, dy);
-    lv_obj_align(ui->rain, LV_ALIGN_CENTER, dx, dy);
+    int lx, ly;
+    flight_view_anchored_shift(ui->view_east, ui->view_north, ui->rain_anchor_east,
+                               ui->rain_anchor_north, &lx, &ly);
+    lv_obj_align(ui->rain, LV_ALIGN_CENTER, lx, ly);
     lv_obj_set_pos(ui->darkness, dx, dy);
     for (size_t i = 0; i < sizeof ui->rings / sizeof *ui->rings; ++i) {
         int diameter = FLIGHT_UI_HEIGHT * (int)(i + 1) / 3;
@@ -2098,7 +2121,11 @@ static void apply_view_shift(flight_ui *ui)
     lv_obj_invalidate(ui->map);
     lv_obj_invalidate(ui->trail_layer);
     lv_obj_invalidate(ui->sweep);
-    if (ui->sectional) lv_obj_align(ui->sectional, LV_ALIGN_CENTER, dx, dy);
+    if (ui->sectional) {
+        flight_view_anchored_shift(ui->view_east, ui->view_north, ui->sectional_anchor_east,
+                                   ui->sectional_anchor_north, &lx, &ly);
+        lv_obj_align(ui->sectional, LV_ALIGN_CENTER, lx, ly);
+    }
     if (ui->wx_layer) lv_obj_invalidate(ui->wx_layer);
 }
 
@@ -2214,6 +2241,12 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     bool rain = ui->rain_level && view->rain && view->rain_status;
     if (rain && lv_image_get_src(ui->rain) != view->rain)
         lv_image_set_src(ui->rain, view->rain);
+    if (rain && isfinite(view->rain_anchor_east) && isfinite(view->rain_anchor_north)) {
+        ui->rain_anchor_east = view->rain_anchor_east;
+        ui->rain_anchor_north = view->rain_anchor_north;
+    } else {
+        ui->rain_anchor_east = ui->rain_anchor_north = 0;
+    }
     visible(ui->rain, rain);
     visible(ui->rain_status, ui->rain_level != 0);
     if (ui->rain_level)
@@ -2309,7 +2342,7 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
     ui->shift_valid = false; /* image sources above may have re-centred a layer */
     apply_view_shift(ui);
     place_markers(ui);
-    render_detail(ui, view, selected);
+    render_detail(ui, view, selected, follow);
     /* The LAYERS card sits above the settings page and station keyboard in z-order;
      * hide it while either overlay is open so it cannot cover or intercept them. */
     if (ui->layers_panel) {
@@ -2401,4 +2434,10 @@ void flight_ui_get_view(const flight_ui *ui, float *east, float *north)
 {
     if (east) *east = ui ? ui->view_east : 0;
     if (north) *north = ui ? ui->view_north : 0;
+}
+
+void flight_ui_get_view_target(const flight_ui *ui, float *east, float *north)
+{
+    if (east) *east = ui ? ui->target_east : 0;
+    if (north) *north = ui ? ui->target_north : 0;
 }

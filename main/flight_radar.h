@@ -10,6 +10,10 @@
  * the CURRENT viewport and replace the UI reference before unlocking. */
 bool flight_radar_refresh(const flight_map *map, int64_t now);
 bool flight_radar_failed(void);
+/* True while a composite for *map is part-way through its tile downloads (not yet
+ * ready, not failed). Callers keep requesting that same viewport until it is
+ * published, so a moving follow anchor cannot restart the download forever. */
+bool flight_radar_building(flight_map *map);
 
 /* NULL if incomplete or the viewport changed. On success returns borrowed
  * straight BGRA pixels (1024x600) stable until publish or idle release.

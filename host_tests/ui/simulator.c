@@ -1450,7 +1450,7 @@ static void layers_sequence(simulation *sim, const char *dir)
     capture(path);
     const char *sec = getenv("FLIGHT_SIM_SECTIONAL");
     if (sec) {
-        flight_ui_set_sectional(sim->ui, sec);
+        flight_ui_set_sectional(sim->ui, sec, 0, 0);
         flight_ui_set_wx_layers(sim->ui, FLIGHT_WX_LAYER_SECTIONAL | FLIGHT_WX_LAYER_CATEGORY);
         pump();
         snprintf(path, sizeof path, "%s/layers-4-sectional-home.bmp", dir);
@@ -1474,6 +1474,440 @@ static void layers_sequence(simulation *sim, const char *dir)
     pump();
     snprintf(path, sizeof path, "%s/layers-6-follow-wind-temp-airports.bmp", dir);
     capture(path);
+}
+
+/* ---- FC-26 follow polish (2026-12-17) ------------------------------------------ */
+
+static lv_obj_t *find_detail_panel(void)
+{
+    lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(root); ++i) {
+        lv_obj_t *obj = lv_obj_get_child(root, (int32_t)i);
+        if (lv_obj_get_width(obj) == 388 && lv_obj_get_height(obj) == 416 && lv_obj_get_y(obj) == 112)
+            return obj;
+    }
+    return NULL;
+}
+
+static lv_obj_t *find_map_image(const void *src)
+{
+    lv_obj_t *root = lv_obj_get_child(lv_screen_active(), 0);
+    lv_obj_t *map = lv_obj_get_child(root, 0);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(map); ++i) {
+        lv_obj_t *child = lv_obj_get_child(map, (int32_t)i);
+        if (lv_obj_check_type(child, &lv_image_class) && lv_image_get_src(child) == src) return child;
+    }
+    return NULL;
+}
+
+/* Advance one 30 fps video frame exactly like follow_sequence. */
+static void follow_frame(simulation *sim)
+{
+    flight_ui_render(sim->ui, &sim->view);
+    for (int k = 0; k < 3; ++k) {
+        const uint32_t ms = 1000 / 30 / 3 + (k == 0);
+        if (deterministic_clock) test_tick += ms; /* --test drives LVGL from test_clock */
+        else lv_tick_inc(ms);
+        lv_timer_handler();
+    }
+    lv_refr_now(NULL);
+}
+
+static void read_rect(int x, int y, int w, int h, uint32_t *out)
+{
+    SDL_Renderer *renderer = SDL_GetRenderer(sim_window());
+    SDL_Rect rect = {x, y, w, h};
+    if (SDL_RenderReadPixels(renderer, &rect, SDL_PIXELFORMAT_ARGB8888, out, w * 4)) {
+        fprintf(stderr, "read pixels failed: %s\n", SDL_GetError());
+        exit(EXIT_FAILURE);
+    }
+}
+
+/* Regression (PR #75 video): while following, the camera eases the followed
+ * marker back to the centre after each one-second feed update, so the marker
+ * crossed the panel's column for a few frames and the side rule flipped the
+ * details panel left/right every second. The panel must stay visible, on one
+ * side, and pixel-identical across follow frames. */
+static void test_follow_panel_steady(simulation *sim)
+{
+    /* Compare the card inset by its corner radius: the rounded corners show the
+     * moving map by design. Reference is the first settled frame (after 1 s). */
+    enum { FPS = 30, SECONDS = 10, INSET = 8, PW = 388 - 2 * INSET, PH = 416 - 2 * INSET };
+    static uint32_t first[PW * PH], now[PW * PH];
+    static flight_ui_track tracks[10];
+    restyle_view(sim);
+    flight_ui_restore(sim->ui, 250, false, 0);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    memcpy(tracks, sim->view.tracks, sizeof tracks);
+    sim->view.tracks = tracks;
+    /* Start with the plane east of centre, under the right-hand panel column,
+     * exactly the case that used to send the panel left. */
+    tracks[0].east = 0.55f;
+    tracks[0].north = 0.05f;
+    sim->view.selected_id = "abcdef";
+    sim->view.detail = "SWA1423   |   Boeing 737-800 (B738)   |   31,000 ft\nPosition 1 s old\n"
+                       "Ground speed   441 kt\nTrack   078 deg\nSquawk   4521";
+    sim->view.follow = "FOLLOWING  SWA1423";
+    lv_obj_t *panel = find_detail_panel();
+    if (!panel) fail("detail panel not found");
+    int side = -1, flips = 0, changed_frames = 0;
+    for (int f = 0; f < SECONDS * FPS; ++f) {
+        const int step = f / FPS; /* position jumps once per second, like the feed */
+        tracks[0].east = 0.55f + 0.28f * (float)step;
+        tracks[0].north = 0.05f + 0.03f * (float)step;
+        follow_frame(sim);
+        lv_obj_update_layout(panel);
+        if (lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN)) fail("detail panel hidden during follow");
+        const int x = lv_obj_get_x(panel);
+        if (x != 16 && x != 620) fail("detail panel off its columns");
+        if (side >= 0 && x != side) ++flips;
+        side = x;
+        if (f < FPS) continue;
+        read_rect(x + INSET, 112 + INSET, PW, PH, f == FPS ? first : now);
+        if (f > FPS && memcmp(first, now, sizeof now)) ++changed_frames;
+    }
+    if (flips) {
+        fprintf(stderr, "detail panel changed side %d times\n", flips);
+        fail("detail panel flipped sides while following");
+    }
+    if (changed_frames) {
+        fprintf(stderr, "detail panel pixels changed in %d frames\n", changed_frames);
+        fail("detail panel flickered while following");
+    }
+    float e, n;
+    flight_ui_get_view(sim->ui, &e, &n);
+    if (fabsf(e - tracks[0].east) > 0.05f) fail("follow camera did not track the plane");
+    sim->view.selected_id = NULL;
+    sim->view.detail = NULL;
+    sim->view.follow = NULL;
+    for (int f = 0; f < 60; ++f) follow_frame(sim);
+    restyle_view(sim);
+    puts("Follow details panel steady: one side and visible over 300 frames, pixel-identical over 270");
+}
+
+/* Rain and sectional rasters fetched around a follow anchor are placed at that
+ * anchor: they line up with the home projection for any view, the previous
+ * raster hands over without moving, and both return to home alignment. */
+static void test_follow_anchored_layers(simulation *sim)
+{
+    static uint32_t pixels[FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT];
+    static const lv_image_dsc_t rain_dsc = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+                   .w = FLIGHT_UI_WIDTH, .h = FLIGHT_UI_HEIGHT, .stride = FLIGHT_UI_WIDTH * 4},
+        .data = (const uint8_t *)pixels, .data_size = sizeof pixels};
+    static const lv_image_dsc_t sec_dsc = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+                   .w = FLIGHT_UI_WIDTH, .h = FLIGHT_UI_HEIGHT, .stride = FLIGHT_UI_WIDTH * 4},
+        .data = (const uint8_t *)pixels, .data_size = sizeof pixels};
+    restyle_view(sim);
+    flight_ui_restore(sim->ui, 250, false, 0);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    if (!flight_ui_rain_enabled(sim->ui)) click(800, 552);
+    if (!flight_ui_rain_enabled(sim->ui)) fail("weather raster did not enable");
+    sim->view.rain = &rain_dsc;
+    sim->view.rain_status = "RainViewer.com | Fixture raster";
+    flight_ui_set_wx_layers(sim->ui, FLIGHT_WX_LAYER_SECTIONAL);
+    const float anchors[][2] = {{0, 0}, {0.9f, 0.1f}, {1.5f, 0.2f}, {2.6f, 0.4f}};
+    sim->view.selected_id = "abcdef";
+    sim->view.detail = "follow fixture";
+    sim->view.follow = "FOLLOWING SWA1423";
+    restyle_tracks[0].east = 2.6f;
+    restyle_tracks[0].north = 0.4f;
+    for (unsigned k = 0; k < sizeof anchors / sizeof *anchors; ++k) {
+        sim->view.rain_anchor_east = anchors[k][0];
+        sim->view.rain_anchor_north = anchors[k][1];
+        flight_ui_set_sectional(sim->ui, &sec_dsc, anchors[k][0], anchors[k][1]);
+        for (int f = 0; f < 20; ++f) {
+            follow_frame(sim);
+            lv_obj_t *rain = find_map_image(&rain_dsc), *sec = find_map_image(&sec_dsc);
+            if (!rain || !sec || !lv_obj_is_visible(rain) || !lv_obj_is_visible(sec))
+                fail("anchored rasters not shown while following");
+            float ve, vn;
+            int dx, dy, bx, by;
+            flight_ui_get_view(sim->ui, &ve, &vn);
+            flight_view_anchored_shift(ve, vn, anchors[k][0], anchors[k][1], &dx, &dy);
+            flight_view_layer_shift(ve, vn, &bx, &by);
+            lv_obj_update_layout(rain);
+            if (lv_obj_get_x(rain) != dx || lv_obj_get_y(rain) != dy ||
+                lv_obj_get_x(sec) != dx || lv_obj_get_y(sec) != dy)
+                fail("anchored raster misaligned with the follow view");
+            /* Composite pixel (0,0) shows home pixel (-shift(anchor)): fixed offset from the basemap. */
+            int ax, ay;
+            flight_view_layer_shift(anchors[k][0], anchors[k][1], &ax, &ay);
+            if (dx != bx - ax || dy != by - ay) fail("anchored raster drifted from the basemap");
+        }
+    }
+    /* Follow ends: home rasters return to exact home alignment. */
+    sim->view.selected_id = NULL;
+    sim->view.detail = NULL;
+    sim->view.follow = NULL;
+    sim->view.rain_anchor_east = sim->view.rain_anchor_north = 0;
+    flight_ui_set_sectional(sim->ui, &sec_dsc, 0, 0);
+    for (int f = 0; f < 90; ++f) follow_frame(sim);
+    lv_obj_t *rain = find_map_image(&rain_dsc), *sec = find_map_image(&sec_dsc);
+    lv_obj_update_layout(rain);
+    if (!rain || !sec || lv_obj_get_x(rain) != 0 || lv_obj_get_y(rain) != 0 ||
+        lv_obj_get_x(sec) != 0 || lv_obj_get_y(sec) != 0)
+        fail("rasters did not return to home alignment");
+    flight_ui_set_sectional(sim->ui, NULL, 0, 0);
+    flight_ui_set_wx_layers(sim->ui, 0);
+    sim->view.rain = NULL;
+    sim->view.rain_status = NULL;
+    click(800, 552);
+    flight_ui_render(sim->ui, &sim->view);
+    restyle_view(sim);
+    puts("Follow anchored rain + sectional rasters aligned at every anchor and returned home");
+}
+
+/* FC-26 verification video (host simulator). FLIGHT_SIM_POLISH_DIR=<dir>
+ * FLIGHT_SIM_CHART=<raw BGRA> FLIGHT_SIM_CHART_GEOM="x0 y0 w h" (home-screen pixels
+ * of the chart's top-left and its size). The chart is a mosaic of LIVE FAA VFR
+ * Sectional tiles (zoom 9, fetched 2026-12-17) wider than the screen; each
+ * emulated fetch crops the 1024x600 window for the requested anchor, exactly
+ * what the firmware builds for flight_map_offset(). Rain cells and wind are
+ * SYNTHETIC (geo-fixed) so their alignment can be seen. Fetches land after a
+ * fixed latency; the previous raster stays at its own anchor meanwhile. */
+typedef struct {
+    float east, north; /* anchor of the shown raster */
+    float want_east, want_north, pend_east, pend_north;
+    int pending_at, changed_at;
+    bool have;
+} sim_layer;
+
+static void sim_layer_step(sim_layer *l, bool following, float ve, float vn, float threshold,
+                           int frame, int latency)
+{
+    const bool exact = frame - l->changed_at >= FLIGHT_LAYER_EXACT_S * 30;
+    if (flight_layer_anchor_update(following, ve, vn, threshold, exact, &l->want_east, &l->want_north))
+        l->changed_at = frame;
+    if (l->pending_at < 0 && (!l->have || l->want_east != l->east || l->want_north != l->north)) {
+        l->pend_east = l->want_east;
+        l->pend_north = l->want_north;
+        l->pending_at = frame + latency;
+    }
+}
+
+static bool sim_layer_lands(sim_layer *l, int frame)
+{
+    if (l->pending_at < 0 || frame < l->pending_at) return false;
+    l->east = l->pend_east;
+    l->north = l->pend_north;
+    l->pending_at = -1;
+    l->have = true;
+    return true;
+}
+
+static void paint_chart(uint32_t *dst, const uint32_t *chart, int x0, int y0, int w, int h,
+                        float ae, float an)
+{
+    int sx, sy;
+    flight_view_layer_shift(ae, an, &sx, &sy);
+    for (int y = 0; y < FLIGHT_UI_HEIGHT; ++y) {
+        const int cy = y - sy - y0;
+        for (int x = 0; x < FLIGHT_UI_WIDTH; ++x) {
+            const int cx = x - sx - x0;
+            dst[y * FLIGHT_UI_WIDTH + x] = cx >= 0 && cx < w && cy >= 0 && cy < h ? chart[cy * w + cx] : 0;
+        }
+    }
+}
+
+static void paint_rain(uint32_t *dst, float ae, float an)
+{
+    static const float cells[][3] = {{0.9f, 0.55f, 0.22f}, {1.6f, -0.35f, 0.30f}, {2.4f, 0.75f, 0.25f},
+                                     {3.1f, 0.10f, 0.28f}, {-0.5f, 0.6f, 0.18f}, {0.3f, -0.6f, 0.2f}};
+    int sx, sy;
+    flight_view_layer_shift(ae, an, &sx, &sy);
+    for (int y = 0; y < FLIGHT_UI_HEIGHT; ++y) {
+        for (int x = 0; x < FLIGHT_UI_WIDTH; ++x) {
+            /* home-relative point under this raster pixel */
+            const float e = (x - sx - FLIGHT_UI_WIDTH / 2.0f) / 300.0f;
+            const float n = (FLIGHT_UI_HEIGHT / 2.0f - (y - sy)) / 300.0f;
+            float v = 0;
+            for (unsigned i = 0; i < sizeof cells / sizeof *cells; ++i) {
+                const float de = (e - cells[i][0]) / cells[i][2], dn = (n - cells[i][1]) / cells[i][2];
+                v += expf(-(de * de + dn * dn));
+            }
+            uint32_t c = 0;
+            if (v > 0.75f) c = 0xd0e8c000u;      /* yellow core */
+            else if (v > 0.45f) c = 0xb028c850u; /* green */
+            else if (v > 0.25f) c = 0x8020a060u; /* light green */
+            dst[y * FLIGHT_UI_WIDTH + x] = c;
+        }
+    }
+}
+
+static void wx_cells_for(flight_ui_wx_cell *cells, size_t *count, float ae, float an)
+{
+    size_t n = 0;
+    for (int r = 0; r < 8; ++r) {
+        for (int c = 0; c < 13; ++c) {
+            const float e = ae - 3.41f + c * (6.83f / 12), no = an - 2.0f + r * (4.0f / 7);
+            cells[n++] = (flight_ui_wx_cell){.east = e, .north = no, .wind_valid = true,
+                .wind_kt = 12 + 6 * sinf(e * 0.9f), .wind_from_deg = 250 + 25 * cosf(no + e * 0.4f),
+                .temp_valid = true, .temp_f = 61 - 3 * no + e};
+        }
+    }
+    *count = n;
+}
+
+static void follow_polish_sequence(simulation *sim, const char *dir)
+{
+    const char *chart_path = getenv("FLIGHT_SIM_CHART"), *geom = getenv("FLIGHT_SIM_CHART_GEOM");
+    int x0 = 0, y0 = 0, cw = 0, ch = 0;
+    if (!chart_path || !geom || sscanf(geom, "%d %d %d %d", &x0, &y0, &cw, &ch) != 4 || cw <= 0 || ch <= 0)
+        fail("FLIGHT_SIM_CHART and FLIGHT_SIM_CHART_GEOM required");
+    uint32_t *chart = malloc((size_t)cw * ch * 4);
+    FILE *file = fopen(chart_path, "rb");
+    if (!chart || !file || fread(chart, 4, (size_t)cw * ch, file) != (size_t)cw * ch) fail("chart read");
+    fclose(file);
+    enum { N = FLIGHT_UI_WIDTH * FLIGHT_UI_HEIGHT };
+    /* Sectional: pinned home slot + ping-pong follow slot; rain: ping-pong. */
+    uint32_t *sec_home = malloc(N * 4), *sec_away[2] = {malloc(N * 4), malloc(N * 4)};
+    uint32_t *rain_buf[2] = {malloc(N * 4), malloc(N * 4)};
+    if (!sec_home || !sec_away[0] || !sec_away[1] || !rain_buf[0] || !rain_buf[1]) fail("oom");
+    static lv_image_dsc_t sec_dsc[3], rain_dsc[2];
+    for (int i = 0; i < 3; ++i)
+        sec_dsc[i] = (lv_image_dsc_t){.header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+            .w = FLIGHT_UI_WIDTH, .h = FLIGHT_UI_HEIGHT, .stride = FLIGHT_UI_WIDTH * 4},
+            .data = (const uint8_t *)(i == 0 ? sec_home : sec_away[i - 1]), .data_size = N * 4};
+    for (int i = 0; i < 2; ++i)
+        rain_dsc[i] = (lv_image_dsc_t){.header = sec_dsc[0].header, .data = (const uint8_t *)rain_buf[i],
+                                       .data_size = N * 4};
+    const int fps = 30, total = 18 * fps, follow_start = 2 * fps, follow_end = 13 * fps;
+    static flight_ui_track tracks[10];
+    static float trail[FLIGHT_UI_TRAIL_POINTS][2];
+    static flight_ui_wx_cell cells[FLIGHT_UI_WX_CELLS];
+    size_t trail_n = 0, cell_count = 0;
+    restyle_view(sim);
+    memcpy(tracks, sim->view.tracks, sizeof tracks);
+    sim->view.tracks = tracks;
+    flight_ui_restore(sim->ui, 250, false, 0);
+    for (unsigned i = 0; i < 24; ++i) pump();
+    if (!flight_ui_rain_enabled(sim->ui)) click(800, 552);
+    if (!flight_ui_rain_enabled(sim->ui)) fail("rain did not enable");
+    flight_ui_set_wx_airports(sim->ui, live_airports, sizeof live_airports / sizeof live_airports[0]);
+    flight_ui_set_wx_layers(sim->ui, FLIGHT_WX_LAYER_SECTIONAL | FLIGHT_WX_LAYER_WIND | FLIGHT_WX_LAYER_CATEGORY);
+    flight_ui_set_wx_status(sim->ui, "SIM: Sectional = live FAA tiles | rain, wind = synthetic | airports = live METAR");
+    sim->view.rain_status = "SIM: synthetic rain cells, re-fetched around the follow view";
+    /* Home rasters are already loaded before the video starts. */
+    paint_chart(sec_home, chart, x0, y0, cw, ch, 0, 0);
+    paint_rain(rain_buf[0], 0, 0);
+    wx_cells_for(cells, &cell_count, 0, 0);
+    flight_ui_set_wx_grid(sim->ui, cells, cell_count);
+    sim_layer sec = {.pending_at = -1, .have = true}, rain = {.pending_at = -1, .have = true},
+              wx = {.pending_at = -1, .have = true};
+    float away_east = 0, away_north = 0;
+    bool have_away = false;
+    unsigned away_which = 0, rain_which = 0;
+    const lv_image_dsc_t *sec_shown = &sec_dsc[0];
+    float sec_shown_e = 0, sec_shown_n = 0;
+    sim->view.rain = &rain_dsc[0];
+    flight_ui_set_sectional(sim->ui, sec_shown, 0, 0);
+    const float e0 = -0.35f, n0 = -0.25f, e1 = 2.75f, n1 = 0.55f;
+    unsigned worst_gap = 0;
+    char path[512];
+    for (int f = 0; f < total; ++f) {
+        const bool following = f >= follow_start && f < follow_end;
+        const int step = f / fps;
+        float t = (step * fps - follow_start) / (float)(follow_end - follow_start);
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
+        const float pe = e0 + (e1 - e0) * t;
+        const float pn = n0 + (n1 - n0) * t + 0.12f * sinf(t * 6.0f);
+        tracks[0].east = pe;
+        tracks[0].north = pn;
+        tracks[0].ground_track_deg = 78;
+        if (following && (f % fps == 0 || trail_n == 0)) {
+            if (f == follow_start) trail_n = 0;
+            if (trail_n < FLIGHT_UI_TRAIL_POINTS) {
+                trail[trail_n][0] = pe;
+                trail[trail_n][1] = pn;
+                trail_n++;
+            }
+        }
+        if (f == follow_start) {
+            sim->view.selected_id = "abcdef";
+            sim->view.detail = "SWA1423   |   Boeing 737-800 (B738)   |   31,000 ft\nPosition 1 s old\n"
+                               "Ground speed   441 kt\nTrack   078 deg\nSquawk   4521";
+        }
+        if (f == follow_end) {
+            sim->view.selected_id = NULL;
+            sim->view.detail = NULL;
+            memmove(&tracks[0], &tracks[1], sizeof tracks[0] * 9);
+            sim->view.track_count = 9;
+        }
+        sim->view.follow = following ? "FOLLOWING  SWA1423" : NULL;
+        sim->view.trail = following && trail_n ? &trail[0][0] : NULL;
+        sim->view.trail_points = following ? trail_n : 0;
+
+        /* Emulated layer fetches around the follow view (the firmware's policy). */
+        /* Anchor on the camera target (firmware: flight_ui_get_view_target()). The
+         * target is the followed plane as rendered last frame. */
+        float ve, vn, te, tn;
+        flight_ui_get_view(sim->ui, &ve, &vn);
+        flight_ui_get_view_target(sim->ui, &te, &tn);
+        sim_layer_step(&sec, following, te, tn, FLIGHT_LAYER_RECENTER_RADII, f, 24);
+        sim_layer_step(&rain, following, te, tn, FLIGHT_LAYER_RECENTER_RADII, f, 15);
+        sim_layer_step(&wx, following, te, tn, FLIGHT_WX_RECENTER_RADII, f, 30);
+        if (sim_layer_lands(&sec, f) && (sec.east != 0 || sec.north != 0)) {
+            away_which ^= 1;
+            paint_chart(sec_away[away_which], chart, x0, y0, cw, ch, sec.east, sec.north);
+            lv_image_cache_drop(&sec_dsc[1 + away_which]);
+            away_east = sec.east;
+            away_north = sec.north;
+            have_away = true;
+        }
+        if (sim_layer_lands(&rain, f)) {
+            rain_which ^= 1;
+            paint_rain(rain_buf[rain_which], rain.east, rain.north);
+            lv_image_cache_drop(&rain_dsc[rain_which]);
+            sim->view.rain = &rain_dsc[rain_which];
+            sim->view.rain_anchor_east = rain.east;
+            sim->view.rain_anchor_north = rain.north;
+        }
+        if (sim_layer_lands(&wx, f)) {
+            wx_cells_for(cells, &cell_count, wx.east, wx.north);
+            flight_ui_set_wx_grid(sim->ui, cells, cell_count);
+        }
+        /* Show the slot leaving the smaller uncovered strip (firmware rule). */
+        const unsigned home_gap = flight_view_anchor_gap(ve, vn, 0, 0);
+        const unsigned away_gap = have_away ? flight_view_anchor_gap(ve, vn, away_east, away_north) : ~0u;
+        if (away_gap < home_gap) {
+            sec_shown = &sec_dsc[1 + away_which];
+            sec_shown_e = away_east;
+            sec_shown_n = away_north;
+        } else {
+            sec_shown = &sec_dsc[0];
+            sec_shown_e = sec_shown_n = 0;
+        }
+        flight_ui_set_sectional(sim->ui, sec_shown, sec_shown_e, sec_shown_n);
+        if (!following && ve == 0 && vn == 0) have_away = false;
+
+        follow_frame(sim);
+        flight_ui_get_view(sim->ui, &ve, &vn);
+        const unsigned gap = flight_view_anchor_gap(ve, vn, sec_shown_e, sec_shown_n);
+        if (gap > worst_gap) worst_gap = gap;
+        snprintf(path, sizeof path, "%s/frame-%04d.bmp", dir, f);
+        capture(path);
+        if (f % fps == 0)
+            printf("t=%2ds follow=%d plane=(%.2f, %.2f) view=(%.3f, %.3f) sectional@(%.3f, %.3f) rain@(%.3f, %.3f) "
+                   "wx@(%.2f, %.2f) gap=%u px\n", f / fps, following, pe, pn, ve, vn, sec_shown_e, sec_shown_n,
+                   sim->view.rain_anchor_east, sim->view.rain_anchor_north, wx.east, wx.north, gap);
+    }
+    float ve, vn;
+    flight_ui_get_view(sim->ui, &ve, &vn);
+    if (fabsf(ve) > 0.01f || fabsf(vn) > 0.01f) fail("view did not return home after follow ended");
+    printf("Follow polish sequence done; worst uncovered sectional strip %u px of %u\n", worst_gap, (unsigned)N);
+    flight_ui_set_sectional(sim->ui, NULL, 0, 0);
+    sim->view.rain = NULL;
+    flight_ui_render(sim->ui, &sim->view);
+    lv_refr_now(NULL);
+    free(chart);
+    free(sec_home);
+    free(sec_away[0]);
+    free(sec_away[1]);
+    free(rain_buf[0]);
+    free(rain_buf[1]);
 }
 
 int main(int argc, char **argv)
@@ -1519,6 +1953,13 @@ int main(int argc, char **argv)
         lv_deinit();
         return EXIT_SUCCESS;
     }
+    const char *polish_dir = getenv("FLIGHT_SIM_POLISH_DIR");
+    if (!testing && polish_dir) {
+        follow_polish_sequence(&sim, polish_dir);
+        flight_ui_destroy(sim.ui);
+        lv_deinit();
+        return EXIT_SUCCESS;
+    }
     const char *layers_dir = getenv("FLIGHT_SIM_LAYERS_DIR");
     if (!testing && layers_dir) {
         layers_sequence(&sim, layers_dir);
@@ -1530,6 +1971,8 @@ int main(int argc, char **argv)
         test(&sim);
         test_restyle(&sim, NULL);
         test_follow_offscreen(&sim);
+        test_follow_panel_steady(&sim);
+        test_follow_anchored_layers(&sim);
         flight_ui_destroy(sim.ui);
         lv_deinit();
         return EXIT_SUCCESS;

@@ -404,6 +404,13 @@ bool flight_radar_refresh(const flight_map *map, int64_t now)
     return ready;
 }
 
+bool flight_radar_building(flight_map *map)
+{
+    const bool building = back.stamp && !ready;
+    if (building && map) *map = back.map;
+    return building;
+}
+
 bool flight_radar_failed(void)
 {
     return failed && !ready && same_map(&failed_map, &requested_map);
