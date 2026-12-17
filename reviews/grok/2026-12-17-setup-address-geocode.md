@@ -51,8 +51,12 @@ Live check (box -> real services, same parser): `85701` -> Nominatim 32.222081, 
 
 ## Greptile round 1 (head ad08fcb) -> fixed in the next commit
 - P1 stale address could undo newer coordinates after restart: every explicit coordinate save (portal, phone, on-device
-  dialog) now erases \`home_query\` in NVS *before* writing the home, and refuses the save if the erase fails.
+  dialog) now erases `home_query` in NVS *before* writing the home, and refuses the save if the erase fails.
 - P2 lookup stalled the UI: providers are asked on separate loop passes (one 7 s HTTPS request per pass, like other fetches).
 - P2 retry deadline: measured from after the failed request.
 - P2 phone status race: "pending" is published before the command is queued and restored if the queue is busy.
 - Setup text is now composed only on the app task (start_wifi just publishes AP name/password and setup_active).
+
+## Greptile round 2 (head 6c4ff9e, 5/5) -> fixed in the next commit
+- P2 busy-queue restore could overwrite a result the app task published meanwhile: the phone status now carries a
+  version counter; the restore happens only if nothing was written since (host test covers both cases).

@@ -21,6 +21,7 @@ static const char *response;
 static int status;
 static unsigned calls;
 static bool queue_available = true;
+static bool finish_while_busy; /* simulate the app task publishing a result during a rejected post */
 static flight_ui_action action;
 static unsigned value;
 static char station[5];
@@ -124,6 +125,7 @@ static bool enqueue(flight_ui_action next, unsigned number, const char *text)
     action = next;
     value = number;
     if (next == FLIGHT_PHONE_HOME) {
+        if (finish_while_busy) flight_phone_set_home_status("Home set to Tucson.", false, false);
         snprintf(home_text, sizeof home_text, "%s", text ? text : "");
         station[0] = 0;
     } else {
@@ -211,6 +213,12 @@ static void test_home_location(void)
     queue_available = false;
     assert(post("h=85701", 7) == ESP_OK && status == 400 && calls == before + 6);
     assert(strstr(page(), "role=status>Home set to 1.00000") && !strstr(page(), "http-equiv=refresh"));
+    /* ...but a result published meanwhile by the app task is kept. */
+    flight_phone_set_home_status("Looking up Tucson", false, true);
+    finish_while_busy = true;
+    assert(post("h=85701", 7) == ESP_OK && status == 400 && calls == before + 7);
+    finish_while_busy = false;
+    assert(strstr(page(), "role=status>Home set to Tucson.") && !strstr(page(), "http-equiv=refresh"));
     queue_available = true;
 
     /* Results from the app task, escaped, with refresh only while a lookup is pending. */
