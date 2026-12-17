@@ -1373,6 +1373,16 @@ static void trail_draw(lv_event_t *e)
         line.p2 = (lv_point_precise_t){cx + cut_east * k, cy - cut_north * k};
         line.opa = 255;
         lv_draw_line(layer, &line);
+        /* Join the trimmed end to the drawn symbol: the trail may lag it when
+         * production skips short moves, or sit beside it across a turn. */
+        for (size_t k = 0; k < FLIGHT_UI_TRACKS; ++k) {
+            const track_marker *m = &ui->track[k];
+            if (!m->present || strcmp(m->id, ui->follow_id)) continue;
+            line.p1 = line.p2;
+            line.p2 = (lv_point_precise_t){cx + m->east * k, cy - m->north * k};
+            lv_draw_line(layer, &line);
+            break;
+        }
     }
 }
 
