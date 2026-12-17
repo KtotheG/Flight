@@ -39,6 +39,7 @@ static bool bsp_display_lock(unsigned timeout) { assert(timeout == 100); return 
 static void bsp_display_unlock(void) { ++unlocks; }
 #define rain_layer_update(...) ((void)0)
 #define wx_layer_update(...) ((void)0)
+#define sectional_layer_update(...) ((void)0)
 #define flight_ui_restore(...) ((void)0)
 #define flight_ui_set_ring_color(...) ((void)0)
 /* D16 custom accent branch in the production render block. */
