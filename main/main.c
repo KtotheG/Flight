@@ -1145,7 +1145,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
             if (followed) {
                 /* Hold the last real position across failed refreshes, previous-area
                  * responses and expired reports. Do not fabricate a fresh marker. */
-                follow_live = !feed_stale && flight_aircraft_alert_eligible(&shown, a, now) &&
+                follow_live = !stale && flight_aircraft_alert_eligible(&shown, a, now) &&
                               flight_follow_observe(&follow_state, a->hex, a->latitude, a->longitude);
                 if (follow_live) {
                     flight_trail_add(&follow_trail, a->hex, (float)a->latitude, (float)a->longitude,
