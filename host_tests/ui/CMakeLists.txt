@@ -30,3 +30,9 @@ target_include_directories(test_freshness_flush PRIVATE "${CMAKE_CURRENT_LIST_DI
 target_link_libraries(test_freshness_flush PRIVATE lvgl "${SDL2_LIBRARY}" m)
 target_compile_options(test_freshness_flush PRIVATE -Wall -Wextra -Werror)
 add_test(NAME freshness_flush COMMAND test_freshness_flush)
+
+add_executable(test_follow_policy test_follow_policy.c "${DATA}/flight_map.c")
+target_include_directories(test_follow_policy PRIVATE "${DATA}/include")
+target_link_libraries(test_follow_policy PRIVATE m)
+target_compile_options(test_follow_policy PRIVATE -Wall -Wextra -Werror)
+add_test(NAME follow_policy COMMAND test_follow_policy)
