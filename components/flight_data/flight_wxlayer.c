@@ -228,8 +228,8 @@ bool flight_wx_parse_metar(const flight_map *map, const char *body, size_t lengt
         const cJSON *obs = field(item, "obsTime");
         if (cJSON_IsNumber(obs) && obs->valuedouble > 0 && obs->valuedouble < 1e11)
             a.observed = (int64_t)obs->valuedouble;
-        /* Drop reports older than two hours: an old observation is not current weather. */
-        if (a.observed > 0 && now > a.observed && now - a.observed > 7200) continue;
+        /* Drop reports older than 90 minutes: an old observation is not current weather. */
+        if (a.observed > 0 && now > a.observed && now - a.observed > 5400) continue;
         /* Keep the newest report per station; replace an older duplicate. */
         size_t slot = tmp.count;
         for (size_t i = 0; i < tmp.count; ++i)
