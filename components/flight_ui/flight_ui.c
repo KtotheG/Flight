@@ -180,6 +180,7 @@ struct flight_ui {
     /* Smooth follow (2026-12-17): per-aircraft glide between feed updates, keyed by ID. */
     track_motion motion[FLIGHT_UI_TRACKS];
     bool following;
+    bool follow_waiting; /* no live report; hold the last real position */
     bool follow_locked;   /* camera has acquired the followed aircraft and tracks it exactly */
     char follow_id[7];
     unsigned motion_range;
@@ -1155,6 +1156,12 @@ static void close_detail(lv_event_t *event)
     emit(ui, FLIGHT_UI_TRACK, 0, "");
 }
 
+static void stop_follow(lv_event_t *event)
+{
+    flight_ui *ui = lv_event_get_user_data(event);
+    emit(ui, FLIGHT_UI_FOLLOW_STOP, 0, "");
+}
+
 static void map_clicked(lv_event_t *event)
 {
     flight_ui *ui = lv_event_get_user_data(event);
@@ -1518,8 +1525,8 @@ static void create_chrome(flight_ui *ui)
     lv_obj_set_style_text_color(find_keys, lv_color_hex(UI_TEXT), LV_PART_ITEMS);
     lv_obj_add_event_cb(find_keys, find_submit, LV_EVENT_READY, ui);
     lv_obj_add_event_cb(find_keys, find_submit, LV_EVENT_CANCEL, ui);
-    small_text(label(ui->find, 24, 424, 960, "Following keeps the flight selected and draws the path it has flown "
-                     "(last 128 positions). Close its panel or tap the map to stop."));
+    small_text(label(ui->find, 24, 424, 960, "Following draws the last 128 reported positions. The panel may close while following. "
+                     "Tap the Follow chip to stop."));
     visible(ui->find, false);
     ui->follow_chip = label(ui->root, 12, 36, LV_SIZE_CONTENT, "");
     lv_obj_set_style_bg_color(ui->follow_chip, lv_color_hex(0x0e7490), 0);
@@ -1527,6 +1534,8 @@ static void create_chrome(flight_ui *ui)
     lv_obj_set_style_text_color(ui->follow_chip, lv_color_white(), 0);
     lv_obj_set_style_pad_all(ui->follow_chip, 4, 0);
     lv_obj_set_style_radius(ui->follow_chip, 4, 0);
+    lv_obj_add_flag(ui->follow_chip, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(ui->follow_chip, stop_follow, LV_EVENT_CLICKED, ui);
     visible(ui->follow_chip, false);
     ui->alerts = FLIGHT_ALERTS_DEFAULT;
     apply_alert_toggles(ui);
@@ -2223,7 +2232,8 @@ static void view_anim_cb(lv_timer_t *timer)
         if (e != marker->east || n != marker->north) gliding = true;
     }
     if (ui->following) {
-        motion_drawn(ui, ui->follow_id, &ui->target_east, &ui->target_north);
+        if (!ui->follow_waiting)
+            motion_drawn(ui, ui->follow_id, &ui->target_east, &ui->target_north);
         if (!ui->follow_locked) {
             /* Time-based acquisition from the centre at follow start to the gliding
              * aircraft: it reaches a moving target exactly, unlike an ease. */
@@ -2379,33 +2389,60 @@ static void motion_drawn(flight_ui *ui, const char *id, float *east, float *nort
     *north = m->north;
 }
 
+/* Home-relative Mercator coordinates are bounded to valid terrestrial values;
+   the 300 px/radius translation fits LVGL's signed coordinate range. The
+   former 16-radius limit silently lost long follows at narrow zoom levels. */
+static bool valid_follow_position(float east, float north)
+{
+    return isfinite(east) && isfinite(north) &&
+           fabsf(east) <= 50000 && fabsf(north) <= 50000;
+}
+
 static bool view_set_target(flight_ui *ui, const flight_ui_view *view)
 {
-    if (view->follow && *view->follow && view->selected_id && *view->selected_id &&
-        view->detail && *view->detail && view->tracks) {
-        for (size_t i = 0; i < LV_MIN(view->track_count, (size_t)FLIGHT_UI_TRACKS); ++i) {
-            const flight_ui_track *t = &view->tracks[i];
-            if (t->id && !strcmp(t->id, view->selected_id) &&
-                isfinite(t->east) && isfinite(t->north) &&
-                fabsf(t->east) <= 16 && fabsf(t->north) <= 16) {
-                ui->target_east = t->east;
-                ui->target_north = t->north;
-                motion_drawn(ui, t->id, &ui->target_east, &ui->target_north);
-                if (!ui->following || strcmp(ui->follow_id, t->id)) {
-                    ui->follow_locked = false; /* new follow or new target: acquire over FOLLOW_ACQUIRE_MS */
-                    ui->acquire_ms = lv_tick_get();
-                    ui->acquire_east = ui->view_east;
-                    ui->acquire_north = ui->view_north;
-                    memcpy(ui->follow_id, t->id, sizeof ui->follow_id);
-                    ui->follow_id[6] = 0;
+    if (view->follow && *view->follow && view->follow_id && strlen(view->follow_id) == 6) {
+        const bool changed = !ui->following || strcmp(ui->follow_id, view->follow_id);
+        if (changed) {
+            ui->follow_locked = false;
+            ui->acquire_ms = lv_tick_get();
+            ui->acquire_east = ui->view_east;
+            ui->acquire_north = ui->view_north;
+            memcpy(ui->follow_id, view->follow_id, sizeof ui->follow_id);
+        }
+        ui->following = true;
+        if (!view->follow_waiting && view->tracks) {
+            for (size_t i = 0; i < LV_MIN(view->track_count, (size_t)FLIGHT_UI_TRACKS); ++i) {
+                const flight_ui_track *t = &view->tracks[i];
+                if (t->id && !strcmp(t->id, ui->follow_id) &&
+                    valid_follow_position(t->east, t->north)) {
+                    ui->target_east = t->east;
+                    ui->target_north = t->north;
+                    motion_drawn(ui, t->id, &ui->target_east, &ui->target_north);
+                    ui->follow_waiting = false;
+                    return true;
                 }
-                ui->following = true;
-                return true;
             }
         }
+        /* Missing report isn't Stop. Anchor the last reported position
+           (reprojected by the controller after a range change), or the
+           current camera if this is an initial acquisition without a fix. */
+        if (view->follow_last_valid &&
+            valid_follow_position(view->follow_last_east, view->follow_last_north)) {
+            ui->target_east = view->follow_last_east;
+            ui->target_north = view->follow_last_north;
+        } else if (changed || !ui->follow_waiting) {
+            ui->target_east = ui->view_east;
+            ui->target_north = ui->view_north;
+        }
+        ui->follow_waiting = true;
+        ui->follow_locked = true;
+        ui->view_east = ui->target_east;
+        ui->view_north = ui->target_north;
+        return true;
     }
-    /* Selection ended, vanished or was invalid: return to home. */
+    /* Only an explicit end of intent returns the camera to Home. */
     ui->following = false;
+    ui->follow_waiting = false;
     ui->follow_locked = false;
     ui->follow_id[0] = 0;
     ui->target_east = ui->target_north = 0;
@@ -2463,8 +2500,14 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         lv_obj_set_style_border_color(ui->banner, lv_color_hex(view->alert_emergency ? 0xffffff : UI_CYAN), 0);
     }
     visible(ui->banner, banner);
-    if (follow && strcmp(lv_label_get_text(ui->follow_chip), view->follow))
-        lv_label_set_text(ui->follow_chip, view->follow);
+    if (follow) {
+        char chip[72];
+        snprintf(chip, sizeof chip, "%.48s  |  STOP", view->follow);
+        if (strcmp(lv_label_get_text(ui->follow_chip), chip))
+            lv_label_set_text(ui->follow_chip, chip);
+        lv_obj_set_style_bg_color(ui->follow_chip,
+                                  lv_color_hex(ui->follow_waiting ? 0x92400e : 0x0e7490), 0);
+    }
     visible(ui->follow_chip, follow);
     const bool setup = view->setup && view->setup[0];
     if (setup && strcmp(lv_label_get_text(ui->setup_card), view->setup)) lv_label_set_text(ui->setup_card, view->setup);
@@ -2576,7 +2619,8 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         }
         bool selected_track = view->selected_id && view->detail && *view->detail &&
                               !strcmp(view->selected_id, track->id);
-        if (selected_track && (in || follow)) selected = track;
+        if (selected_track && (in || (follow && !strcmp(ui->follow_id, track->id))))
+            selected = track;
         if (selected_track != lv_obj_has_state(marker->button, LV_STATE_CHECKED)) {
             if (selected_track) lv_obj_add_state(marker->button, LV_STATE_CHECKED);
             else lv_obj_remove_state(marker->button, LV_STATE_CHECKED);

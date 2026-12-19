@@ -11,6 +11,7 @@
 #endif
 #include "flight_data.h"
 #include "flight_feed.h"
+#include "flight_follow.h"
 #include "flight_geocode.h"
 #include "flight_map.h"
 #include "flight_cache.h"
@@ -89,7 +90,8 @@ static unsigned alerts = FLIGHT_ALERTS_DEFAULT;
 static unsigned alt_filter = FLIGHT_ALT_ALL;
 /* Find / follow (feature 3): query resolved on the next draw against the shown snapshot. */
 static char find_query[9];
-static char follow_hex[7];
+static flight_follow follow_state;
+static flight_follow_query follow_query;
 static flight_trail follow_trail;
 /* First-boot SoftAP setup (feature 5). */
 enum { COMMAND_SETUP_SAVE = 0x1000, COMMAND_HOME_QUERY = 0x1001 }; /* main-internal, never reach flight_ui */
@@ -144,6 +146,7 @@ static void last_flush_event(lv_event_t *event)
 #endif
 static uint32_t traffic_published_generation;
 static unsigned traffic_published_range;
+static uint32_t traffic_published_identity;
 static flight_feed_fix traffic_fix;
 static flight_feed_quota traffic_quota;
 static bool traffic_quota_ready;
@@ -418,6 +421,9 @@ static core_fix_result_t apply_home(double lat, double lon)
     if (result == CORE_FIX_SETUP_DONE || result == CORE_FIX_RELOCATED) {
         next_map[0] = next_map[1] = next_nearest = 0;
         nearest[0] = 0;
+        /* Explicit relocation starts a new Home view, never an old follow. */
+        flight_follow_stop(&follow_state);
+        find_query[0] = 0;
         traffic_expedite_pending = true;
     }
     return result;
@@ -649,8 +655,12 @@ static void handle_command(const command *cmd)
     case FLIGHT_UI_TRACK:
         if (!cmd->text[0]) selected[0] = 0;
         else if (strlen(cmd->text) == 6) memcpy(selected, cmd->text, sizeof selected);
-        /* Closing the panel or picking another plane stops following. */
-        if (strcmp(selected, follow_hex)) follow_hex[0] = 0;
+        /* Detail panel lifetime is independent of explicit follow intent. */
+        break;
+    case FLIGHT_UI_FOLLOW_STOP:
+        flight_follow_stop(&follow_state);
+        find_query[0] = 0;
+        traffic_expedite_pending = true;
         break;
     case FLIGHT_UI_RELOCATE: {
         /* Explicit coordinates supersede any address still waiting for a lookup. */
@@ -792,6 +802,7 @@ static void traffic_task(void *arg)
                     traffic_published.refresh_failed = false;
                     traffic_published_generation = req.generation;
                     traffic_published_range = req.range_nm;
+                    traffic_published_identity = req.identity;
 #if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
                     /* Exact provider replays keep the previous receipt anchor. */
                     if (parsed.received_mono_ms == marks.received_us / 1000) {
@@ -800,7 +811,7 @@ static void traffic_task(void *arg)
                     }
 #endif
                 }
-            } else if (result != FLIGHT_FEED_OK) {
+            } else if (result != FLIGHT_FEED_OK && current_request) {
                 traffic_published.refresh_failed = true;
                 ESP_LOGW("flight", "aircraft provider %s failed http=%d class=%d",
                          flight_provider_name(plan.provider), feed.last_status, (int)result);
@@ -1029,6 +1040,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     static flight_traffic shown;
     static uint32_t shown_generation;
     static unsigned shown_range;
+    static uint32_t shown_identity, current_query_identity;
     static bool shown_valid;
 #if CONFIG_FLIGHT_FRESHNESS_TELEMETRY
     static flight_freshness_marks shown_timing;
@@ -1041,7 +1053,9 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     bool alert_emergency = false;
     static float trail_xy[FLIGHT_TRAIL_POINTS][2];
     size_t trail_points = 0;
-    char follow_text[32] = "";
+    char follow_text[40] = "";
+    bool follow_live = false;
+    float follow_east = 0, follow_north = 0;
     char status[100];
     bool online = flight_wifi_online();
     if (map)
@@ -1061,6 +1075,8 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
 #endif
         shown_generation = traffic_published_generation;
         shown_range = traffic_published_range;
+        shown_identity = traffic_published_identity;
+        current_query_identity = traffic_fix.identity;
         shown_valid = true;
         xSemaphoreGive(traffic_lock);
     }
@@ -1071,20 +1087,23 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
         double oldest = 0;
         const char *credit = flight_provider_credit_url(shown.provider);
         const char *provider = shown.provider[0] ? shown.provider : "aircraft feed";
-        bool stale = traffic_state == FLIGHT_STALE || !online || shown_range != range_tenths_nm;
+        bool previous_area = shown_identity != current_query_identity;
+        bool feed_stale = traffic_state == FLIGHT_STALE || !online || shown_range != range_tenths_nm;
+        bool stale = feed_stale || previous_area;
         for (size_t i = 0; i < shown.count; ++i) {
             double age = flight_aircraft_position_age_s(&shown, &shown.aircraft[i], now);
             if (age > oldest) oldest = age;
         }
         if (shown.count == 0)
-            snprintf(aircraft_status, sizeof aircraft_status, "%s | no fresh positions%s\n%s",
-                     provider, stale ? " | stale" : "", credit);
+            snprintf(aircraft_status, sizeof aircraft_status, "%s | no fresh positions%s%s\n%s",
+                     provider, stale ? " | stale" : "", previous_area ? " (previous area)" : "", credit);
         else
             snprintf(aircraft_status, sizeof aircraft_status,
-                     "%s | oldest position %" PRId64 "s%s%s\n%zu positions%s\n%s",
+                     "%s | oldest position %" PRId64 "s%s%s\n%zu positions%s%s\n%s",
                      provider, (int64_t)ceil(oldest), stale ? " | stale" : "",
                      shown.truncated ? " | capped" : "", shown.count,
-                     shown_range != range_tenths_nm ? " (previous range)" : "", credit);
+                     shown_range != range_tenths_nm ? " (previous range)" : "",
+                     previous_area ? " (previous area)" : "", credit);
         size_t alert_count = 0;
         for (size_t i = 0; i < shown.count && alert_count < FLIGHT_UI_TRACKS; ++i) {
             const flight_aircraft *a = &shown.aircraft[i];
@@ -1109,9 +1128,9 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
                 if (score > best) {
                     best = score;
                     /* A fresh follow starts a fresh trail, not a line back to an old session. */
-                    if (strcmp(follow_hex, a->hex)) flight_trail_reset(&follow_trail, a->hex);
+                    if (flight_follow_start(&follow_state, a->hex))
+                        flight_trail_reset(&follow_trail, a->hex);
                     memcpy(selected, a->hex, sizeof selected);
-                    memcpy(follow_hex, a->hex, sizeof follow_hex);
                 }
             }
             if (!best) snprintf(notice, sizeof notice, "Flight %s not in range", find_query);
@@ -1122,14 +1141,23 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
             float east, north;
             const bool emergency = flight_aircraft_alert_eligible(&shown, a, now) &&
                                    (flight_squawk_emergency(a->squawk) || a->emergency > FLIGHT_EMERGENCY_NONE);
-            if (follow_hex[0] && !strcmp(a->hex, follow_hex)) {
-                flight_trail_add(&follow_trail, a->hex, (float)a->latitude, (float)a->longitude,
-                                 esp_timer_get_time() / 1000);
-                snprintf(follow_text, sizeof follow_text, "FOLLOWING  %s", a->callsign[0] ? a->callsign : a->hex);
+            const bool followed = follow_state.id[0] && !strcmp(a->hex, follow_state.id);
+            if (followed) {
+                /* Hold the last real position across failed refreshes, previous-area
+                 * responses and expired reports. Do not fabricate a fresh marker. */
+                follow_live = !feed_stale && flight_aircraft_alert_eligible(&shown, a, now) &&
+                              flight_follow_observe(&follow_state, a->hex, a->latitude, a->longitude);
+                if (follow_live) {
+                    flight_trail_add(&follow_trail, a->hex, (float)a->latitude, (float)a->longitude,
+                                     esp_timer_get_time() / 1000);
+                    snprintf(follow_text, sizeof follow_text, "FOLLOWING  %s", a->callsign[0] ? a->callsign : a->hex);
+                } else {
+                    continue;
+                }
             }
             /* The followed plane stays visible whatever the altitude filter. */
             if (!flight_alt_filter_pass(alt_filter, a->altitude_known, a->altitude_ft, a->on_ground,
-                                        emergency || !strcmp(a->hex, follow_hex)))
+                                        emergency || followed))
                 continue;
             if (!flight_map_project(map, a->latitude, a->longitude, &east, &north)) continue;
             tracks[count++] = (flight_ui_track){
@@ -1145,8 +1173,9 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
             /* The UI owns visibility in the current animated viewport, not home.
              * Supply detail for the selected candidate even when follow was just cleared. */
             if (!strcmp(selected, a->hex))
-                flight_aircraft_detail(detail, sizeof detail, &shown, a, now, stale,
-                                       shown_range != range_tenths_nm);
+                flight_aircraft_detail_from_home(detail, sizeof detail, &shown, a, now, stale,
+                                                 shown_range != range_tenths_nm,
+                                                 map->latitude_e6 / 1e6, map->longitude_e6 / 1e6);
         }
     } else {
         snprintf(aircraft_status, sizeof aircraft_status, "Aircraft data unavailable");
@@ -1184,10 +1213,11 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     const char *photo_source = photo && map && image_sources[0][0] ? image_sources[0] : NULL;
     const char *lights = timed && photo_source && image_sources[1][0] ? image_sources[1] : NULL;
     if (!detail[0]) selected[0] = 0;
-    if (!selected[0] || strcmp(selected, follow_hex)) follow_hex[0] = 0;
-    if (!follow_hex[0]) {
-        follow_text[0] = 0;
-    } else if (map && !strcmp(follow_trail.hex, follow_hex)) {
+    const bool follow_last_valid = map && follow_state.have_position &&
+        flight_map_project(map, follow_state.lat, follow_state.lon, &follow_east, &follow_north);
+    if (follow_state.id[0] && !follow_live)
+        snprintf(follow_text, sizeof follow_text, "FOLLOW %s | STALE / WAITING", follow_state.id);
+    if (follow_state.id[0] && map && !strcmp(follow_trail.hex, follow_state.id)) {
         for (unsigned i = 0; i < follow_trail.count; ++i) {
             const unsigned k = flight_trail_index(&follow_trail, i);
             float east, north;
@@ -1212,7 +1242,10 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
     flight_ui_view view = {
         .wifi = wifi_text, .updated = updated, .clock = clock_shown,
         .alert = alert, .alert_emergency = alert_emergency,
-        .follow = follow_text[0] ? follow_text : NULL, .trail = trail_points ? &trail_xy[0][0] : NULL,
+        .follow = follow_text[0] ? follow_text : NULL, .follow_id = follow_state.id,
+        .follow_waiting = !follow_live, .follow_last_valid = follow_last_valid,
+        .follow_last_east = follow_east, .follow_last_north = follow_north,
+        .trail = trail_points ? &trail_xy[0][0] : NULL,
         .trail_points = trail_points,
         .setup = atomic_load(&setup_active) ? setup_text : NULL,
         .selected_id = selected, .detail = detail,
@@ -1242,6 +1275,7 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
         int64_t submitted_us = esp_timer_get_time();
         bool current = map && shown_valid && traffic_state != FLIGHT_UNAVAILABLE &&
                        shown_generation == generation && shown_range == range_tenths_nm &&
+                       shown_identity == current_query_identity &&
                        shown.received_mono_ms == shown_timing.received_us / 1000;
         flight_freshness_sample sample;
         bool log_freshness = flight_freshness_observe(
@@ -1467,14 +1501,17 @@ void app_main(void)
         bool rendered = draw(located ? &map : NULL, generation, now);
         if (traffic_lock && xSemaphoreTake(traffic_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
             bool expedite = traffic_expedite_pending || traffic_fix.expedite;
-            unsigned radius_nm = located ? flight_map_traffic_radius_nm(&map) : 0;
+            flight_map query_map = located ? flight_follow_query_map(&follow_query, &follow_state,
+                                                                     &map, generation) : (flight_map){0};
+            unsigned radius_nm = located ? flight_follow_query_radius_nm(&follow_query, &query_map) : 0;
             traffic_expedite_pending = false;
-            /* range_nm stays the raw selection for identity, stale, and previous-range.
-               The provider request uses the whole-NM viewport bound, never the tenths value. */
-            flight_feed_fix_publish(&traffic_fix, home.home.lat_e6, home.home.lon_e6, generation,
+            /* The follow query centre never writes Home. The existing feed identity
+               rejects replies from obsolete areas, and provider quotas/caps remain intact. */
+            uint32_t old_identity = traffic_fix.identity;
+            flight_feed_fix_publish(&traffic_fix, query_map.latitude_e6, query_map.longitude_e6, generation,
                                     range_tenths_nm, located && radius_nm > 0, online);
             traffic_fix.query_nm = radius_nm ? flight_feed_query_radius_nm(radius_nm) : 0;
-            if (expedite) traffic_fix.expedite = true;
+            if (expedite || old_identity != traffic_fix.identity) traffic_fix.expedite = true;
             xSemaphoreGive(traffic_lock);
         }
         /* A pending home address resolves before any map or weather work needs the home. */
