@@ -57,6 +57,7 @@ _Static_assert(FLIGHT_FEED_MIN_TRUSTED_UTC == CORE_SOLAR_MIN_SYNCED_UTC,
 #define CACHE_DIR "/mapcache"
 static wl_handle_t cache_wl = WL_INVALID_HANDLE;
 #define WX_INTERVAL 300
+#define METAR_INTERVAL 600
 #define AWC_STATION_SWITCH_INTERVAL 60
 #define IMG_RETRY_INTERVAL 300
 
@@ -847,7 +848,7 @@ static bool refresh_nearest(core_geo_t saved, int64_t monotonic, int64_t now)
         if ((!station[0] || strcmp(station, nearest) == 0) &&
             flight_weather_refresh(&reports[FLIGHT_METAR], FLIGHT_METAR, nearest, body, length, now)
                 == FLIGHT_PARSE_OK)
-            awc_nearest_until = monotonic + WX_INTERVAL;
+            awc_nearest_until = monotonic + METAR_INTERVAL;
     } else if (status == 200 || status == 204) {
         nearest[0] = 0;
     }
@@ -859,8 +860,8 @@ static void refresh_awc(flight_report_type index, const char *active_station,
                         int64_t monotonic, int64_t now)
 {
     if (monotonic < awc_backoff) return;
-    /* Keep five-minute polling for the same airport. A different airport
-       can advance that deadline after the per-endpoint minimum interval. */
+    /* Poll the same airport's METAR every ten minutes and TAF every five.
+       A different airport can advance that deadline after the per-endpoint minimum interval. */
     if (monotonic < next_weather[index] &&
         (monotonic < awc_station_not_before[index] ||
          strcmp(active_station, awc_last_station[index]) == 0)) return;
@@ -869,7 +870,7 @@ static void refresh_awc(flight_report_type index, const char *active_station,
     if (index == FLIGHT_METAR && monotonic < awc_nearest_until &&
         flight_weather_status(&reports[index], active_station, index, now) == FLIGHT_CURRENT)
         return;
-    next_weather[index] = monotonic + WX_INTERVAL;
+    next_weather[index] = monotonic + (index == FLIGHT_METAR ? METAR_INTERVAL : WX_INTERVAL);
     awc_station_not_before[index] = monotonic + AWC_STATION_SWITCH_INTERVAL;
     memcpy(awc_last_station[index], active_station, sizeof awc_last_station[index]);
     char url[96];
