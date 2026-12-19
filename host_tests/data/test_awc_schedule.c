@@ -6,7 +6,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define WX_INTERVAL 300
 typedef struct { double lat, lon; } core_geo_t;
 typedef struct { int status, retry_after_s; bool timed_out; } flight_http_result;
 static int64_t next_nearest, next_weather[FLIGHT_REPORT_TYPES];
@@ -48,9 +47,9 @@ int main(void)
     printf("Startup AWC requests: %u\n", requests);
     fflush(stdout);
     assert(requests == 1 && !strcmp(reports[0].icao, "KJFK"));
-    refresh_weather(309, 20299);
+    refresh_weather(609, 20599); /* 599 seconds: area METAR still reusable. */
     assert(requests == 1);
-    refresh_weather(310, 20300);
+    refresh_weather(610, 20600); /* 600 seconds: fetch selected METAR. */
     assert(requests == 2);
     refresh_nearest(home, 910, 20900);
     strcpy(station, "KLGA");
@@ -101,18 +100,23 @@ int main(void)
     /* A late response must not roll the selected station back. */
     assert(reports[FLIGHT_METAR].reported_at == 19999);
     response = "[{\"icaoId\":\"KJFK\",\"obsTime\":19990,\"rawOb\":\"old\"}]";
-    refresh_awc(FLIGHT_METAR, "KJFK", 6100, 25401);
+    refresh_awc(FLIGHT_METAR, "KJFK", 6316, 25401); /* 599 seconds: no request. */
+    assert(requests == 11);
+    refresh_awc(FLIGHT_METAR, "KJFK", 6317, 25401); /* 600 seconds: request. */
+    assert(requests == 12);
     assert(reports[FLIGHT_METAR].reported_at == 19999);
     assert(reports[FLIGHT_METAR].refresh_failed);
     response = "[{\"icaoId\":\"KJFK\",\"obsTime\":19999,\"rawOb\":\"corrected\"}]";
-    refresh_awc(FLIGHT_METAR, "KJFK", 6500, 25402);
+    refresh_awc(FLIGHT_METAR, "KJFK", 6917, 25402);
     assert(!strcmp(reports[FLIGHT_METAR].text, "corrected"));
     assert(!reports[FLIGHT_METAR].refresh_failed);
     response = "[{\"icaoId\":\"KLGA\",\"obsTime\":19900,\"rawOb\":\"other\"}]";
-    refresh_awc(FLIGHT_METAR, "KLGA", 6900, 25403);
+    refresh_awc(FLIGHT_METAR, "KLGA", 6977, 25403);
     assert(!strcmp(reports[FLIGHT_METAR].text, "other"));
     status = 204;
-    refresh_awc(FLIGHT_METAR, "KLGA", 7300, 25404);
+    refresh_awc(FLIGHT_METAR, "KLGA", 7576, 25404);
+    assert(!strcmp(reports[FLIGHT_METAR].text, "other"));
+    refresh_awc(FLIGHT_METAR, "KLGA", 7577, 25404);
     assert(!reports[FLIGHT_METAR].text[0]);
     status = 200;
     response = "[{\"icaoId\":\"KJFK\",\"issueTime\":\"2026-12-06T23:33:00Z\","
@@ -120,16 +124,20 @@ int main(void)
     refresh_awc(FLIGHT_TAF, "KJFK", 7700, 1796601600);
     response = "[{\"icaoId\":\"KJFK\",\"issueTime\":\"2026-12-06T22:33:00Z\","
                "\"rawTAF\":\"earlier\",\"validTimeTo\":1796709600}]";
-    refresh_awc(FLIGHT_TAF, "KJFK", 8100, 1796602000);
+    unsigned taf_before = requests;
+    refresh_awc(FLIGHT_TAF, "KJFK", 7999, 1796602000);
+    assert(requests == taf_before); /* TAF remains five minutes. */
+    refresh_awc(FLIGHT_TAF, "KJFK", 8000, 1796602000);
+    assert(requests == taf_before + 1);
     assert(!strcmp(reports[FLIGHT_TAF].text, "latest"));
     assert(reports[FLIGHT_TAF].refresh_failed);
     assert(reports[FLIGHT_TAF].fetched_at == 1796601600);
     /* Recover when the cached issue time lies ahead of a corrected clock. */
-    refresh_awc(FLIGHT_TAF, "KJFK", 8500, 1796598000);
+    refresh_awc(FLIGHT_TAF, "KJFK", 8300, 1796598000);
     assert(!strcmp(reports[FLIGHT_TAF].text, "earlier"));
     assert(!reports[FLIGHT_TAF].refresh_failed);
 
-    /* A new airport must not inherit the previous airport's 5-minute
+    /* A new airport must not inherit the previous airport's 10-minute
        refresh interval. Switching repeatedly still honors minimum pacing. */
     weather_type = FLIGHT_METAR;
     strcpy(station, "KJFK");
