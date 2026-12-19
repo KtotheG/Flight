@@ -1,0 +1,106 @@
+{
+ "outer_mm": [
+  169.08,
+  104.98,
+  21.8
+ ],
+ "bezel_visible_mm": 4.4,
+ "lip_overlap_on_glass_mm": 1.6,
+ "lip_thickness_mm": 1.5,
+ "wall_mm": 2.0,
+ "clearance_mm": 0.4,
+ "window_mm": [
+  161.08,
+  95.98
+ ],
+ "z": {
+  "front": -10.3,
+  "glass": -8.8,
+  "split": 9.5,
+  "rear": 11.5,
+  "recess_floor": 8.9,
+  "hinge": 8.7,
+  "trough": 5.6
+ },
+ "bounds": {
+  "X0": -2.54,
+  "X1": 166.54,
+  "Y0": -4.99,
+  "Y1": 99.99000000000001
+ },
+ "hinge": {
+  "y": 70.0,
+  "z": 8.7,
+  "knuckle_r": 2.8,
+  "channel_r": 3.2,
+  "pin_d": 2.0,
+  "pin_len_mm": 85,
+  "open_angle_deg": 31.72,
+  "tilt_deg": 18.0,
+  "tab_len": 4.28,
+  "foot": [
+   7.68,
+   50.51
+  ]
+ },
+ "kickstand": {
+  "x": [
+   44.9,
+   119.1
+  ],
+  "width": 74.2,
+  "length": 74.99,
+  "thickness": 2.4
+ },
+ "segments": [
+  [
+   "p",
+   44.5,
+   57.0
+  ],
+  [
+   "l",
+   57.4,
+   75.4
+  ],
+  [
+   "p",
+   75.8,
+   88.2
+  ],
+  [
+   "l",
+   88.6,
+   106.6
+  ],
+  [
+   "p",
+   107.0,
+   119.5
+  ]
+ ],
+ "power_hood": {
+  "outer_x": [
+   166.54,
+   188.34
+  ],
+  "y": [
+   19.5,
+   38.5
+  ],
+  "z_front": -5.0,
+  "exit_hole": {
+   "x": 172.0,
+   "y": 23.4,
+   "d": 4.2,
+   "lip_d": 8.0,
+   "lip_h": 1.4
+  },
+  "assumed_plug_mm": [
+   19.0,
+   12.5,
+   7.0
+  ],
+  "assumed_cable_d": 3.6
+ }
+}
