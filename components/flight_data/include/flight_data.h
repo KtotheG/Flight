@@ -165,6 +165,10 @@ double flight_aircraft_position_age_s(const flight_traffic *traffic, const fligh
                                      int64_t device_now_s);
 bool flight_aircraft_detail(char *out, size_t capacity, const flight_traffic *traffic,
                             const flight_aircraft *a, int64_t now, bool stale, bool previous_range);
+/* Display-only distance; unavailable Home (nonfinite or out of bounds) shows Unknown. */
+bool flight_aircraft_detail_from_home(char *out, size_t capacity, const flight_traffic *traffic,
+                                      const flight_aircraft *a, int64_t now, bool stale,
+                                      bool previous_range, double home_lat, double home_lon);
 /* True only when the record is positioned and its position age is fresh. */
 bool flight_aircraft_alert_eligible(const flight_traffic *traffic, const flight_aircraft *aircraft,
                                    int64_t device_now_s);

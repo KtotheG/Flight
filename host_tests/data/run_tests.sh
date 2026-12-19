@@ -30,7 +30,7 @@ trap 'rm -f "$out" "$out2" "$out3" "$out4"' EXIT
 
 # Compile the actual firmware refresh path with mock storage and transport.
 refresh_dir=$(mktemp -d)
-trap 'rm -f "$out" "$out2" "$out3" "$out4" "$refresh_dir/refresh_map.inc" "$refresh_dir/display_wake.inc" "$refresh_dir/awc.inc" "$refresh_dir/dispatch.inc" "$refresh_dir/render.inc" "$refresh_dir/pending.inc" "$refresh_dir/restore_stations.inc"; rmdir "$refresh_dir"' EXIT
+trap 'rm -f "$out" "$out2" "$out3" "$out4" "$refresh_dir/refresh_map.inc" "$refresh_dir/display_wake.inc" "$refresh_dir/awc.inc" "$refresh_dir/selected_detail.inc" "$refresh_dir/dispatch.inc" "$refresh_dir/render.inc" "$refresh_dir/pending.inc" "$refresh_dir/restore_stations.inc"; rmdir "$refresh_dir"' EXIT
 sed -n '/^static bool redraw_pending(/,/^}/p; /^static bool refresh_map(/,/^}/p' main/main.c > "$refresh_dir/refresh_map.inc"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
     -fno-sanitize-recover=all -Icomponents/flight_data/include -I"$refresh_dir" \
@@ -48,6 +48,12 @@ sed -n '/^#define AWC_STATION_SWITCH_INTERVAL /p; /^static int64_t awc_/p; /^sta
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
     -fno-sanitize-recover=all -Icomponents/flight_data/include -I"$refresh_dir" -I"$CJSON_DIR" \
     components/flight_data/flight_data.c "$CJSON_DIR/cJSON.c" host_tests/data/test_awc_schedule.c -lm -o "$out4"
+"$out4"
+
+sed -n '/^            if (!strcmp(selected, a->hex))$/,/;$/p' main/main.c > "$refresh_dir/selected_detail.inc"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -DCHECK_MISSING_HOME -Icomponents/flight_data/include -I"$refresh_dir" -I"$CJSON_DIR" \
+    components/flight_data/flight_data.c "$CJSON_DIR/cJSON.c" host_tests/data/test_home_distance.c -lm -o "$out4"
 "$out4"
 
 # Exercise the production dispatch order with all combinations of due work.

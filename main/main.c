@@ -1173,8 +1173,9 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
             /* The UI owns visibility in the current animated viewport, not home.
              * Supply detail for the selected candidate even when follow was just cleared. */
             if (!strcmp(selected, a->hex))
-                flight_aircraft_detail(detail, sizeof detail, &shown, a, now, stale,
-                                       shown_range != range_tenths_nm);
+                flight_aircraft_detail_from_home(detail, sizeof detail, &shown, a, now, stale,
+                                                 shown_range != range_tenths_nm,
+                                                 map->latitude_e6 / 1e6, map->longitude_e6 / 1e6);
         }
     } else {
         snprintf(aircraft_status, sizeof aircraft_status, "Aircraft data unavailable");

@@ -553,6 +553,19 @@ bool flight_aircraft_detail(char *out, size_t capacity, const flight_traffic *tr
     return false;
 }
 
+bool flight_aircraft_detail_from_home(char *out, size_t capacity, const flight_traffic *traffic,
+                                      const flight_aircraft *a, int64_t now, bool stale,
+                                      bool previous_range, double home_lat, double home_lon)
+{
+    if (!a) return flight_aircraft_detail(out, capacity, traffic, a, now, stale, previous_range);
+
+    /* The snapshot keeps its query-relative distance for ranking/filtering. */
+    flight_aircraft detail = *a;
+    detail.distance_nm = usable_home(home_lat, home_lon) && usable_home(a->latitude, a->longitude)
+        ? distance_nm(home_lat, home_lon, a->latitude, a->longitude) : -1;
+    return flight_aircraft_detail(out, capacity, traffic, &detail, now, stale, previous_range);
+}
+
 bool flight_aircraft_alert_eligible(const flight_traffic *traffic, const flight_aircraft *aircraft,
                                    int64_t device_now_s)
 {
