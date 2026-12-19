@@ -1502,7 +1502,7 @@ void app_main(void)
             bool expedite = traffic_expedite_pending || traffic_fix.expedite;
             flight_map query_map = located ? flight_follow_query_map(&follow_query, &follow_state,
                                                                      &map, generation) : (flight_map){0};
-            unsigned radius_nm = located ? flight_map_traffic_radius_nm(&query_map) : 0;
+            unsigned radius_nm = located ? flight_follow_query_radius_nm(&follow_query, &query_map) : 0;
             traffic_expedite_pending = false;
             /* The follow query centre never writes Home. The existing feed identity
                rejects replies from obsolete areas, and provider quotas/caps remain intact. */
