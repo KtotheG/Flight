@@ -143,15 +143,15 @@ int main(int argc, char **argv)
         CHECK(flight_wx_grid_url(&polar, url, sizeof url));
         CHECK(flight_wx_metar_url(&polar, url, sizeof url));
     }
-    /* Reports older than two hours are dropped; newer ones are kept. */
+    /* Reports older than 90 minutes are dropped; boundary is inclusive. */
     {
         const int64_t now = 1800000000;
         char body[256];
         snprintf(body, sizeof body, "[{\"icaoId\":\"KTUS\",\"lat\":32.1161,\"lon\":-110.941,\"fltCat\":\"VFR\",\"obsTime\":%lld}]" ,
-                 (long long)(now - 3 * 3600));
+                 (long long)(now - 5401));
         CHECK(flight_wx_parse_metar(&m, body, strlen(body), now, &s) && s.count == 0);
         snprintf(body, sizeof body, "[{\"icaoId\":\"KTUS\",\"lat\":32.1161,\"lon\":-110.941,\"fltCat\":\"VFR\",\"obsTime\":%lld}]",
-                 (long long)(now - 1800));
+                 (long long)(now - 5400));
         CHECK(flight_wx_parse_metar(&m, body, strlen(body), now, &s) && s.count == 1);
     }
     if (failures) return 1;
