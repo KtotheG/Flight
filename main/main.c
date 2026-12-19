@@ -776,9 +776,8 @@ static void traffic_task(void *arg)
         flight_freshness_marks marks = {0};
         http_context = &marks;
 #endif
-        result = flight_feed_poll_committed(&feed, mono_ms, now, req.lat_e6 / 1e6, req.lon_e6 / 1e6,
-                                            req.query_nm, device_http, http_context, commit_aircraft_quota, NULL,
-                                            &plan, &parsed);
+        result = flight_feed_poll_fix_committed(&feed, mono_ms, now, &req, device_http,
+                                                http_context, commit_aircraft_quota, NULL, &plan, &parsed);
         if (result == FLIGHT_FEED_WAIT || result == FLIGHT_FEED_COMMIT_FAILED) {
             int64_t wait_ms = plan.ready_at_ms - mono_ms;
             if (wait_ms < 100) wait_ms = 100;
@@ -1512,6 +1511,7 @@ void app_main(void)
                                     range_tenths_nm, located && radius_nm > 0, online);
             traffic_fix.query_nm = radius_nm ? flight_feed_query_radius_nm(radius_nm) : 0;
             if (expedite || old_identity != traffic_fix.identity) traffic_fix.expedite = true;
+            flight_feed_fix_set_follow_id(&traffic_fix, follow_state.id);
             xSemaphoreGive(traffic_lock);
         }
         /* A pending home address resolves before any map or weather work needs the home. */

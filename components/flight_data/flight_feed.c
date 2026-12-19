@@ -291,10 +291,23 @@ void flight_feed_fix_publish(flight_feed_fix *slot, int32_t lat_e6, int32_t lon_
             slot->generation != generation || slot->range_nm != range_nm || slot->located != located;
     identity = slot->identity + (moved ? 1u : 0u);
     expedite = slot->expedite;
+    char follow_id[sizeof slot->follow_id];
+    memcpy(follow_id, slot->follow_id, sizeof follow_id);
     *slot = (flight_feed_fix){
         .identity = identity, .lat_e6 = lat_e6, .lon_e6 = lon_e6, .generation = generation,
         .range_nm = range_nm, .located = located, .online = online, .expedite = expedite
     };
+    memcpy(slot->follow_id, follow_id, sizeof follow_id);
+}
+
+void flight_feed_fix_set_follow_id(flight_feed_fix *slot, const char *id)
+{
+    if (!slot) return;
+    const char *desired = id && strlen(id) == 6 ? id : "";
+    if (!strcmp(slot->follow_id, desired)) return;
+    memset(slot->follow_id, 0, sizeof slot->follow_id);
+    if (*desired) memcpy(slot->follow_id, desired, sizeof slot->follow_id);
+    if (++slot->identity == 0) slot->identity = 1;
 }
 
 void flight_feed_fix_read(const flight_feed_fix *slot, flight_feed_fix *out)
@@ -314,7 +327,7 @@ bool flight_feed_fix_same(const flight_feed_fix *captured, const flight_feed_fix
     return captured->lat_e6 == now->lat_e6 && captured->lon_e6 == now->lon_e6 &&
            captured->generation == now->generation && captured->range_nm == now->range_nm &&
            captured->query_nm == now->query_nm &&
-           captured->located == now->located;
+           !strcmp(captured->follow_id, now->follow_id) && captured->located == now->located;
 }
 
 void flight_feed_begin(flight_feed *feed, int64_t mono_ms, int64_t device_now_s,
@@ -387,7 +400,8 @@ flight_feed_class flight_feed_observe(flight_feed *feed, const flight_feed_plan 
         query = (flight_traffic_query){
             .fetched_at = response->device_now_s,
             .home_lat = response->home_lat,
-            .home_lon = response->home_lon
+            .home_lon = response->home_lon,
+            .follow_id = response->follow_id
         };
         parsed = out ? flight_traffic_parse_near(out, response->body, response->length, &query)
                      : FLIGHT_PARSE_INVALID;
@@ -478,8 +492,9 @@ void flight_feed_release_metered(flight_feed *feed, flight_feed_plan *plan)
     plan->metered_reserved = false;
 }
 
-flight_feed_class flight_feed_poll_committed(flight_feed *feed, int64_t mono_ms, int64_t device_now_s,
-                                             double latitude, double longitude, unsigned range_nm,
+static flight_feed_class poll_committed(flight_feed *feed, int64_t mono_ms, int64_t device_now_s,
+                                         double latitude, double longitude, unsigned range_nm,
+                                         const char *follow_id,
                                              flight_http_fn http, void *http_context,
                                              flight_feed_commit_fn commit, void *commit_context,
                                              flight_feed_plan *plan, flight_traffic *out)
@@ -532,7 +547,8 @@ flight_feed_class flight_feed_poll_committed(flight_feed *feed, int64_t mono_ms,
             .length = response.length ? response.length : (response.body ? strlen(response.body) : 0),
             .device_now_s = finished_unix,
             .home_lat = latitude,
-            .home_lon = longitude
+            .home_lon = longitude,
+            .follow_id = follow_id
         };
         class = flight_feed_observe(feed, plan, &outcome, finished_ms, out);
     }
@@ -547,6 +563,27 @@ flight_feed_class flight_feed_poll_committed(flight_feed *feed, int64_t mono_ms,
         }
     }
     return class;
+}
+
+flight_feed_class flight_feed_poll_committed(flight_feed *feed, int64_t mono_ms, int64_t device_now_s,
+                                             double latitude, double longitude, unsigned range_nm,
+                                             flight_http_fn http, void *http_context,
+                                             flight_feed_commit_fn commit, void *commit_context,
+                                             flight_feed_plan *plan, flight_traffic *out)
+{
+    return poll_committed(feed, mono_ms, device_now_s, latitude, longitude, range_nm, NULL,
+                          http, http_context, commit, commit_context, plan, out);
+}
+
+flight_feed_class flight_feed_poll_fix_committed(flight_feed *feed, int64_t mono_ms, int64_t device_now_s,
+                                                 const flight_feed_fix *fix,
+                                                 flight_http_fn http, void *http_context,
+                                                 flight_feed_commit_fn commit, void *commit_context,
+                                                 flight_feed_plan *plan, flight_traffic *out)
+{
+    if (!fix) return FLIGHT_FEED_WAIT;
+    return poll_committed(feed, mono_ms, device_now_s, fix->lat_e6 / 1e6, fix->lon_e6 / 1e6,
+                          fix->query_nm, fix->follow_id, http, http_context, commit, commit_context, plan, out);
 }
 
 flight_feed_class flight_feed_poll(flight_feed *feed, int64_t mono_ms, int64_t device_now_s,

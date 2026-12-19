@@ -126,6 +126,7 @@ typedef struct {
     int64_t fetched_at;
     double home_lat;
     double home_lon;
+    const char *follow_id; /* Optional canonical six-character ICAO ID. */
 } flight_traffic_query;
 
 typedef enum {
@@ -152,7 +153,8 @@ flight_parse_result flight_surface_parse(flight_weather *out, flight_report_type
                                          int64_t fetched_at);
 flight_parse_result flight_traffic_parse(flight_traffic *out, const char *json, size_t length,
                                         int64_t fetched_at);
-/* Nearest-first under FLIGHT_AIRCRAFT_LIMIT, measured from home. Drops
+/* Nearest-first under FLIGHT_AIRCRAFT_LIMIT, measured from the query center.
+   A fresh, supplied follow_id may replace the furthest retained row. Drops
    positions with seen_pos above FLIGHT_POSITION_STALE_S. */
 flight_parse_result flight_traffic_parse_near(flight_traffic *out, const char *json, size_t length,
                                              const flight_traffic_query *query);

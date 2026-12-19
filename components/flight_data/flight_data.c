@@ -445,6 +445,7 @@ static flight_parse_result parse_traffic(flight_traffic *out, const char *json, 
     *out = (flight_traffic){.fetched_at = fetched_at};
     stamp_provider_time(out, document, fetched_at);
     uint32_t provider_order[FLIGHT_AIRCRAFT_LIMIT];
+    flight_aircraft follow = {0};
     for (size_t i = 0; i < count;) {
         const uint32_t key = rows[i].key, first_order = rows[i].order;
         flight_aircraft winner;
@@ -457,7 +458,18 @@ static flight_parse_result parse_traffic(flight_traffic *out, const char *json, 
         if (near)
             winner.distance_nm = distance_nm(near->home_lat, near->home_lon,
                                               winner.latitude, winner.longitude);
+        if (near && near->follow_id && winner.position_age_s <= FLIGHT_ALERT_FRESH_S &&
+            !strcmp(winner.hex, near->follow_id))
+            follow = winner;
         keep_aircraft(out, &winner, near ? NULL : provider_order, first_order);
+    }
+    /* The canonical Follow row may sit beyond the nearest 64. Use one
+       existing slot only when it would otherwise be locally discarded. */
+    if (follow.hex[0] && out->truncated) {
+        bool selected = false;
+        for (size_t i = 0; i < out->count; ++i)
+            if (!strcmp(out->aircraft[i].hex, follow.hex)) selected = true;
+        if (!selected) out->aircraft[out->count - 1] = follow;
     }
     if (rows != local_rows) free(rows);
     cJSON_Delete(document);
