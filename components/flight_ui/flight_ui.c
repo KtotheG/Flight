@@ -2619,7 +2619,8 @@ bool flight_ui_render(flight_ui *ui, const flight_ui_view *view)
         }
         bool selected_track = view->selected_id && view->detail && *view->detail &&
                               !strcmp(view->selected_id, track->id);
-        if (selected_track && (in || follow)) selected = track;
+        if (selected_track && (in || (follow && !strcmp(ui->follow_id, track->id))))
+            selected = track;
         if (selected_track != lv_obj_has_state(marker->button, LV_STATE_CHECKED)) {
             if (selected_track) lv_obj_add_state(marker->button, LV_STATE_CHECKED);
             else lv_obj_remove_state(marker->button, LV_STATE_CHECKED);

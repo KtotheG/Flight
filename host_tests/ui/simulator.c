@@ -1640,6 +1640,61 @@ static void test_follow_panel_steady(simulation *sim)
     puts("Follow details panel steady: one side and visible over 300 frames, pixel-identical over 270");
 }
 
+
+/* Follow A moves the camera away from selected B. The viewport exception is
+ * for A only, not a global permission to retain offscreen detail cards. */
+static void test_follow_clips_other_detail(simulation *sim)
+{
+    static flight_ui_track tracks[] = {
+        {.id = "abcdef", .label = "FOLLOW-A", .east = 1.4f, .north = 0.2f},
+        {.id = "123abc", .label = "NEARBY-B", .east = 1.5f, .north = 0.2f}
+    };
+    restyle_view(sim);
+    flight_ui_restore(sim->ui, 250, false, 0);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    sim->view.tracks = tracks;
+    sim->view.track_count = sizeof tracks / sizeof tracks[0];
+    sim->view.follow = "FOLLOWING FOLLOW-A";
+    sim->view.follow_id = tracks[0].id;
+    sim->view.selected_id = tracks[1].id;
+    sim->view.detail = "Nearby B fixture";
+    flight_ui_render(sim->ui, &sim->view);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    lv_obj_t *panel = find_detail_panel();
+    float east, north;
+    flight_ui_get_view(sim->ui, &east, &north);
+    if (!panel || !flight_ui_in_view(tracks[1].east - east, tracks[1].north - north, false) ||
+        !flight_ui_render(sim->ui, &sim->view) || lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN))
+        fail("nearby B details not visible before leaving follow viewport");
+    tracks[0].east = 3.3f;
+    flight_ui_render(sim->ui, &sim->view);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    flight_ui_get_view(sim->ui, &east, &north);
+    if (fabsf(east - tracks[0].east) > 0.01f ||
+        flight_ui_in_view(tracks[1].east - east, tracks[1].north - north, false))
+        fail("fixture did not move Follow A far enough to clip B");
+    if (flight_ui_render(sim->ui, &sim->view) || !lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN))
+        fail("selected B details stayed open after B left Follow A viewport");
+
+    sim->view.selected_id = tracks[0].id;
+    sim->view.detail = "Followed A fixture";
+    if (!flight_ui_render(sim->ui, &sim->view) || lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN))
+        fail("followed A details no longer accessible");
+    tracks[0].east = 5.3f;
+    if (!flight_ui_render(sim->ui, &sim->view) || lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN))
+        fail("followed A details closed while the camera was catching up");
+    unsigned events = sim->events;
+    click(40, 46);
+    expect(sim, FLIGHT_UI_FOLLOW_STOP, 0, "", events + 1);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    flight_ui_get_view(sim->ui, &east, &north);
+    if (fabsf(east) > 0.01f || fabsf(north) > 0.01f ||
+        flight_ui_render(sim->ui, &sim->view) || !lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN))
+        fail("Stop did not restore Home and normal clipping of A");
+    restyle_view(sim);
+    puts("Follow A keeps its details and Stop; other selected B clips out PASS");
+}
+
 /* Rain and sectional rasters fetched around a follow anchor are placed at that
  * anchor: they line up with the home projection for any view, the previous
  * raster hands over without moving, and both return to home alignment. */
@@ -2158,6 +2213,7 @@ int main(int argc, char **argv)
         test_restyle(&sim, NULL);
         test_follow_offscreen(&sim);
         test_follow_panel_steady(&sim);
+        test_follow_clips_other_detail(&sim);
         test_follow_anchored_layers(&sim);
         test_follow_smooth_pan(&sim);
         flight_ui_destroy(sim.ui);
