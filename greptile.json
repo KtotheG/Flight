@@ -1,0 +1,22 @@
+{
+  "autoReview": [
+    "open",
+    "push",
+    "rebase"
+  ],
+  "includeBranches": [
+    "codex/integration",
+    "main"
+  ],
+  "triggerOnDrafts": false,
+  "effort": "auto",
+  "instructions": "Review actual exact-head changes against existing code and requirements. Prioritize correctness, safety, security, data freshness, memory bounds and regressions. Distinguish verified defects from speculative findings; include file/line and concrete reproduction where possible. Do not claim tests were run unless actually executed. Do not equate source clearance with physical hardware or release acceptance.",
+  "includeAuthors": [],
+  "excludeAuthors": [],
+  "labels": [],
+  "disabledLabels": [],
+  "excludeBranches": [],
+  "statusCommentsEnabled": true,
+  "includeConfidenceScore": true,
+  "shouldUpdateDescription": false
+}
