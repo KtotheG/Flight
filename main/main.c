@@ -1173,8 +1173,9 @@ static bool draw(const flight_map *map, uint32_t generation, int64_t now)
             /* The UI owns visibility in the current animated viewport, not home.
              * Supply detail for the selected candidate even when follow was just cleared. */
             if (!strcmp(selected, a->hex))
-                flight_aircraft_detail(detail, sizeof detail, &shown, a, now, stale,
-                                       shown_range != range_tenths_nm);
+                flight_aircraft_detail_from_home(detail, sizeof detail, &shown, a, now, stale,
+                                                 shown_range != range_tenths_nm,
+                                                 map->latitude_e6 / 1e6, map->longitude_e6 / 1e6);
         }
     } else {
         snprintf(aircraft_status, sizeof aircraft_status, "Aircraft data unavailable");
@@ -1502,7 +1503,7 @@ void app_main(void)
             bool expedite = traffic_expedite_pending || traffic_fix.expedite;
             flight_map query_map = located ? flight_follow_query_map(&follow_query, &follow_state,
                                                                      &map, generation) : (flight_map){0};
-            unsigned radius_nm = located ? flight_map_traffic_radius_nm(&query_map) : 0;
+            unsigned radius_nm = located ? flight_follow_query_radius_nm(&follow_query, &query_map) : 0;
             traffic_expedite_pending = false;
             /* The follow query centre never writes Home. The existing feed identity
                rejects replies from obsolete areas, and provider quotas/caps remain intact. */

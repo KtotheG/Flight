@@ -82,4 +82,21 @@ static inline flight_map flight_follow_query_map(flight_follow_query *q,
     result.half_height *= 1.0 + FLIGHT_FOLLOW_QUERY_MARGIN;
     return result;
 }
+/* At tight zoom a responding provider can still miss a moving target after a
+   short gap. Keep one modest search circle centered near the last actual
+   report, independent of viewport size, for the whole Follow session. Using
+   a stable floor avoids invalidating in-flight polls on stale/live changes.
+   At 480 kt, 30 seconds is 4 NM; 12 NM leaves margin for the next eligible
+   poll and small center hysteresis. Coverage beyond the circle is not
+   promised; the provider clamp and poll budget still apply at the caller. */
+#define FLIGHT_FOLLOW_MIN_QUERY_NM 12u
+
+static inline unsigned flight_follow_query_radius_nm(const flight_follow_query *q,
+                                                     const flight_map *area)
+{
+    unsigned radius_nm = flight_map_traffic_radius_nm(area);
+    if (radius_nm && q->active && radius_nm < FLIGHT_FOLLOW_MIN_QUERY_NM)
+        return FLIGHT_FOLLOW_MIN_QUERY_NM;
+    return radius_nm;
+}
 #endif
