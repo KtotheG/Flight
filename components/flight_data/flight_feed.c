@@ -313,6 +313,7 @@ bool flight_feed_fix_same(const flight_feed_fix *captured, const flight_feed_fix
         return false;
     return captured->lat_e6 == now->lat_e6 && captured->lon_e6 == now->lon_e6 &&
            captured->generation == now->generation && captured->range_nm == now->range_nm &&
+           captured->query_nm == now->query_nm &&
            captured->located == now->located;
 }
 

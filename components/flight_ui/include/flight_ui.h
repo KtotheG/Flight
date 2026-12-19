@@ -22,7 +22,7 @@ typedef enum {
     FLIGHT_UI_ALERTS,
     /* Appended 2026-12-14. ALT_FILTER value: FLIGHT_ALT_* (flight_symbol.h).
        FIND text: callsign, flight number or ICAO hex typed by the user. */
-    FLIGHT_UI_ALT_FILTER, FLIGHT_UI_FIND
+    FLIGHT_UI_ALT_FILTER, FLIGHT_UI_FIND, FLIGHT_UI_FOLLOW_STOP
 } flight_ui_action;
 
 typedef struct {
@@ -76,6 +76,10 @@ typedef struct {
     size_t trail_points;
     /* Appended 2026-12-14 (first-boot setup): instructions card, NULL hides it. */
     const char *setup;
+    /* Explicit follow intent, independent of selected_id / detail. */
+    const char *follow_id;
+    bool follow_waiting, follow_last_valid;
+    float follow_last_east, follow_last_north;
 } flight_ui_view;
 
 #define FLIGHT_UI_TRAIL_POINTS 128
