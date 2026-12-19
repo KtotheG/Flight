@@ -111,6 +111,7 @@ typedef struct {
     int64_t device_now_s;
     double home_lat;
     double home_lon;
+    const char *follow_id; /* Used only during observe. */
 } flight_feed_response;
 
 typedef struct {
@@ -150,9 +151,8 @@ typedef struct {
    Return false when the store did not commit. */
 typedef bool (*flight_feed_commit_fn)(const flight_feed_quota *blob, void *context);
 
-/* One home/range view. identity changes only when lat, lon, generation,
-   range or located changes, so a reader cannot pair an old latitude with a
-   new generation. */
+/* One query view. identity tracks coordinates, generation, selected range,
+   location availability and Follow target. */
 typedef struct {
     uint32_t identity;
     int32_t lat_e6;
@@ -165,6 +165,7 @@ typedef struct {
     bool located;
     bool online;
     bool expedite;
+    char follow_id[7];
 } flight_feed_fix;
 
 typedef enum {
@@ -201,6 +202,12 @@ flight_feed_class flight_feed_poll_committed(flight_feed *feed, int64_t mono_ms,
                                              flight_http_fn http, void *http_context,
                                              flight_feed_commit_fn commit, void *commit_context,
                                              flight_feed_plan *plan, flight_traffic *out);
+/* Same schedule and quota path, using the captured query and wanted ID. */
+flight_feed_class flight_feed_poll_fix_committed(flight_feed *feed, int64_t mono_ms, int64_t device_now_s,
+                                                 const flight_feed_fix *fix,
+                                                 flight_http_fn http, void *http_context,
+                                                 flight_feed_commit_fn commit, void *commit_context,
+                                                 flight_feed_plan *plan, flight_traffic *out);
 /* Increments the adsb.lol counter for a fallback fetch and writes the blob that
    must be committed before the request is sent. False when plan is not that fetch. */
 bool flight_feed_reserve_metered(flight_feed *feed, flight_feed_plan *plan, flight_feed_quota *out);
@@ -228,6 +235,8 @@ bool flight_feed_quota_decode(const void *bytes, size_t length, flight_feed_quot
 
 void flight_feed_fix_publish(flight_feed_fix *slot, int32_t lat_e6, int32_t lon_e6,
                              uint32_t generation, unsigned range_nm, bool located, bool online);
+/* Invalidate a pending result on Follow start/switch/Stop without adding a poll. */
+void flight_feed_fix_set_follow_id(flight_feed_fix *slot, const char *id);
 void flight_feed_fix_read(const flight_feed_fix *slot, flight_feed_fix *out);
 /* True only when both copies are the same published identity and the same
    coordinates, generation and range. */

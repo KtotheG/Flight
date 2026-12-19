@@ -68,6 +68,13 @@ static void dispatch(flight_ui_action action, unsigned value, const char *text, 
             "Vertical rate   +600 ft/min\nSquawk   1243\n"
             "Registration   Unknown\nAircraft type   Unknown\nOperator   Unknown" :
             "SIM204   |   Altitude unavailable";
+    } else if (action == FLIGHT_UI_FOLLOW_STOP) {
+        sim->view.follow = NULL;
+        sim->view.follow_id = NULL;
+        sim->view.follow_waiting = false;
+        sim->view.follow_last_valid = false;
+        sim->view.trail = NULL;
+        sim->view.trail_points = 0;
     } else if (action == FLIGHT_UI_RELOCATE) {
         sim->view.location = "Home setup requested (simulated)";
     }
@@ -1189,6 +1196,7 @@ static void test_restyle(simulation *sim, const char *shots)
                        "Ground speed   286 kt\nTrack   075 deg\nVertical rate   +1,800 ft/min\nSquawk   4521\n"
                        "Registration   N8642E\nAircraft type   B738\nOperator   Unknown";
     sim->view.follow = "FOLLOWING  SWA1423";
+    sim->view.follow_id = "abcdef";
     sim->view.trail = &trail[0][0];
     sim->view.trail_points = 24;
     flight_ui_render(sim->ui, &sim->view);
@@ -1196,14 +1204,15 @@ static void test_restyle(simulation *sim, const char *shots)
     if (lv_obj_has_flag(chip, LV_OBJ_FLAG_HIDDEN)) fail("follow chip hidden");
     if (shots) { pump(); snprintf(path, sizeof path, "%s/f-follow-trail.bmp", shots); capture(path); }
 
-    sim->view.follow = NULL;
-    sim->view.trail = NULL;
-    sim->view.trail_points = 0;
     click(700, 520);
     expect(sim, FLIGHT_UI_TRACK, 0, "", base + 4);
     flight_ui_render(sim->ui, &sim->view);
     pump();
-    if (!lv_obj_has_flag(chip, LV_OBJ_FLAG_HIDDEN)) fail("follow chip stayed visible");
+    if (lv_obj_has_flag(chip, LV_OBJ_FLAG_HIDDEN)) fail("closing details incorrectly stopped follow");
+    click(40, 46);
+    expect(sim, FLIGHT_UI_FOLLOW_STOP, 0, "", base + 5);
+    pump();
+    if (!lv_obj_has_flag(chip, LV_OBJ_FLAG_HIDDEN)) fail("explicit Stop did not hide follow chip");
     /* First-boot setup card: a map child that ignores taps and hides with NULL. */
     restyle_view(sim);
     sim->view.track_count = 0; /* first boot: no Wi-Fi yet, so no traffic */
@@ -1231,7 +1240,7 @@ static void test_restyle(simulation *sim, const char *shots)
 
 
 /* Regression: start following an offscreen aircraft; the animation must not
- * resurrect an old label in a reused marker slot, and missing target resets home. */
+ * resurrect an old label in a reused marker slot. Missing reports hold camera; only Stop returns Home. */
 static void test_follow_offscreen(simulation *sim)
 {
     /* A full-screen weather raster must share the basemap's follow-camera
@@ -1275,6 +1284,7 @@ static void test_follow_offscreen(simulation *sim)
     sim->view.selected_id = "abcdef";
     sim->view.detail = "follow fixture";
     sim->view.follow = "FOLLOWING SWA1423";
+    sim->view.follow_id = "abcdef";
     restyle_tracks[0].east = 1.4f;
     restyle_tracks[0].north = 0.2f;
     restyle_tracks[1].id = "123abc";
@@ -1302,13 +1312,55 @@ static void test_follow_offscreen(simulation *sim)
             !strcmp(lv_label_get_text(label), "NEWTRACK")) fresh = true;
     }
     if (!fresh) fail("panned-in aircraft has stale or missing identity");
+    /* Close the information panel and omit the followed aircraft. Last
+       coordinates are not fresh markers; camera and Stop remain available. */
+    sim->view.selected_id = NULL;
+    sim->view.detail = NULL;
     sim->view.track_count = 0;
+    sim->view.follow = "FOLLOW abcdef | STALE / WAITING";
+    sim->view.follow_waiting = true;
+    sim->view.follow_last_valid = true;
+    sim->view.follow_last_east = 1.4f;
+    sim->view.follow_last_north = 0.2f;
     flight_ui_render(sim->ui, &sim->view);
     for (unsigned i = 0; i < 48; ++i) pump();
     flight_ui_get_view(sim->ui, &e, &n);
-    if (fabsf(e) > 0.01f || fabsf(n) > 0.01f) fail("missing followed aircraft did not restore home");
+    if (fabsf(e - 1.4f) > 0.01f || fabsf(n - 0.2f) > 0.01f)
+        fail("missing target reset camera instead of holding last report");
+    lv_obj_t *chip = lv_obj_get_child(root, -1);
+    if (lv_obj_has_flag(chip, LV_OBJ_FLAG_HIDDEN) ||
+        !strstr(lv_label_get_text(chip), "STALE"))
+        fail("missing target lacks stale label or Stop");
+    /* Same ID returns outside the old viewport. Keep the panel closed. */
+    sim->view.track_count = 2;
+    sim->view.follow = "FOLLOWING SWA1423";
+    sim->view.follow_waiting = false;
+    restyle_tracks[0].east = 2.3f;
+    restyle_tracks[0].north = 0.4f;
+    flight_ui_render(sim->ui, &sim->view);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    flight_ui_get_view(sim->ui, &e, &n);
+    if (fabsf(e - 2.3f) > 0.01f || fabsf(n - 0.4f) > 0.01f)
+        fail("reacquired target not centered");
+    /* Stop during another dropout, then deliver a late same-ID track. */
+    sim->view.track_count = 0;
+    sim->view.follow = "FOLLOW abcdef | STALE / WAITING";
+    sim->view.follow_waiting = true;
+    sim->view.follow_last_east = 2.3f;
+    sim->view.follow_last_north = 0.4f;
+    flight_ui_render(sim->ui, &sim->view);
+    unsigned events = sim->events;
+    click(40, 46);
+    expect(sim, FLIGHT_UI_FOLLOW_STOP, 0, "", events + 1);
+    sim->view.track_count = 2;
+    flight_ui_render(sim->ui, &sim->view);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    flight_ui_get_view(sim->ui, &e, &n);
+    if (fabsf(e) > 0.01f || fabsf(n) > 0.01f)
+        fail("late reply relocked follow after explicit Stop");
     if (lv_obj_get_x(rain) != home_x || lv_obj_get_y(rain) != home_y)
         fail("weather raster did not return to home alignment");
+    puts("Follow panel close, stale hold, same-ID reacquisition and Stop/late reply PASS");
     sim->view.rain = NULL;
     sim->view.rain_status = NULL;
 }
@@ -1318,7 +1370,7 @@ static void test_follow_offscreen(simulation *sim)
  * Writes frame-%04d.bmp. Timeline (30 fps):
  *   0-2 s home view; 2 s follow SWA1423; plane flies east-north-east past the outer ring
  *   and on to ~3x the starting radius while the map pans with it; ~13 s the plane leaves
- *   the feed, follow ends and the view eases back home. */
+ *   the feed and operator explicitly ends follow, then the view eases back home. */
 static void follow_sequence(simulation *sim, const char *dir)
 {
     const int fps = 30, total = 18 * fps;
@@ -1365,13 +1417,14 @@ static void follow_sequence(simulation *sim, const char *dir)
                                "Ground speed   441 kt\nTrack   078 deg\nSquawk   4521";
         }
         if (f == follow_end) {
-            /* Plane left the feed: selection and follow end. */
+            /* Simulated explicit Stop at sequence end, not a feed-loss policy. */
             sim->view.selected_id = NULL;
             sim->view.detail = NULL;
             memmove(&tracks[0], &tracks[1], sizeof tracks[0] * 9);
             sim->view.track_count = 9;
         }
         sim->view.follow = following ? "FOLLOWING  SWA1423" : NULL;
+        sim->view.follow_id = "abcdef";
         sim->view.trail = following && trail_n ? &trail[0][0] : NULL;
         sim->view.trail_points = following ? trail_n : 0;
         flight_ui_render(sim->ui, &sim->view);
@@ -1459,6 +1512,7 @@ static void layers_sequence(simulation *sim, const char *dir)
     sim->view.selected_id = "abcdef";
     sim->view.detail = "follow fixture";
     sim->view.follow = "FOLLOWING SWA1423";
+    sim->view.follow_id = "abcdef";
     restyle_tracks[0].east = 1.2f;
     restyle_tracks[0].north = 0.5f;
     flight_ui_render(sim->ui, &sim->view);
@@ -1548,6 +1602,7 @@ static void test_follow_panel_steady(simulation *sim)
     sim->view.detail = "SWA1423   |   Boeing 737-800 (B738)   |   31,000 ft\nPosition 1 s old\n"
                        "Ground speed   441 kt\nTrack   078 deg\nSquawk   4521";
     sim->view.follow = "FOLLOWING  SWA1423";
+    sim->view.follow_id = "abcdef";
     lv_obj_t *panel = find_detail_panel();
     if (!panel) fail("detail panel not found");
     int side = -1, flips = 0, changed_frames = 0;
@@ -1585,6 +1640,60 @@ static void test_follow_panel_steady(simulation *sim)
     puts("Follow details panel steady: one side and visible over 300 frames, pixel-identical over 270");
 }
 
+/* Follow A moves the camera away from selected B. The viewport exception is
+ * for A only, not a global permission to retain offscreen detail cards. */
+static void test_follow_clips_other_detail(simulation *sim)
+{
+    static flight_ui_track tracks[] = {
+        {.id = "abcdef", .label = "FOLLOW-A", .east = 1.4f, .north = 0.2f},
+        {.id = "123abc", .label = "NEARBY-B", .east = 1.5f, .north = 0.2f}
+    };
+    restyle_view(sim);
+    flight_ui_restore(sim->ui, 250, false, 0);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    sim->view.tracks = tracks;
+    sim->view.track_count = sizeof tracks / sizeof tracks[0];
+    sim->view.follow = "FOLLOWING FOLLOW-A";
+    sim->view.follow_id = tracks[0].id;
+    sim->view.selected_id = tracks[1].id;
+    sim->view.detail = "Nearby B fixture";
+    flight_ui_render(sim->ui, &sim->view);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    lv_obj_t *panel = find_detail_panel();
+    float east, north;
+    flight_ui_get_view(sim->ui, &east, &north);
+    if (!panel || !flight_ui_in_view(tracks[1].east - east, tracks[1].north - north, false) ||
+        !flight_ui_render(sim->ui, &sim->view) || lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN))
+        fail("nearby B details not visible before leaving follow viewport");
+    tracks[0].east = 3.3f;
+    flight_ui_render(sim->ui, &sim->view);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    flight_ui_get_view(sim->ui, &east, &north);
+    if (fabsf(east - tracks[0].east) > 0.01f ||
+        flight_ui_in_view(tracks[1].east - east, tracks[1].north - north, false))
+        fail("fixture did not move Follow A far enough to clip B");
+    if (flight_ui_render(sim->ui, &sim->view) || !lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN))
+        fail("selected B details stayed open after B left Follow A viewport");
+
+    sim->view.selected_id = tracks[0].id;
+    sim->view.detail = "Followed A fixture";
+    if (!flight_ui_render(sim->ui, &sim->view) || lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN))
+        fail("followed A details no longer accessible");
+    tracks[0].east = 5.3f;
+    if (!flight_ui_render(sim->ui, &sim->view) || lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN))
+        fail("followed A details closed while the camera was catching up");
+    unsigned events = sim->events;
+    click(40, 46);
+    expect(sim, FLIGHT_UI_FOLLOW_STOP, 0, "", events + 1);
+    for (unsigned i = 0; i < 48; ++i) pump();
+    flight_ui_get_view(sim->ui, &east, &north);
+    if (fabsf(east) > 0.01f || fabsf(north) > 0.01f ||
+        flight_ui_render(sim->ui, &sim->view) || !lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN))
+        fail("Stop did not restore Home and normal clipping of A");
+    restyle_view(sim);
+    puts("Follow A keeps its details and Stop; other selected B clips out PASS");
+}
+
 /* Rain and sectional rasters fetched around a follow anchor are placed at that
  * anchor: they line up with the home projection for any view, the previous
  * raster hands over without moving, and both return to home alignment. */
@@ -1611,6 +1720,7 @@ static void test_follow_anchored_layers(simulation *sim)
     sim->view.selected_id = "abcdef";
     sim->view.detail = "follow fixture";
     sim->view.follow = "FOLLOWING SWA1423";
+    sim->view.follow_id = "abcdef";
     restyle_tracks[0].east = 2.6f;
     restyle_tracks[0].north = 0.4f;
     for (unsigned k = 0; k < sizeof anchors / sizeof *anchors; ++k) {
@@ -1837,6 +1947,7 @@ static void follow_polish_sequence(simulation *sim, const char *dir)
             sim->view.track_count = 9;
         }
         sim->view.follow = following ? "FOLLOWING  SWA1423" : NULL;
+        sim->view.follow_id = "abcdef";
         sim->view.trail = following && trail_n ? &trail[0][0] : NULL;
         sim->view.trail_points = following ? trail_n : 0;
 
@@ -1958,6 +2069,7 @@ static void test_follow_smooth_pan(simulation *sim)
     sim->view.selected_id = "abcdef";
     sim->view.detail = "follow fixture";
     sim->view.follow = "FOLLOWING SWA1423";
+    sim->view.follow_id = "abcdef";
     lv_obj_t *map = lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 0), 0);
     lv_obj_t *photo = NULL, *lights = NULL;
     for (uint32_t i = 0; i < lv_obj_get_child_count(map); ++i) {
@@ -2100,6 +2212,7 @@ int main(int argc, char **argv)
         test_restyle(&sim, NULL);
         test_follow_offscreen(&sim);
         test_follow_panel_steady(&sim);
+        test_follow_clips_other_detail(&sim);
         test_follow_anchored_layers(&sim);
         test_follow_smooth_pan(&sim);
         flight_ui_destroy(sim.ui);

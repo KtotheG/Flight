@@ -962,8 +962,121 @@ static void test_same_response_aircraft_identity(void)
     }
 }
 
+
+/* The provider stub can supply all rows, truncate before the wanted ID, or
+   return a raw old fix. Transport and cadence are the real feed implementation. */
+static void dense_body(char *body, size_t capacity, bool from_provider, unsigned target_age)
+{
+    size_t n=(size_t)snprintf(body,capacity,"{\"ac\":[");
+    for (unsigned i=0; i<FLIGHT_AIRCRAFT_LIMIT; ++i) {
+        int used=snprintf(body+n,capacity-n,
+                          "%s{\"hex\":\"%06x\",\"lat\":0,\"lon\":0.001,\"seen_pos\":1}",
+                          i ? "," : "",i);
+        assert(used>0 && (size_t)used<capacity-n);
+        n+=(size_t)used;
+    }
+    int used=from_provider ?
+        snprintf(body+n,capacity-n,",{\"hex\":\"abcdef\",\"lat\":0,\"lon\":0.0001,\"seen_pos\":55}"
+                 ",{\"hex\":\"ABCDEF\",\"lat\":0,\"lon\":0.0667,\"seen_pos\":%u}]}",target_age) : snprintf(body+n,capacity-n,"]}");
+    assert(used>0 && (size_t)used<capacity-n);
+}
+
+static flight_feed_class dense_poll(flight_feed *feed, int64_t ms, int64_t utc,
+                                    const flight_feed_fix *req, split_http *http,
+                                    flight_feed_plan *plan, flight_traffic *out)
+{
+#ifdef FLIGHT_DENSE_BASELINE
+    return flight_feed_poll_committed(feed,ms,utc,req->lat_e6/1e6,req->lon_e6/1e6,
+                                      req->query_nm,split_get,http,NULL,NULL,plan,out);
+#else
+    return flight_feed_poll_fix_committed(feed,ms,utc,req,split_get,http,NULL,NULL,plan,out);
+#endif
+}
+
+#ifndef FLIGHT_DENSE_BASELINE
+typedef struct {
+    split_http *transport;
+    flight_feed_fix *current;
+} dense_stop_mid_request;
+
+static int dense_stop_during_get(const flight_http_request *request, flight_http_response *response, void *ctx)
+{
+    dense_stop_mid_request *state=ctx;
+    flight_feed_fix_set_follow_id(state->current,"");
+    return split_get(request,response,state->transport);
+}
+#endif
+
+static void test_dense_follow_retains_provider_target(void)
+{
+    const char *target="abcdef";
+    char body[8192];
+    flight_traffic out;
+    flight_feed feed;
+    flight_feed_plan plan;
+    flight_feed_fix req={0};
+    flight_feed_fix_publish(&req,0,0,1,10,true,true);
+    req.query_nm=12;
+    dense_body(body,sizeof body,true,1);
+    split_http http={.body=body,.fi_status=200,.lol_status=200,.retry_after_s=-1};
+    flight_feed_init(&feed);
+    assert(dense_poll(&feed,0,DEVICE_NOW,&req,&http,&plan,&out)==FLIGHT_FEED_OK);
+    assert(out.count==64 && out.truncated && !find_hex(&out,target));
+    assert(find_hex(&out,"00003f") && http.calls==1);
+    assert(!strcmp(strrchr(plan.url,'/'),"/12"));
+#ifndef FLIGHT_DENSE_BASELINE
+    flight_feed_fix home=req;
+    flight_feed_fix_set_follow_id(&req,target);
+    assert(!flight_feed_fix_same(&home,&req));
+    flight_feed_fix pending=req;
+    flight_feed_fix_publish(&req,0,0,1,10,true,true);
+    req.query_nm=12;
+    flight_feed_fix_set_follow_id(&req,target);
+    assert(flight_feed_fix_same(&pending,&req) && !req.expedite);
+#endif
+    assert(dense_poll(&feed,3999,DEVICE_NOW+3,&req,&http,&plan,&out)==FLIGHT_FEED_WAIT);
+    assert(http.calls==1);
+    assert(dense_poll(&feed,4000,DEVICE_NOW+4,&req,&http,&plan,&out)==FLIGHT_FEED_OK);
+    if (!find_hex(&out,target)) {
+        fprintf(stderr,"DENSE RED: provider supplied a fresh 4 NM Follow target in a 12 NM reply; local nearest-64 dropped it\n");
+        exit(42);
+    }
+    assert(out.count==64 && out.truncated && !find_hex(&out,"00003f"));
+    assert(strcmp(out.aircraft[63].hex,target)==0 && out.aircraft[63].distance_nm>4);
+    for (unsigned i=1;i<out.count;++i)
+        assert(out.aircraft[i].distance_nm>=out.aircraft[i-1].distance_nm);
+    dense_body(body,sizeof body,false,0); /* absent from the provider response */
+    assert(dense_poll(&feed,8000,DEVICE_NOW+8,&req,&http,&plan,&out)==FLIGHT_FEED_OK);
+    assert(out.count==64 && !find_hex(&out,target) && find_hex(&out,"00003f"));
+    dense_body(body,sizeof body,true,45); /* too old to displace another row for Follow */
+    assert(dense_poll(&feed,12000,DEVICE_NOW+12,&req,&http,&plan,&out)==FLIGHT_FEED_OK);
+    assert(out.count==64 && !find_hex(&out,target));
+#ifndef FLIGHT_DENSE_BASELINE
+    flight_feed_fix in_flight=req;
+    flight_feed_fix_set_follow_id(&req,""); /* explicit Stop, same geometric query */
+    assert(!flight_feed_fix_same(&in_flight,&req) && !req.expedite);
+#endif
+    dense_body(body,sizeof body,true,1);
+    assert(dense_poll(&feed,16000,DEVICE_NOW+16,&req,&http,&plan,&out)==FLIGHT_FEED_OK);
+    assert(out.count==64 && !find_hex(&out,target) && find_hex(&out,"00003f"));
+    assert(http.calls==5 && http.fi_calls==5 && http.lol_calls==0);
+    assert(flight_feed_requests_today(&feed,FLIGHT_PROV_ADSB_FI)==5);
+#ifndef FLIGHT_DENSE_BASELINE
+    flight_feed_fix_set_follow_id(&req,target);
+    flight_feed_fix captured=req;
+    dense_stop_mid_request stop={.transport=&http,.current=&req};
+    assert(flight_feed_poll_fix_committed(&feed,20000,DEVICE_NOW+20,&captured,
+                                          dense_stop_during_get,&stop,NULL,NULL,&plan,&out)==FLIGHT_FEED_OK);
+    assert(find_hex(&out,target) && captured.follow_id[0] && !req.follow_id[0]);
+    assert(!flight_feed_fix_same(&captured,&req)); /* firmware must discard old result */
+    assert(http.calls==6 && http.lol_calls==0);
+#endif
+    puts("Dense Follow: supplied 4 NM target retained, absent or old target not invented, cadence and Stop preserved");
+}
+
 int main(void)
 {
+    test_dense_follow_retains_provider_target();
     test_same_response_aircraft_identity();
     test_selection_hex_case();
     test_position_age_precision();
