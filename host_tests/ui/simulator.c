@@ -1640,7 +1640,6 @@ static void test_follow_panel_steady(simulation *sim)
     puts("Follow details panel steady: one side and visible over 300 frames, pixel-identical over 270");
 }
 
-
 /* Follow A moves the camera away from selected B. The viewport exception is
  * for A only, not a global permission to retain offscreen detail cards. */
 static void test_follow_clips_other_detail(simulation *sim)
